@@ -7,7 +7,7 @@
 <title>My Security</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23161617%22/%3E%3Cpath d=%22M16 4.5l9.5 3.4v7.3c0 6-3.9 10.3-9.5 12.3-5.600-2-9.500-6.300-9.500-12.300V7.900z%22 fill=%22none%22 stroke=%22%23fff%22 stroke-width=%222.400%22 stroke-linejoin=%22round%22/%3E%3Cpath d=%22M11.500 15.800l3.200 3.200 6-6.400%22 fill=%22none%22 stroke=%22%2300e04a%22 stroke-width=%222.800%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/%3E%3C/svg%3E">
 <style>
-:root{color-scheme:only light;--bg:#f5f5f7;--panel:#fff;--panel-2:#e8e8ed;--text:#1d1d1f;--muted:#6e6e73;--line:#d2d2d7;--accent:#0066cc;--brand:#0071e3;--head:#161617;--head-text:#f5f5f7;--head-muted:#a1a1a6;
+:root{color-scheme:only light;--bg:#fff;--panel:#fff;--panel-2:#e8e8ed;--text:#1d1d1f;--muted:#6e6e73;--line:#d2d2d7;--accent:#0066cc;--brand:#0071e3;--head:#161617;--head-text:#f5f5f7;--head-muted:#a1a1a6;
   --crit:#b00020;--crit-bg:rgba(215,0,21,.10);--high:#c2410c;--high-bg:rgba(255,120,0,.11);--med:#a05a00;--med-bg:rgba(255,204,0,.16);--low:#6e6e73;--low-bg:rgba(110,110,115,.10);--good:#17803d;--good-bg:rgba(30,160,80,.11);--red:#8c1515}
 *{box-sizing:border-box}
 html{overflow-y:scroll;scrollbar-gutter:stable}
@@ -104,15 +104,39 @@ a.link{color:var(--accent);text-decoration:none;cursor:pointer}a.link:hover{text
 .logo .red{top:.75em;left:-.037em;z-index:-1;background:radial-gradient(circle at 32% 28%,#fff 0,#ff8a80 10%,#ff1400 42%,#f00000 100%)}
 .logo:hover{text-decoration:none;opacity:.85}
 header h1.appname{padding-left:12px;border-left:1px solid #3a3a3e}
+/* Theme button */
+#theme{margin-left:auto;align-self:center;font:inherit;font-size:11px;font-weight:500;color:#72a3f7;background:transparent;border:1px solid #4d74b5;border-radius:980px;padding:1px 9px;cursor:pointer}
+#theme:hover{background:rgba(114,163,247,.14)}#theme + #openlog{margin-left:0}
+/* dark: My DHCP's colours */
+:root[data-theme="dark"]{color-scheme:only dark;--bg:#0f1620;--panel:#17212d;--panel-2:#1b2735;--text:#e6edf5;--muted:#98a8b9;--line:#2a384a;--accent:#5aa2f0;--head:#0b121b;
+  --crit:#ff7b86;--crit-bg:rgba(255,80,100,.17);--high:#ff9a5c;--high-bg:rgba(255,130,40,.15);--med:#e3b04b;--med-bg:rgba(227,176,75,.15);--low:#a9b7c6;--low-bg:rgba(152,168,185,.15);--good:#4cc27c;--good-bg:rgba(76,194,124,.15)}
+:root[data-theme="dark"] .p-critical,:root[data-theme="dark"] .v-block,:root[data-theme="dark"] .tabs .n.critical{background:#b3261e}
+:root[data-theme="dark"] .p-high,:root[data-theme="dark"] .tabs .n{background:#b4500c}
+:root[data-theme="dark"] .tabs .n.critical{background:#b3261e}
+:root[data-theme="dark"] .tabs .n.medium{background:#8a6000}
+:root[data-theme="dark"] .p-done{background:#17803d}
+:root[data-theme="dark"] .score{background:var(--panel)}
+:root[data-theme="dark"] label.tog input:not(:checked){background:#3a4a5e}
+:root[data-theme="dark"] .chk.ok .mk,:root[data-theme="dark"] .chk.ok .st,:root[data-theme="dark"] .tl.ok .mk{color:#4cc27c}
+:root[data-theme="dark"] .chk.bad .mk,:root[data-theme="dark"] .tl.bad .mk{color:#ff7b86}
 </style>
 </head>
 <body>
-<header><a class="logo" href="https://www.nesiam.com/" target="_blank" rel="noopener noreferrer" title="Open nesiam.com in a new tab" aria-label="nesiam.com (opens in a new tab)"><span aria-hidden="true"><span class="lt">n<i class="red"></i></span>es<span class="lt">ı<i class="blue"></i></span>am<span class="lt gap">.<i class="green"></i></span>com</span></a><h1 class="appname"><a href="https://jaykaluza.github.io/iT-Toolset/" target="nesiam-landing" title="Go to the Nesiam.com landing page">My Security</a></h1><span class="sub" id="meta">Starting up…</span><button id="openlog" title="Open activity-log.txt: every detection, fix, block and undo from the last 30 days">Activity log</button><button id="quit" title="Exit My Security and close the app">Exit</button></header>
+<header><a class="logo" href="https://www.nesiam.com/" target="_blank" rel="noopener noreferrer" title="Open nesiam.com in a new tab" aria-label="nesiam.com (opens in a new tab)"><span aria-hidden="true"><span class="lt">n<i class="red"></i></span>es<span class="lt">ı<i class="blue"></i></span>am<span class="lt gap">.<i class="green"></i></span>com</span></a><h1 class="appname"><a href="https://jaykaluza.github.io/iT-Toolset/" target="nesiam-landing" title="Go to the Nesiam.com landing page">My Security</a></h1><span class="sub" id="meta">Starting up…</span><button id="theme" title="Switch between white and dark">Theme</button><button id="openlog" title="Open activity-log.txt: every detection, fix, block and undo from the last 30 days">Activity log</button><button id="quit" title="Exit My Security and close the app">Exit</button></header>
 <div class="stats" id="stats"></div>
 <div class="bar"><div class="tabs" id="tabs"></div><input type="search" id="q" placeholder="Filter…"><label class="tog" title="Show only Medium, High and Critical items. Low and informational items are hidden."><input type="checkbox" id="problems"> Problems only</label><button class="btn" id="rescan">Scan this tab</button></div>
 <div class="wrap" id="view"></div>
 <div id="tip"></div><div id="htip"></div><div id="toast"></div>
 <script>
+// Theme button: white unless dark was chosen before in this browser
+(() => {
+  const root = document.documentElement;
+  try { if (localStorage.getItem('mysecurity-theme') === 'dark') root.dataset.theme = 'dark'; } catch (e) { /* no storage */ }
+  document.getElementById('theme').addEventListener('click', () => {
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem('mysecurity-theme', root.dataset.theme); } catch (e) { /* no storage */ }
+  });
+})();
 const TOKEN = '__MYSEC_TOKEN__';
 const TABS = [['auto','Autopilot',[]],['ports','Ports',['ports']],['shares','Shares',['shares']],['protocols','Protocols',['protocols']],['accounts','Accounts',['accounts','adminsetup']],['services','Services',['services']],['system','System',['system']],
   ['firewall','Firewall',['firewall']],['backdoors','Hacker tricks',['tricks']],['lateral','Lateral',['lateral']],['pentest','Pentest',['pentest','creds']],['exposure','Exposure',['exposure','outside']],

@@ -17,7 +17,7 @@ Rules for working on the Nesiam.com tools in this repo. They hold on any compute
 
 ## Look
 - Logo: `docs/logo.png`, lowercase white `nesiam.com` on black #161617 with three 3D balls (blue dot of the i, green dot before com, red behind the right leg of the n). It's defined by the `header h1` CSS in `docs/index.html`. Don't restyle it unasked.
-- Style: light grey #f5f5f7 page, white cards, black #161617 header, pill buttons, Stanford red #8c1515 for Block and RUN buttons.
+- Style: apps have a white page by default and a Theme button that switches to My DHCP's dark colours (new apps too); white cards, black #161617 header, pill buttons, Stanford red #8c1515 for Block and RUN buttons.
 - Screenshots and demo data must never show real PC details: use made-up data (`--demo`), PC name "Temp-PC", user "you".
 
 ## Website (`docs/`, served at nesiam.com via GitHub Pages)

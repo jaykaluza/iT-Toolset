@@ -202,7 +202,7 @@ function makeDemo() {
     { serverId: '192.168.1.250', offeredIp: '192.168.1.200', lease: '1d00h00m00s', mask: '255.255.255.0', router: '192.168.1.250', dns: '8.8.8.8', domain: '', authorized: false }
   ];
   return {
-    ping: async () => ({ app: 'mydhcp', demo: true, version: '1.4.10', computer: 'Temp-PC', user: 'CORP\\you', isAdmin: true, servers: [], defaultServer: '' }),
+    ping: async () => ({ app: 'mydhcp', demo: true, version: '1.4.11', computer: 'Temp-PC', user: 'CORP\\you', isAdmin: true, servers: [], defaultServer: '' }),
     client: async () => ({ adapters: [adapter] }),
     servers: async () => ({ moduleAvailable: true, servers }),
     scanner: async () => ({ nmapInstalled: demoNmap, nmapPath: demoNmap ? 'C:\\Program Files (x86)\\Nmap\\nmap.exe' : '', wingetAvailable: true, isAdmin: true, adapters: [{ name: 'Ethernet', ip: '192.168.1.57' }, { name: 'Wi-Fi', ip: '10.0.0.23' }] }),

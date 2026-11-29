@@ -51,7 +51,7 @@ import threatfeed   # the Latest threats tab: recently published Windows, Intel 
 
 APP_NAME = 'My Security'
 EXE_NAME = 'MySecurity.exe'
-APP_VERSION = '0.1.22'
+APP_VERSION = '0.1.23'
 HERE = os.path.dirname(os.path.abspath(__file__))
 FROZEN = getattr(sys, 'frozen', False)
 RESOURCES = getattr(sys, '_MEIPASS', HERE)

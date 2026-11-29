@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.4.11 - 2026-11-29
+- White background by default. The Theme button switches to dark, as before.
+
 ## 1.4.10 - 2026-11-29
 - Client lists show the name and kind of device when it says them, and who made its network card (from the MAC address).
 - Find names button asks the local network for names of clients that sent none.

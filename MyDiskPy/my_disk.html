@@ -13,11 +13,11 @@
 :root{color-scheme:only light;--ink:#111114;--muted:#55555f;--faint:#8a8a96;--line:#e4e2f0;--line2:#eeecf7;--lav:#efedfb;--lav2:#e6e3f7;--panel:#fff;--head:#0b0c12;--head-text:#f4f4f8;--head-muted:#a0a0aa;
   --brand:#0071e3;--brand-dark:#0077ed;--accent:#0066cc;--violet:#5b4bff;--red:#8c1515;--red-dark:#820000;
   --good:#118a4a;--good-bg:rgba(24,199,111,.13);--watch:#a05a00;--watch-bg:rgba(255,204,0,.18);--bad:#d70015;--bad-bg:rgba(255,59,48,.10);
-  --read:#0071e3;--write:#8a4dff}
+  --read:#0071e3;--write:#8a4dff;--p0:#2b2940}
 *{box-sizing:border-box}
 html{overflow-y:scroll;scrollbar-gutter:stable}
 body{margin:0;min-height:100vh;color:var(--ink);font:400 14px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased;
-  background:linear-gradient(180deg,#fff 0%,#f4f2fc 45%,var(--lav2) 100%) fixed}
+  background:#fff}
 .hidden{display:none!important}
 :focus-visible{outline:2px solid var(--violet);outline-offset:2px}
 
@@ -260,6 +260,29 @@ footer{font-size:12px;color:var(--faint);text-align:center;margin-top:8px}
 @media (max-width:1000px){.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.cols{grid-template-columns:1fr 1fr}.cols .live{grid-column:1/-1}}
 @media (max-width:720px){main{padding:20px 14px 30px}.tiles{grid-template-columns:1fr 1fr}.cols{grid-template-columns:1fr}.dhead{flex-wrap:wrap}.dsize{text-align:left}
   .vols .hide-s{display:none}header .sub{display:none}.disk{padding:16px 14px}.notice{flex-direction:column;align-items:flex-start}}
+/* dark: My DHCP's colours */
+:root[data-theme="dark"]{color-scheme:only dark;--ink:#e6edf5;--muted:#98a8b9;--faint:#8394a6;--line:#2a384a;--line2:#26333f;--lav:#1f2d3d;--lav2:#2a3a4d;--panel:#17212d;--head:#0b121b;
+  --accent:#5aa2f0;--violet:#8d82ff;--good:#4cc27c;--good-bg:rgba(76,194,124,.15);--watch:#e3b04b;--watch-bg:rgba(227,176,75,.15);--bad:#f2796d;--bad-bg:rgba(242,121,109,.16);--read:#5aa2f0;--write:#b58cff;--p0:#56639a}
+:root[data-theme="dark"] body{background:#0f1620}
+:root[data-theme="dark"] .tile,:root[data-theme="dark"] .notice,:root[data-theme="dark"] .disk,:root[data-theme="dark"] .other,:root[data-theme="dark"] .empty,:root[data-theme="dark"] #ctx,:root[data-theme="dark"] #rz,:root[data-theme="dark"] #log,:root[data-theme="dark"] #overlay div,:root[data-theme="dark"] .spark{background:var(--panel)}
+:root[data-theme="dark"] #ctx,:root[data-theme="dark"] #rz,:root[data-theme="dark"] #log,:root[data-theme="dark"] #overlay div,:root[data-theme="dark"] #tip{box-shadow:0 0 0 1px var(--line),0 20px 50px -10px rgba(0,0,0,.7)}
+:root[data-theme="dark"] .tile,:root[data-theme="dark"] .notice,:root[data-theme="dark"] .disk,:root[data-theme="dark"] .other,:root[data-theme="dark"] .empty{box-shadow:0 0 0 1px var(--line)}
+:root[data-theme="dark"] .box,:root[data-theme="dark"] .vols th{background:#1b2735}
+:root[data-theme="dark"] .dicon svg{stroke:var(--ink)}
+:root[data-theme="dark"] .vols .letter{background:#3a4a5e}
+:root[data-theme="dark"] .usebar i{background:#7f93ad}
+:root[data-theme="dark"] .usebar i.watch,:root[data-theme="dark"] .notes li.watch::before{background:#e0a000}
+:root[data-theme="dark"] .usebar i.bad{background:var(--bad)}
+:root[data-theme="dark"] .busy .usebar i,:root[data-theme="dark"] .rz-prog i{background:var(--brand)}
+:root[data-theme="dark"] .seg.sys{background:repeating-linear-gradient(135deg,#243243 0 6px,#2c3c50 6px 12px)}
+:root[data-theme="dark"] .seg.free{background:transparent;border-color:#46586f}
+:root[data-theme="dark"] .v-bad{background:#b3261e}
+:root[data-theme="dark"] .toggle input:not(:checked){background:#3a4a5e}
+:root[data-theme="dark"] .rz-bar{background:repeating-linear-gradient(135deg,#1b2735 0 6px,#17212d 6px 12px);border-color:#46586f}
+:root[data-theme="dark"] .rz-bar .u{background:#7f8fd0}
+:root[data-theme="dark"] .rz-set input[type=number]{background:#0f1620;color:var(--ink);border-color:var(--line)}
+:root[data-theme="dark"] .rz-warn{color:#f0c97a!important}
+:root[data-theme="dark"] .log-more li.f-watch{color:var(--watch)}
 </style>
 </head>
 <body>
@@ -269,6 +292,7 @@ footer{font-size:12px;color:var(--faint);text-align:center;margin-top:8px}
   <span class="sub" id="meta">Reading your disks…</span>
   <span class="right">
     <button class="pbtn outline jobbtn hidden" id="jobBtn" title="Open this task's window"></button>
+    <button class="pbtn outline" id="theme" title="Switch between white and dark">Theme</button>
     <button class="pbtn outline" id="logBtn" title="Every check, scan, resize and fix My Disk has run, and how each ended">Activity log</button>
     <button class="pbtn outline" id="refresh" title="Read every disk again now (it also happens by itself every minute)">Refresh</button>
     <button class="pbtn danger" id="quit" title="Stop My Disk and close the app">Exit</button>
@@ -324,6 +348,15 @@ footer{font-size:12px;color:var(--faint);text-align:center;margin-top:8px}
 </dialog>
 
 <script>
+// Theme button: white unless dark was chosen before in this browser
+(() => {
+  const root = document.documentElement;
+  try { if (localStorage.getItem('mydisk-theme') === 'dark') root.dataset.theme = 'dark'; } catch (e) { /* no storage */ }
+  document.getElementById('theme').addEventListener('click', () => {
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem('mydisk-theme', root.dataset.theme); } catch (e) { /* no storage */ }
+  });
+})();
 const TOKEN = '__DISK_TOKEN__';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -510,7 +543,7 @@ function kindText(d) {
 const busHelp = b => ({NVMe: 'nvme', SATA: 'sata', USB: 'usb'})[b] || 'location';
 const fillClass = pct => pct >= 95 ? 'bad' : pct >= 88 ? 'watch' : '';
 const masked = s => !s ? '—' : S.serial ? esc(s) : esc(s.slice(0, 3)) + '•'.repeat(Math.max(4, Math.min(10, s.length - 3)));
-const PALETTE = ['#2b2940', '#5b4bff', '#0090c8', '#118a4a', '#a05a00', '#8a4dff'];
+const PALETTE = ['var(--p0)', '#5b4bff', '#0090c8', '#118a4a', '#a05a00', '#8a4dff'];
 
 // ---- the partition map: each part to scale, tiny ones widened just enough to be seen
 function mapHtml(d, free) {

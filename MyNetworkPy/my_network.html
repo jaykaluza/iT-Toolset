@@ -3,12 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="only dark">
+<meta name="color-scheme" content="only light">
 <title>My Network</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Cdefs%3E%3CradialGradient id=%22r%22 cx=%22.32%22 cy=%22.28%22 r=%22.85%22%3E%3Cstop offset=%220%22 stop-color=%22%23fff%22/%3E%3Cstop offset=%22.1%22 stop-color=%22%23ff8a80%22/%3E%3Cstop offset=%22.42%22 stop-color=%22%23ff1400%22/%3E%3Cstop offset=%221%22 stop-color=%22%23f00000%22/%3E%3C/radialGradient%3E%3CradialGradient id=%22b%22 cx=%22.32%22 cy=%22.28%22 r=%22.85%22%3E%3Cstop offset=%220%22 stop-color=%22%23fff%22/%3E%3Cstop offset=%22.1%22 stop-color=%22%236fc3ff%22/%3E%3Cstop offset=%22.42%22 stop-color=%22%230090ff%22/%3E%3Cstop offset=%221%22 stop-color=%22%230060ff%22/%3E%3C/radialGradient%3E%3CradialGradient id=%22g%22 cx=%22.32%22 cy=%22.28%22 r=%22.85%22%3E%3Cstop offset=%220%22 stop-color=%22%23fff%22/%3E%3Cstop offset=%22.1%22 stop-color=%22%237dffa8%22/%3E%3Cstop offset=%22.42%22 stop-color=%22%2300ff55%22/%3E%3Cstop offset=%221%22 stop-color=%22%2300d13f%22/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23161617%22/%3E%3Ccircle cx=%2219.5%22 cy=%2224%22 r=%224%22 fill=%22url%28%23r%29%22/%3E%3Cpath d=%22M7.5 27V12.5M7.5 18c0-4 2.6-6.2 6-6.2s6 2.2 6 6.2V27%22 fill=%22none%22 stroke=%22%23fff%22 stroke-width=%224%22/%3E%3Ccircle cx=%2219%22 cy=%226.5%22 r=%224%22 fill=%22url%28%23b%29%22/%3E%3Ccircle cx=%2227%22 cy=%2224%22 r=%223.6%22 fill=%22url%28%23g%29%22/%3E%3C/svg%3E">
 <style>
-:root{color-scheme:only dark;--bg:#07090f;--head:#161617;--head-text:#f5f5f7;--head-muted:#a1a1a6;--panel:#11141c;--panel-2:#1a1f2b;--line:#2a3140;--text:#e8eaf0;--muted:#98a1b3;
-  --send:#2f9bff;--port:#ffb020;--tcp:#58c4ff;--udp:#4be08a;--icmp:#ffe066;--other:#d58cff;--good:#4be08a;--bad:#ff7a70}
+:root{color-scheme:only light;--bg:#fff;--head:#161617;--head-text:#f5f5f7;--head-muted:#a1a1a6;--panel:#fff;--panel-2:#f1f3f6;--line:#dfe3ea;--text:#1c2733;--muted:#5d6b7a;
+  --send:#1f86e8;--port:#d98c00;--tcp:#0b74d1;--udp:#118a4a;--icmp:#a67c00;--other:#8a3fd1;--good:#17803d;--watch:#9a6400;--bad:#b42318;
+  --note-bg:#fdf1d6;--note-line:#e5c766;--note-text:#6b4a00;--on:#dcecfb}
+/* dark: My DHCP's colours */
+:root[data-theme="dark"]{color-scheme:only dark;--bg:#0f1620;--head:#0b121b;--panel:#17212d;--panel-2:#1b2735;--line:#2a384a;--text:#e6edf5;--muted:#98a8b9;
+  --send:#2f9bff;--port:#ffb020;--tcp:#58c4ff;--udp:#4be08a;--icmp:#ffe066;--other:#d58cff;--good:#4cc27c;--watch:#e3b04b;--bad:#f2796d;
+  --note-bg:#382d14;--note-line:#79591a;--note-text:#ffdc9c;--on:#1b3350}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--text);font:14px/1.45 Inter,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column;overflow:hidden}
@@ -25,8 +30,8 @@ button.primary:hover:not(:disabled){background:#0077ed}
 main{flex:1;display:flex;min-height:0;position:relative}
 #stage{flex:1;position:relative;min-width:0}
 canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
-#notice{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:#3a2c0d;border:1px solid #79591a;color:#ffdc9c;padding:6px 14px;border-radius:9px;font-size:13px;max-width:min(90%,720px);text-align:center}
-.tip{position:absolute;left:0;top:0;width:min(350px,calc(100% - 16px));background:rgba(17,20,28,.97);border:1px solid var(--line);border-radius:10px;padding:10px 13px;pointer-events:none;z-index:4;box-shadow:0 8px 28px rgba(0,0,0,.5)}
+#notice{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:var(--note-bg);border:1px solid var(--note-line);color:var(--note-text);padding:6px 14px;border-radius:9px;font-size:13px;max-width:min(90%,720px);text-align:center}
+.tip{position:absolute;left:0;top:0;width:min(350px,calc(100% - 16px));background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 13px;pointer-events:none;z-index:4;box-shadow:0 8px 28px rgba(0,0,0,.25)}
 .tip[hidden]{display:none}
 #ptip{position:fixed;z-index:20}
 .tip .who{font-size:13.5px;font-weight:600;margin-bottom:7px;overflow-wrap:anywhere}
@@ -34,7 +39,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-acti
 .tip dt,.check dt{color:var(--muted);font-size:11.5px;margin-top:6px}
 .tip dd,.check dd{margin:0;font-size:13px;overflow-wrap:anywhere}
 .tip .foot-note,.foot-note{color:var(--muted);font-size:11.5px;margin-top:8px}
-.level-ok{color:var(--good);font-weight:600}.level-watch{color:#ffcf70;font-weight:600}.level-bad{color:var(--bad);font-weight:600}
+.level-ok{color:var(--good);font-weight:600}.level-watch{color:var(--watch);font-weight:600}.level-bad{color:var(--bad);font-weight:600}
 .reasons{margin:3px 0 0;padding-left:17px}
 #legend{position:absolute;left:14px;right:14px;bottom:12px;font-size:12px;color:var(--muted);pointer-events:none}
 #legend .keys{display:flex;gap:13px;flex-wrap:wrap;margin-bottom:5px}
@@ -49,15 +54,15 @@ table{border-collapse:collapse;width:100%;table-layout:fixed}
 .fields td:first-child{color:var(--muted);width:42%;padding-right:10px}
 .mono{font-family:Consolas,monospace}
 #rows{max-height:216px;overflow-y:auto;border:1px solid var(--line);border-radius:7px}
-.pkt{display:grid;grid-template-columns:19px 84px 50px 1fr;gap:4px;padding:3px 8px;font-size:12px;cursor:pointer;border-bottom:1px solid #1d2230;width:100%;background:none;border-width:0 0 1px;border-radius:0;text-align:left;color:var(--text)}
+.pkt{display:grid;grid-template-columns:19px 84px 50px 1fr;gap:4px;padding:3px 8px;font-size:12px;cursor:pointer;border-bottom:1px solid var(--line);width:100%;background:none;border-width:0 0 1px;border-radius:0;text-align:left;color:var(--text)}
 .pkt:hover{background:var(--panel-2)}
-.pkt.on{background:#123a63}
+.pkt.on{background:var(--on)}
 .pkt span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .conn{display:block;width:100%;text-align:left;margin-bottom:4px;background:var(--panel-2);border-color:var(--line);overflow:hidden;text-overflow:ellipsis}
-pre{font:11.5px/1.5 Consolas,monospace;background:#090b11;border:1px solid var(--line);border-radius:7px;padding:8px;overflow-x:auto;margin:0;color:#c9d2e4}
+pre{font:11.5px/1.5 Consolas,monospace;background:var(--panel-2);border:1px solid var(--line);border-radius:7px;padding:8px;overflow-x:auto;margin:0;color:var(--text)}
 .empty{color:var(--muted);font-size:13px}
 .row-head{display:flex;justify-content:space-between;align-items:center}
-#modal{position:absolute;inset:0;background:rgba(3,5,10,.66);display:flex;align-items:center;justify-content:center;padding:16px;z-index:5}
+#modal{position:absolute;inset:0;background:rgba(10,16,24,.5);display:flex;align-items:center;justify-content:center;padding:16px;z-index:5}
 #modal[hidden],#panel[hidden],#notice[hidden],.step[hidden]{display:none}
 #card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px 22px;width:min(640px,100%);max-height:100%;overflow-y:auto}
 #card h2{margin:0 0 4px;font-size:18px}
@@ -81,10 +86,13 @@ pre{font:11.5px/1.5 Consolas,monospace;background:#090b11;border:1px solid var(-
 .logo .red{top:.75em;left:-.037em;z-index:-1;background:radial-gradient(circle at 32% 28%,#fff 0,#ff8a80 10%,#ff1400 42%,#f00000 100%)}
 .logo:hover{text-decoration:none;opacity:.85}
 header h1.appname{padding-left:14px;border-left:1px solid #3a3a3e}
+main button:not(.primary):not(.pkt):not(#close){background:var(--panel-2);color:var(--text);border-color:var(--line)}
+main button:not(.primary):not(.pkt):not(#close):hover:not(:disabled){background:var(--on)}
+#close:hover:not(:disabled),.pkt.on:hover:not(:disabled){background:var(--on)}.pkt:hover:not(:disabled){background:var(--panel-2)}
 </style>
 </head>
 <body>
-<header><a class="logo" href="https://www.nesiam.com/" target="_blank" rel="noopener noreferrer" title="Open nesiam.com in a new tab" aria-label="nesiam.com (opens in a new tab)"><span aria-hidden="true"><span class="lt">n<i class="red"></i></span>es<span class="lt">ı<i class="blue"></i></span>am<span class="lt gap">.<i class="green"></i></span>com</span></a><h1 class="appname">My Network</h1><span id="stats">Starting up…</span><button id="upgrade">Upgrade capture</button><button id="zoomout" title="See the whole network (Esc)">Zoom out</button><button id="quit" title="Exit My Network and close the app">Exit</button></header>
+<header><a class="logo" href="https://www.nesiam.com/" target="_blank" rel="noopener noreferrer" title="Open nesiam.com in a new tab" aria-label="nesiam.com (opens in a new tab)"><span aria-hidden="true"><span class="lt">n<i class="red"></i></span>es<span class="lt">ı<i class="blue"></i></span>am<span class="lt gap">.<i class="green"></i></span>com</span></a><h1 class="appname">My Network</h1><span id="stats">Starting up…</span><button id="theme" title="Switch between white and dark">Theme</button><button id="upgrade">Upgrade capture</button><button id="zoomout" title="See the whole network (Esc)">Zoom out</button><button id="quit" title="Exit My Network and close the app">Exit</button></header>
 <main>
 <div id="stage">
   <canvas id="c"></canvas>
@@ -113,6 +121,16 @@ header h1.appname{padding-left:14px;border-left:1px solid #3a3a3e}
 <div id="ptip" class="tip" hidden></div>
 <script>
 'use strict';
+// Theme button: white unless dark was chosen before in this browser
+(() => {
+  const root = document.documentElement;
+  try { if (localStorage.getItem('mynetwork-theme') === 'dark') root.dataset.theme = 'dark'; } catch (e) { /* no storage */ }
+  document.getElementById('theme').addEventListener('click', () => {
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem('mynetwork-theme', root.dataset.theme); } catch (e) { /* no storage */ }
+    useLook(); resized();
+  });
+})();
 const TOKEN = '__NET_TOKEN__';
 const $ = id => document.getElementById(id);
 const cv = $('c'), ctx = cv.getContext('2d');
@@ -121,7 +139,16 @@ const get = p => fetch(p, { headers: hdr, cache: 'no-store' }).then(r => r.json(
 const post = p => fetch(p, { method: 'POST', headers: hdr });
 
 let W = 0, H = 0, DPR = 1, backdrop = null;
-const FOCAL = 900, COLORS = { TCP: '#58c4ff', UDP: '#4be08a', ICMP: '#ffe066', IGMP: '#d58cff', ARP: '#d58cff' };
+const FOCAL = 900;
+// the 3D view in each theme. On white, glows are painted over ("lighter" would wash them out) and lines are stronger
+const LOOKS = {
+  light: { back: ['#ffffff', '#ffffff', '#f3f6fb'], blend: 'source-over', ring: '#5678a8', ringBoost: 2.4, halo: 'rgba(255,255,255,.92)', text: '#1c2733', text2: '#5d6b7a', me: '#0f7a37', port: '#8a5200',
+    pick: '#111827', lineBoost: 2.4, core: false, COLORS: { TCP: '#0b74d1', UDP: '#118a4a', ICMP: '#a67c00', IGMP: '#8a3fd1', ARP: '#8a3fd1' },
+    glows: { send: '31,134,232', port: '230,145,0', TCP: '11,116,209', UDP: '17,138,74', ICMP: '190,140,0', other: '138,63,209' } },
+  dark: { back: ['#1b2a3d', '#0f1620', '#0b121b'], blend: 'lighter', ring: '#5678a8', ringBoost: 1, halo: 'rgba(11,18,27,.9)', text: '#eef2f9', text2: '#a3aec2', me: '#8affb4', port: '#e8c078',
+    pick: '#ffffff', lineBoost: 1, core: true, COLORS: { TCP: '#58c4ff', UDP: '#4be08a', ICMP: '#ffe066', IGMP: '#d58cff', ARP: '#d58cff' },
+    glows: { send: '47,155,255', port: '255,176,32', TCP: '88,196,255', UDP: '75,224,138', ICMP: '255,224,102', other: '213,140,255' } } };
+let look = LOOKS.light;
 const SIZE = { me: 22, gateway: 16, lan: 12, external: 8, group: 9 };
 const nodes = new Map(), flows = new Map(), pending = [];
 let particles = [], state = null, since = 0, failures = 0, sel = null, hover = null, mouse = null, lastRefresh = 0;
@@ -153,7 +180,13 @@ function glow(rgb) {
   g.fillStyle = r; g.fillRect(0, 0, s, s); return k;
 }
 const BALLS = { me: ball('#7dffa8', '#00c94a', '#00541f'), gateway: ball('#d3b6ff', '#8a5cf0', '#32186f'), lan: ball('#dfe6f2', '#8f9db4', '#343d4e'), external: ball('#9fb0c8', '#56677f', '#1e2733'), group: ball('#b9f0ee', '#4aa3a0', '#163f3e'), send: ball('#a8dcff', '#1b86ff', '#06306e'), port: ball('#ffe6b0', '#ffb020', '#7a4700') };
-const GLOWS = { send: glow('47,155,255'), port: glow('255,176,32'), TCP: glow('88,196,255'), UDP: glow('75,224,138'), ICMP: glow('255,224,102'), other: glow('213,140,255'), white: glow('255,255,255') };
+let GLOWS = {};
+function useLook() {
+  look = LOOKS[document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'];
+  GLOWS = { white: glow('255,255,255') };
+  for (const [name, rgb] of Object.entries(look.glows)) GLOWS[name] = glow(rgb);
+}
+useLook();
 
 // ---- camera
 function project(p) {
@@ -296,14 +329,14 @@ function resized() {
   const box = $('stage').getBoundingClientRect(); DPR = Math.min(2, devicePixelRatio || 1);
   W = box.width; H = box.height; cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
   backdrop = ctx.createRadialGradient(W / 2, H / 2, 40, W / 2, H / 2, Math.max(W, H) * .72);
-  backdrop.addColorStop(0, '#111a2c'); backdrop.addColorStop(.55, '#0a0f1a'); backdrop.addColorStop(1, '#05070c');
+  backdrop.addColorStop(0, look.back[0]); backdrop.addColorStop(.55, look.back[1]); backdrop.addColorStop(1, look.back[2]);
   if (autoFit) goal.dist = fitDistance();
 }
 function sprite(img, x, y, r, a) { ctx.globalAlpha = a; ctx.drawImage(img, x - r, y - r, r * 2, r * 2); }
 function ring(radius, y, alpha) {
   ctx.beginPath(); let go = false;
   for (let i = 0; i <= 72; i++) { const a = i / 72 * 2 * Math.PI, p = project([radius * Math.cos(a), y, radius * Math.sin(a)]); if (!p) { go = false; continue; } if (go) ctx.lineTo(p.x, p.y); else { ctx.moveTo(p.x, p.y); go = true; } }
-  ctx.globalAlpha = alpha; ctx.strokeStyle = '#5678a8'; ctx.lineWidth = 1; ctx.stroke();
+  ctx.globalAlpha = Math.min(1, alpha * look.ringBoost); ctx.strokeStyle = look.ring; ctx.lineWidth = 1; ctx.stroke();
 }
 function label(items) {
   const taken = [];
@@ -316,9 +349,9 @@ function label(items) {
     if (box[2] < 0 || box[0] > W || box[3] < 0 || box[1] > H) continue;
     if (taken.some(t => box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1])) continue;
     taken.push(box);
-    ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(4,6,12,.9)'; ctx.fillStyle = it.color || '#eef2f9';
+    ctx.lineWidth = 3.5; ctx.strokeStyle = look.halo; ctx.fillStyle = it.color || look.text;
     ctx.strokeText(it.line1, it.x, it.y + big); ctx.fillText(it.line1, it.x, it.y + big);
-    if (it.line2) { ctx.font = `${big - 1.5}px Inter,"Segoe UI",sans-serif`; ctx.fillStyle = '#a3aec2'; ctx.strokeText(it.line2, it.x, it.y + big * 2.15); ctx.fillText(it.line2, it.x, it.y + big * 2.15); }
+    if (it.line2) { ctx.font = `${big - 1.5}px Inter,"Segoe UI",sans-serif`; ctx.fillStyle = look.text2; ctx.strokeText(it.line2, it.x, it.y + big * 2.15); ctx.fillText(it.line2, it.x, it.y + big * 2.15); }
   }
 }
 // activity swells in gently, lingers, and fades; while it lasts the glow breathes
@@ -359,13 +392,13 @@ function frame() {
     const active = n.idle !== null && n.idle < 30, kind = n.kind;
     if (kind !== 'external' || active || hot || focus) {
       const named = n.name && n.name !== n.ip, made = named ? '' : makerOf(n);
-      texts.push({ x: p.x, y: p.y + r + 4, line1: named ? short(n.name) : n.ip, line2: named ? n.ip : short(made), pri: (focus || hot ? 100 : 0) + { me: 50, gateway: 40, lan: 30, group: 15, external: 10 }[kind] + (active ? 5 : 0), big: focus, color: kind === 'me' ? '#8affb4' : undefined });
+      texts.push({ x: p.x, y: p.y + r + 4, line1: named ? short(n.name) : n.ip, line2: named ? n.ip : short(made), pri: (focus || hot ? 100 : 0) + { me: 50, gateway: 40, lan: 30, group: 15, external: 10 }[kind] + (active ? 5 : 0), big: focus, color: kind === 'me' ? look.me : undefined });
     }
   }
   picks = picksNow;
 
   // connections
-  ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+  ctx.globalCompositeOperation = look.blend; ctx.lineCap = 'round';
   for (const f of flows.values()) {
     if (!nodes.has(f.a) || !nodes.has(f.b)) continue;
     ctrlFor(f);
@@ -375,8 +408,8 @@ function frame() {
     f.screen = screen;
     const pulse = Math.max(0, 1 - (now - f.pulse) / 1400), recent = f.idle !== null && f.idle < 30 ? .14 : .055;
     const on = selFlow === f, over = hover && hover.flow === f;
-    ctx.globalAlpha = on ? .95 : over ? .85 : Math.min(.75, recent + pulse * .5) * (selFlow ? .22 : 1);
-    ctx.strokeStyle = on || over ? '#ffffff' : (COLORS[f.proto] || '#d58cff');
+    ctx.globalAlpha = on ? .95 : over ? .85 : Math.min(.75, (recent + pulse * .5) * look.lineBoost) * (selFlow ? .22 : 1);
+    ctx.strokeStyle = on || over ? look.pick : (look.COLORS[f.proto] || look.COLORS.ARP);
     ctx.lineWidth = on ? 2.2 : over ? 1.8 : 1 + pulse * .7;
     ctx.stroke();
   }
@@ -397,22 +430,23 @@ function frame() {
     const p = it.p;
     if (it.k === 0) {
       const n = it.n, a = n.online === false ? .42 : 1, r = it.r;
-      if (n.send > .02) { ctx.globalCompositeOperation = 'lighter'; sprite(GLOWS.send, p.x, p.y, r * (2.6 + n.send * 1.3), n.send * .8); }
+      if (n.send > .02) { ctx.globalCompositeOperation = look.blend; sprite(GLOWS.send, p.x, p.y, r * (2.6 + n.send * 1.3), n.send * .8); }
       ctx.globalCompositeOperation = 'source-over';
       sprite(BALLS[n.kind], p.x, p.y, r, a);
       if (n.send > .02) sprite(BALLS.send, p.x, p.y, r, n.send * .85);
-      if ((hover && hover.n === n) || (sel && sel.ip === n.ip)) { ctx.globalAlpha = .9; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(p.x, p.y, r + 4, 0, 7); ctx.stroke(); }
+      if ((hover && hover.n === n) || (sel && sel.ip === n.ip)) { ctx.globalAlpha = .9; ctx.strokeStyle = look.pick; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(p.x, p.y, r + 4, 0, 7); ctx.stroke(); }
     } else if (it.k === 1) {
       const f = it.port.flash, heat = it.port.heat, r = it.r * (1 + f * .28), on = sel && sel.flow === it.port.flow, over = hover && hover.port === it.port;
-      if (f > .02) { ctx.globalCompositeOperation = 'lighter'; sprite(GLOWS.port, p.x, p.y, Math.max(6 + f * 7, r * (2.2 + f * 1.4)), f * .42); }
+      if (f > .02) { ctx.globalCompositeOperation = look.blend; sprite(GLOWS.port, p.x, p.y, Math.max(6 + f * 7, r * (2.2 + f * 1.4)), f * .42); }
       ctx.globalCompositeOperation = 'source-over';
       sprite(BALLS.port, p.x, p.y, r, .32 + .55 * Math.min(1, f + (on || over ? .6 : 0)));
-      if (heat > .25 || on || over || p.s > 1.9) texts.push({ x: p.x, y: p.y - 20, line1: it.port.label, pri: 60 + heat * 30 + (on ? 40 : 0), color: '#e8c078', big: on });
+      if (heat > .25 || on || over || p.s > 1.9) texts.push({ x: p.x, y: p.y - 20, line1: it.port.label, pri: 60 + heat * 30 + (on ? 40 : 0), color: look.port, big: on });
     } else {
       const q = it.q, r = q.r * Math.max(.6, Math.min(2.4, p.s));
-      ctx.globalCompositeOperation = 'lighter';
-      sprite(GLOWS[q.proto] || GLOWS.other, p.x, p.y, r * 3, .75);
-      sprite(GLOWS.white, p.x, p.y, r * .9, .9);
+      ctx.globalCompositeOperation = look.blend;
+      sprite(GLOWS[q.proto] || GLOWS.other, p.x, p.y, r * 3, look.core ? .75 : 1);
+      if (look.core) sprite(GLOWS.white, p.x, p.y, r * .9, .9);
+      else { ctx.globalAlpha = 1; ctx.fillStyle = look.COLORS[q.proto] || look.COLORS.ARP; ctx.beginPath(); ctx.arc(p.x, p.y, r * .8, 0, 7); ctx.fill(); }
     }
   }
   label(texts);

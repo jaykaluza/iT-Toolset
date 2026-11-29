@@ -1,7 +1,7 @@
 /* My DHCP: layout is a fixed sidebar, a top toolbar and a scrolling content column.
    Palette: cool neutral greys with one blue accent; status colours are separate from the accent. */
 :root {
-  --bg: #f5f5f7; --surface: #ffffff; --surface-2: #fafafb; --ink: #1c2733; --muted: #5d6b7a;
+  --bg: #ffffff; --surface: #ffffff; --surface-2: #fafafb; --ink: #1c2733; --muted: #5d6b7a;
   --line: #e2e2e7; --accent: #0b63c5; --accent-ink: #ffffff; --accent-soft: #e5f0fc;
   --ok: #17803d; --ok-soft: #e3f4ea; --warn: #9a6400; --warn-soft: #fdf1d6;
   --err: #b42318; --err-soft: #fde8e6; --info: #1d5fa8; --info-soft: #e3eefb;

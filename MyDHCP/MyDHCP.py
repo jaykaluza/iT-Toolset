@@ -29,7 +29,7 @@ import winreg
 HERE = os.path.dirname(os.path.abspath(__file__))
 FROZEN = getattr(sys, 'frozen', False)       # running as MyDHCP.exe
 APP_NAME = 'My DHCP'
-APP_VERSION = '1.4.10'                        # the same as $script:Version in the module
+APP_VERSION = '1.4.11'                        # the same as $script:Version in the module
 WINDIR = os.environ.get('SystemRoot', r'C:\Windows')
 SYSTEM32 = os.path.join(WINDIR, 'System32')
 POWERSHELL = os.path.join(SYSTEM32, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
