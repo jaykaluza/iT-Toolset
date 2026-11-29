@@ -40,15 +40,28 @@ header button{font:inherit;font-size:11px;font-weight:500;color:#111;background:
 header button:hover{background:#e6e3f7}
 
 main{max-width:1080px;margin:0 auto;padding:46px 40px 12px}
-.display{font:400 clamp(30px,3.6vw,46px)/1.08 Inter,sans-serif;letter-spacing:-.035em;margin:0 0 14px;max-width:none;color:var(--ink)}
+.display{font:400 clamp(30px,3.6vw,46px)/1.08 Inter,sans-serif;letter-spacing:-.035em;margin:0;max-width:none;color:var(--ink)}
 .display .bar{font-weight:300;color:#b9b6cf;margin:0 .3em 0 .2em}
 .display span{font-style:normal;font-weight:400}
 .rule{display:none}
+/* the headline and, beside it, the button that plays the how-to video */
+.title-row{display:flex;flex-wrap:wrap;align-items:center;column-gap:16px;margin-bottom:14px}
+.howto-btn{display:inline-flex;align-items:center;gap:7px;font:600 12px/1 Inter,sans-serif;color:#111;background:#fff;border:1px solid #d3d0e6;border-radius:999px;padding:7px 14px 7px 11px;cursor:pointer;white-space:nowrap}
+.howto-btn:hover{border-color:#111}
+.howto-btn::before{content:"";width:0;height:0;border-left:9px solid #8c1515;border-top:5.5px solid transparent;border-bottom:5.5px solid transparent}
+/* as wide as the window allows while the whole 16:9 picture still fits its height */
+#howto{border:0;padding:0;width:min(1200px,94vw,calc((94vh - 44px) * 16 / 9));max-width:94vw;max-height:94vh;overflow:hidden;border-radius:14px;background:#161617;color:#f5f5f7;box-shadow:0 40px 100px -20px rgba(0,0,0,.7)}
+#howto::backdrop{background:rgba(14,12,30,.72);backdrop-filter:blur(3px)}
+.howto-head{display:flex;align-items:center;justify-content:space-between;gap:12px;height:44px;padding:0 10px 0 16px;font:600 14px/1 Inter,sans-serif}
+.howto-head button{all:unset;cursor:pointer;font:400 26px/1 Inter,sans-serif;padding:0 6px;opacity:.85}
+.howto-head button:hover{opacity:1}
+.howto-head button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+#howto video{display:block;width:100%;height:auto;aspect-ratio:16/9;background:#161617}
 .lede{font-size:17.3px;line-height:1.5;color:var(--muted);max-width:30em;margin:0 0 24px}
 /* signed in: just the headline and the tools */
 body:has(#signin.hidden) .lede,body:has(#signin.hidden) .hero-side{display:none}
 body:has(#signin.hidden) .hero{display:block}
-body:has(#signin.hidden) .display{margin-bottom:26px}
+body:has(#signin.hidden) .title-row{margin-bottom:26px}
 body:has(#signin.hidden) #tools{margin-top:0!important}
 
 .hero{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:56px;align-items:center}
@@ -224,9 +237,9 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
 @media (max-width:800px){.hint{position:static}.hint .pop{left:8px;right:8px;width:auto;top:auto}}
 @media (max-width:900px){.hero{display:block}.hero-side{display:none}}
 /* short windows: the panel on the right goes first, the intro text only when there is really no room */
-@media (max-height:700px){.hero{display:block}.hero-side{display:none}main{padding-top:28px}.display{margin-bottom:10px}.lede{margin-bottom:16px}}
+@media (max-height:700px){.hero{display:block}.hero-side{display:none}main{padding-top:28px}.title-row{margin-bottom:10px}.lede{margin-bottom:16px}}
 /* short windows: drop the intro line so the screenshots keep their room */
-@media (max-height:660px){main{padding-top:20px}.display{margin-bottom:8px;font-size:clamp(26px,3vw,36px)}}
+@media (max-height:660px){main{padding-top:20px}.title-row{margin-bottom:8px}.display{font-size:clamp(26px,3vw,36px)}}
 @media (max-height:460px){.lede{display:none}}
 /* narrower windows: two rows of three cards */
 @media (min-width:901px) and (max-width:1239px){.tool-grid{grid-template-columns:repeat(3,minmax(0,230px))}}
@@ -247,7 +260,8 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
   .more-menu{left:auto;right:8px;bottom:auto;top:calc(100% - 4px)}
   .tool:has(.more-menu:not(.hidden)){z-index:6}
   .lede{font-size:15px;margin-bottom:14px}
-  .display{font-size:26px;margin-bottom:14px}
+  .title-row{margin-bottom:14px}
+  .display{font-size:26px}
   main{padding:26px 16px 12px}
   #authBox p.muted:last-child{display:none}
   footer{padding:0 16px 10px}
@@ -263,7 +277,10 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
 </header>
 
 <main>
-  <h2 class="display">IT Toolset</h2>
+  <div class="title-row">
+    <h2 class="display">IT Toolset</h2>
+    <button type="button" class="howto-btn" id="howtoBtn" aria-haspopup="dialog">How to run it</button>
+  </div>
   <div class="rule" aria-hidden="true"></div>
   <section class="hero">
     <div class="hero-main">
@@ -459,6 +476,14 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
 <dialog id="zoom" aria-label="Enlarged screenshot">
   <img id="zoomImg" alt="">
   <div class="cap"><b id="zoomApp"></b><small id="zoomNote"></small><button type="button" class="zx" id="zoomClose" aria-label="Close">×</button></div>
+</dialog>
+
+<!-- the how-to video: nothing of it is downloaded until the button is clicked -->
+<dialog id="howto" aria-labelledby="howtoTitle">
+  <div class="howto-head"><span id="howtoTitle">How to run it</span><button type="button" id="howtoClose" aria-label="Close">&times;</button></div>
+  <video id="howtoVideo" src="how-to-run.mp4" poster="how-to-run.jpg" width="1920" height="1080" controls muted playsinline preload="none"
+    aria-label="How to run a tool: click RUN, download the app, open it, allow it, and it opens in your browser. The next time, click RUN and Open.">
+    Your browser can't play this video. <a href="how-to-run.mp4">Download it</a>.</video>
 </dialog>
 
 <footer>Nesiam.com</footer>
@@ -746,6 +771,12 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenus(); });
 
+// "How to run it": the video, from the start, in a popup; closing it (button, Escape or a click outside) stops it
+$('#howtoBtn').onclick = () => { const film = $('#howtoVideo'); $('#howto').showModal(); film.currentTime = 0; film.play().catch(() => {}); };
+$('#howtoClose').onclick = () => $('#howto').close();
+$('#howto').addEventListener('click', e => { if (e.target === $('#howto')) $('#howto').close(); });
+$('#howto').addEventListener('close', () => $('#howtoVideo').pause());
+
 const watchKnown = () => { if (isWindows) for (const t of TOOLS) if (setup.done(t)) watchApp(t); };
 show(store.get());
 if (store.get()) watchKnown();
@@ -787,7 +818,7 @@ if (store.get()) watchKnown();
   document.getElementById('next').addEventListener('click', () => { stop(); a += 1; draw(); });
   dots.forEach((d, i) => d.addEventListener('click', () => { stop(); go(i); }));
   document.addEventListener('keydown', e => {
-    if (dlg.open || /input|textarea|select/i.test(document.activeElement.tagName) || getComputedStyle(showcase).display === 'none') return;
+    if (document.querySelector('dialog[open]') || /input|textarea|select/i.test(document.activeElement.tagName) || getComputedStyle(showcase).display === 'none') return;
     if (e.key === 'ArrowLeft') { stop(); a -= 1; draw(); } else if (e.key === 'ArrowRight') { stop(); a += 1; draw(); }
   });
   let sx = null;   // swipe: a quick drag left or right turns the stack
@@ -806,7 +837,7 @@ if (store.get()) watchKnown();
   function start() {
     clearInterval(timer);
     if (matchMedia('(prefers-reduced-motion:reduce)').matches) return;
-    timer = setInterval(() => { if (!document.hidden && !dlg.open) { a += 1; draw(); } }, 4500);
+    timer = setInterval(() => { if (!document.hidden && !document.querySelector('dialog[open]')) { a += 1; draw(); } }, 4500);
   }
   draw(); start();
 })();
