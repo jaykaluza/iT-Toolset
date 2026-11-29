@@ -47,10 +47,11 @@ import hacktools   # adds hacking tools, Sticky Keys and more backdoors to the H
 import exposure   # adds the Exposure scan: Wi-Fi, SNMP, local web services, developer ports, the network itself
 import creds   # adds the saved cloud/tool credentials scan
 import browsertest as B   # the browser security self-test (modelled on BrowserAudit)
+import threatfeed   # the Latest threats tab: recently published Windows, Intel and AI flaws, compared with this PC
 
 APP_NAME = 'My Security'
 EXE_NAME = 'MySecurity.exe'
-APP_VERSION = '0.1.20'
+APP_VERSION = '0.1.21'
 HERE = os.path.dirname(os.path.abspath(__file__))
 FROZEN = getattr(sys, 'frozen', False)
 RESOURCES = getattr(sys, '_MEIPASS', HERE)
@@ -109,6 +110,7 @@ class App:
         self.stop = threading.Event()
         self.stopping = False
         self.action_lock = threading.Lock()
+        self.latest = threatfeed.Feed(APP_DIR, changed=self.bump, safe_to_write=lambda folder: not is_redirected(folder))
 
     def bump(self):
         with self.lock:
@@ -690,7 +692,7 @@ class App:
                     'events': self.events, 'watching': self.watch_started, 'guard': self.guard_on, 'tabs': self.tabs, 'tabAt': self.tab_at, 'alerts': self.alerts[:20],
                     'tabFindings': {k: self._public(v) for k, v in self.tab_findings.items()}, 'blocks': self.blocks, 'quarantineDir': X.QUARANTINE, 'notice': self.notice if self.notice and time.time() - self.notice['At'] < 300 else None, 'attempts': self.attempts,
                     'undo': [{k: u[k] for k in ('Id', 'Label', 'What')} for u in self.undo],
-                    'dismissed': [{'Id': k, **v} for k, v in self.dismissed.items()], 'browserTest': self.browser_test}
+                    'dismissed': [{'Id': k, **v} for k, v in self.dismissed.items()], 'browserTest': self.browser_test, 'latest': self.latest.status()}
 
 
 # ---------------------------------------------------------------- local dashboard server (same rules as My Connections)
@@ -762,6 +764,9 @@ def make_handler(app, page_bytes, token, port, launch_key, nonce):
                 return self.send_json(200, {'app': 'MySecurity', 'version': APP_VERSION, 'stopping': app.stopping}, {'Access-Control-Allow-Origin': origin, 'Vary': 'Origin'})
             if not self.token_ok():
                 return self.send_json(403, {'ok': False, 'message': 'Not allowed. Reload the dashboard.'})
+            if self.path == '/latest':
+                app.last_client = time.time()
+                return self.send_json(200, app.latest.listing())
             if self.path.startswith('/data'):
                 app.last_client = time.time()
                 if app.stopping:
@@ -821,6 +826,12 @@ def make_handler(app, page_bytes, token, port, launch_key, nonce):
                     app.guard_on = bool(b['on'])
                     app.bump()
                     r = {'ok': True, 'message': 'Browser guard is on.' if app.guard_on else 'Browser guard is off.'}
+                elif self.path == '/latest-refresh':
+                    started = app.latest.refresh()
+                    r = {'ok': True, 'message': 'Getting the latest threats. This takes about two minutes.' if started else 'Already getting the latest threats.'}
+                elif self.path == '/latest-open':
+                    page = {'windowsupdate': 'ms-settings:windowsupdate', 'store': 'ms-windows-store://downloadsandupdates'}.get(str(b['page']))
+                    r = X.open_settings(page) if page else {'ok': False, 'message': 'That page can\'t be opened from here.'}
                 elif self.path == '/openlog':
                     r = app.open_log()
                 elif self.path == '/quit':
@@ -985,6 +996,7 @@ def main():
     threading.Thread(target=app.guard_loop, daemon=True).start()
     threading.Thread(target=app.refresh_blocks, daemon=True).start()
     threading.Thread(target=app.attempts_loop, daemon=True).start()
+    app.latest.refresh()   # the newest published threats, fetched at every start
     server, port, launch_key = start_server(app, args.port)
     url = f'http://localhost:{port}/?k={launch_key}'
     app.url = url

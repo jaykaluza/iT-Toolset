@@ -50,6 +50,7 @@ tr.s-critical td{background:var(--crit-bg)}tr.s-high td{background:var(--high-bg
 .title{font-weight:600}.small{color:var(--muted);font-size:12px}.mono{font:11.5px Consolas,monospace;color:var(--muted);white-space:pre-wrap;word-break:break-all}
 .note{background:var(--panel-2);color:var(--muted);border-radius:12px;padding:9px 14px;margin:0 0 10px;line-height:1.5;font-size:12px}.note b{color:var(--text);font-weight:600}
 .empty{padding:30px;text-align:center;color:var(--muted)}
+.steps{margin:2px 0 4px;padding-left:20px}.note.offline{background:var(--crit-bg);color:var(--crit)}.note.offline b{color:var(--crit)}
 h3{font-size:14px;font-weight:600;margin:16px 0 4px}h3:first-child{margin-top:0}h3 .small{font-weight:400}
 .hero{display:flex;flex-wrap:wrap;gap:16px 26px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin-bottom:10px}
 .score{flex:none;width:84px;height:84px;border-radius:50%;display:grid;place-items:center;font:700 25px/1 -apple-system,"Segoe UI",system-ui;color:var(--low);background:#fff;border:3px solid var(--low)}.score.good{color:var(--good);border-color:var(--good)}.score.fair{color:var(--med);border-color:var(--med)}.score.poor{color:var(--high);border-color:var(--high)}.score.bad{color:var(--crit);border-color:var(--crit)}
@@ -105,7 +106,7 @@ a.link{color:var(--accent);text-decoration:none;cursor:pointer}a.link:hover{text
 const TOKEN = '__MYSEC_TOKEN__';
 const TABS = [['auto','Autopilot',[]],['ports','Ports',['ports']],['shares','Shares',['shares']],['protocols','Protocols',['protocols']],['accounts','Accounts',['accounts','adminsetup']],['services','Services',['services']],['system','System',['system']],
   ['firewall','Firewall',['firewall']],['backdoors','Hacker tricks',['tricks']],['lateral','Lateral',['lateral']],['pentest','Pentest',['pentest','creds']],['exposure','Exposure',['exposure','outside']],
-  ['malware','Malware',['malware']],['processes','Processes',[]],['downloads','Downloads',['downloads']],['apps','Apps',['apps','userapps']],['patches','Patches',['patches']],['threats','Threats',['threats','attacks']],['browsers','Browsers',['browsers','extensions']],['events','Events',['events']],['health','Health',['health','cleanup']],['blocked','Blocked',[]],['quarantine','Quarantine',[]]];
+  ['malware','Malware',['malware']],['processes','Processes',[]],['downloads','Downloads',['downloads']],['apps','Apps',['apps','userapps']],['patches','Patches',['patches']],['threats','Threats',['threats','attacks']],['latest','Latest threats',[]],['browsers','Browsers',['browsers','extensions']],['events','Events',['events']],['health','Health',['health','cleanup']],['blocked','Blocked',[]],['quarantine','Quarantine',[]]];
 const LEAD = {shares:'Shared folders and how Windows file sharing (SMB) is set up. This is the most attacked part of Windows.',protocols:'Old network languages that attackers abuse. Most can be turned off with no effect on modern devices.',accounts:'Who can sign in and who has administrator rights.',services:'Background programs that start with Windows, and remote-control tools that can act as a back door.',system:'The main protections: antivirus, firewall, User Account Control, disk encryption, and signs that traffic is being redirected.',malware:'Signs of malware, spyware and keyloggers, and everything that starts automatically.',downloads:'Programs and scripts in Downloads, Desktop, Documents and temporary folders. Clearing moves a file to quarantine, which can be undone.',patches:'Missing Windows updates.',apps:'Apps with newer versions, and apps installed only for this user, with what makes each one risky.',firewall:'Rules that let the network in. These are the rules attackers add or abuse.',backdoors:'The places attackers hide so they survive a restart, and the settings they change to get more rights.',lateral:'How an intruder could move from this PC to your other devices, or into this PC from them. Close the doors here. While the app is open it also warns you when an account gains admin rights or a suspicious service appears.',pentest:'Can a normal account or malware on this PC get more privileges? Each test checks a known route to full control. It only looks: nothing is exploited or changed.',exposure:'What this PC and your connection expose to others. On your network: Wi-Fi security and look-alike networks, devices answering SNMP with the factory password, web servers and developer tools running here, and signs of a fake router. From the internet: what the outside can see. It only looks: nothing is exploited or changed.',events:'Errors and critical events from Event Viewer in the last 7 days, explained.',health:'What is slowing this PC down, memory leaks, disks that are filling up or failing, and browsing data and temporary files to clear.'};
 const PROBE_INFO = {pentest:'Each item runs one read-only test for a known way a standard account or malware could gain more control. The twelve checks: always-elevated installers (AlwaysInstallElevated), programs a standard user can overwrite, writable SYSTEM scheduled-task files, weak service permissions, writable folders in the system PATH, read access to the password database (SAM), dangerous account privileges, Windows answer files holding passwords, passwords in command history, saved Windows credentials, print-driver settings (PrintNightmare), and what your network can reach. It only reads settings, the registry, file and folder permissions, and the list of running programs — nothing is attacked, and nothing on this PC is changed or written to disk unless you press a fix button, which always asks first and can be undone from the Blocked tab.',exposure:'These checks only look. On your network they read your Wi-Fi settings, ask your router and this PC a single read-only SNMP question, and open one page on any web server running here. From the internet they look up what public scanners have already recorded about your address. Nothing is attacked, and nothing on this PC is changed or written to disk — unless you press a fix button, which always asks first.'};
 const CHECK_HELP = {
@@ -124,7 +125,7 @@ const CHECK_HELP = {
 };
 const SEVL = {critical:'Critical',high:'High',medium:'Medium',low:'Low',info:'Info',ok:'OK'}, RANK = {critical:4,high:3,medium:2,low:1,info:0,ok:-1};
 const PROBLEM_MIN = 2;   // "Problems only" keeps Medium and above on every tab; Low and informational items are minor
-const S = {tab:'auto', q:'', problems:false, chips:new Set(), how:false, howtest:false, proc:'all', tools:false};
+const S = {tab:'auto', larea:'all', lshow:'mine', lopen:new Set(), q:'', problems:false, chips:new Set(), how:false, howtest:false, proc:'all', tools:false};
 try { S.tab = localStorage.getItem('mysec-tab') || 'auto'; } catch(e) {}
 const $ = s => document.querySelector(s);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -415,6 +416,55 @@ function threatsTab() {
       latest.map(v => { const st = THREAT_STATE[v.State]; return `<tr><td>${esc(v.Added)}</td><td><span class="pill ${st[1]}">${st[0]}</span>${v.Match ? `<div class="small">${esc(v.Match)}</div>` : ''}</td><td><span class="title">${esc(v.Name)}</span>${v.Ransomware ? ' <span class="pill p-critical">Ransomware</span>' : ''}<div class="small">${esc(v.Desc)}</div></td><td><a class="link" href="https://nvd.nist.gov/vuln/detail/${encodeURIComponent(v.Cve)}" target="_blank" rel="noopener">${esc(v.Cve)}</a></td></tr>`; }).join('') + '</tbody></table>' : '');
 }
 
+// ---- Latest threats: recently published Windows, Intel and AI flaws (threatfeed.py)
+let L = null, latestLoading = false, latestWarned = false;
+const LSTATE = {affected: ['Affects this PC', 'p-critical', 'critical'], check: ['Check this', 'p-medium', 'medium'], fixed: ['Fixed here', 'p-done', 'ok'], vendor: ['Fixed by the vendor', 'p-done', 'ok'], none: ['Not on this PC', 'p-low', 'low']};
+const LAREA = {windows: 'Windows', intel: 'Intel', ai: 'AI'};
+async function loadLatest() {
+  if (latestLoading) return;
+  latestLoading = true;
+  try { const r = await fetch('/latest', {headers: {'X-MySec-Token': TOKEN}, cache: 'no-store'}); if (r.ok) { L = await r.json(); if (S.tab === 'latest') render(); } }
+  catch (e) { /* the main check notices when the app has stopped */ }
+  latestLoading = false;
+}
+function latestCard(group) {
+  const f = group[0], st = LSTATE[f.State] || LSTATE.none, more = group.slice(1);
+  const cves = f.Cves.slice(0, 4).join(', ') + (f.Cves.length > 4 ? ` +${f.Cves.length - 4}` : '');
+  const open = f.Page ? `<button class="btn" data-lopen="${esc(f.Page)}">${f.Page === 'store' ? 'Open Microsoft Store' : 'Open Windows Update'}</button>` : '';
+  const link = o => safeLink(o.Link) ? `<a class="link" href="${safeLink(o.Link)}" target="_blank" rel="noopener">${esc(o.Cves[0] || 'Advisory')}</a>` : esc(o.Cves[0] || '');
+  return `<div class="card ${st[2]}"><div class="top"><span class="pill ${st[1]}">${st[0]}</span><span class="title">${esc(f.Title)}</span><span class="acts">${open}</span></div>
+    <p class="hint">${esc(LAREA[f.Area])} · published ${esc(f.Date)}${f.Severity ? ' · ' + esc(f.Severity) : ''}${f.Score ? ' · score ' + esc(f.Score) : ''}${f.Exploited ? ' <span class="pill p-critical">Being exploited now</span>' : ''} · ${esc(cves)} ${safeLink(f.Link) ? `· <a class="link" href="${safeLink(f.Link)}" target="_blank" rel="noopener">Read the advisory</a>` : ''}</p>
+    ${f.What ? `<p class="why">${esc(f.What)}</p>` : ''}<p class="why"><b>Is this PC affected?</b> ${esc(f.Why)}</p>
+    ${f.Fix.length ? `<p class="why"><b>How to fix it:</b></p><ol class="steps">${f.Fix.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
+    ${more.length ? `<details class="how" data-more="${esc(f.Id)}" ${S.lopen.has(f.Id) ? 'open' : ''}><summary>${more.length} more with the same answer and fix</summary>${more.slice(0, 80).map(o => `<div class="clr"><span>${o.Exploited ? '<span class="pill p-critical">Exploited</span> ' : ''}${esc(o.Title)}</span><span>${link(o)}</span></div>`).join('')}</details>` : ''}</div>`;
+}
+function latestTab() {
+  const s = D.latest;
+  if (!L || L.rev !== s.rev) loadLatest();
+  const n = k => s.counts[k] || 0;
+  const when = ['windows', 'intel', 'ai'].map(k => `${LAREA[k]}: ${s.at[k] ? esc(s.at[k].slice(0, 16).replace('T', ' ')) : 'never'}`).join(' · ');
+  const head = `<div class="hero"><div class="txt"><b class="v">${s.busy ? 'Getting the latest threats…' : n('affected') ? `${n('affected')} recent threats affect this PC` : s.total ? 'No recent threat is confirmed to affect this PC' : 'No threat list yet'}</b>
+      <div>${n('check')} to check · ${n('fixed') + n('vendor')} already fixed · ${n('none')} not on this PC</div>
+      <div class="small">Last downloaded — ${when}</div>${s.busy ? `<div class="small"><b>${esc(s.step)}</b></div>` : ''}</div>
+      <button class="btn big solid" data-latest="refresh" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Downloading…' : 'Get the latest'}</button></div>` +
+    (s.message ? `<div class="note ${s.offline ? 'offline' : ''}"><b>${s.offline ? 'No connection.' : 'Note.'}</b> ${esc(s.message)}</div>` : '');
+  if (!L) return head + '<div class="empty">Loading…</div>';
+  const pc = L.pc, about = pc.windows ? `<div class="note">Compared with this PC: <b>${esc(pc.windows)}</b>${pc.cpu ? ' · ' + esc(pc.cpu) : ''}${pc.bios ? ' · BIOS ' + esc(pc.bios) : ''}${pc.edge ? ' · Edge ' + esc(pc.edge) : ''}<br>AI tools found: ${pc.ai.length ? esc(pc.ai.join(', ')) : 'none'}</div>` : '';
+  const chips = (set, list) => list.map(([v, t]) => `<span class="chip ${S[set] === v ? 'pick' : ''}" data-l${set === 'larea' ? 'area' : 'show'}="${v}">${t}</span>`).join('');
+  const bar = `<div class="chips" style="margin:0 0 10px">${chips('larea', [['all', 'All'], ['windows', 'Windows'], ['intel', 'Intel'], ['ai', 'AI threats']])}<span style="width:14px"></span>${chips('lshow', [['mine', 'Concerns this PC'], ['fixed', 'Already fixed'], ['none', 'Not on this PC'], ['all', 'Everything']])}</div>`;
+  const wanted = {mine: ['affected', 'check'], fixed: ['fixed', 'vendor'], none: ['none'], all: Object.keys(LSTATE)}[S.problems ? 'mine' : S.lshow];
+  const rows = L.items.filter(f => (S.larea === 'all' || f.Area === S.larea) && wanted.includes(f.State) && hit(f));
+  const groups = new Map();
+  for (const f of rows) { const key = f.State === 'affected' || f.State === 'check' ? [f.Area, f.State, f.Why, f.Fix.join('|')].join('\n') : f.Id; if (!groups.has(key)) groups.set(key, []); groups.get(key).push(f); }
+  const cards = [...groups.values()];
+  // the newest AI threats are always in view, whether or not they concern this PC
+  const ai = S.lshow === 'mine' && (S.larea === 'all' || S.larea === 'ai') ? L.items.filter(f => f.Area === 'ai' && hit(f)).sort((a, b) => b.Date.localeCompare(a.Date)).slice(0, 15) : [];
+  const newest = ai.length ? `<h3>Newest AI threats <span class="small">published recently, with the answer for this PC</span></h3><table><colgroup><col style="width:88px"><col style="width:150px"><col><col style="width:160px"></colgroup><thead><tr><th>Published</th><th>On this PC</th><th>Threat</th><th>ID</th></tr></thead><tbody>${ai.map(f => { const st = LSTATE[f.State] || LSTATE.none; return `<tr><td>${esc(f.Date)}</td><td><span class="pill ${st[1]}">${st[0]}</span></td><td><span class="title">${esc(f.Title.replace(/^CVE-[\d-]+: /, ''))}</span>${f.Exploited ? ' <span class="pill p-critical">Being exploited now</span>' : ''}<div class="small">${esc(f.What)}</div><div class="small"><b>${esc(f.Why)}</b></div></td><td>${safeLink(f.Link) ? `<a class="link" href="${safeLink(f.Link)}" target="_blank" rel="noopener">${esc(f.Cves[0] || 'Advisory')}</a>` : esc(f.Cves[0] || '')}</td></tr>`; }).join('')}</tbody></table>` : '';
+  return head + about + bar + (cards.length ? cards.slice(0, 150).map(latestCard).join('') + (cards.length > 150 ? `<div class="note">${cards.length - 150} more. Use the search box to find one.</div>` : '')
+    : `<div class="empty">${s.busy ? 'Still downloading…' : !s.total ? 'Nothing to show yet.' : S.lshow === 'mine' || S.problems ? 'Nothing in this list concerns this PC. Choose <b>Already fixed</b> or <b>Everything</b> to see the rest.' : 'Nothing matches.'}</div>`) + newest +
+    `<div class="note">Sources: Microsoft Security Response Center (last three monthly releases), the US National Vulnerability Database (Intel's advisories and AI tools, about four months) and CISA's exploited list. Older flaws, and software not listed here, are covered by the Threats, Apps and Patches tabs. <b>Check this</b> means My Security found the product but could not confirm the version.</div>`;
+}
+
 // ---- Browsers
 function browsersTab() {
   const tf = D.tabFindings || {};
@@ -553,6 +603,7 @@ function render() {
     let n = cats.flatMap(k => D.scans[k].findings).filter(f => RANK[f.Sev] >= 2 && !f.Done);
     if (id === 'processes') n = D.events.filter(e => e.Running && RANK[e.Sev] >= 3);
     if (id === 'browsers') n = n.concat(D.tabs.filter(t => RANK[t.Sev] >= 3));
+    if (id === 'latest') { const l = D.latest, k = l.counts.affected || l.counts.check || 0; return `<button data-t="${id}" class="${id === S.tab ? 'on' : ''}" title="${esc(l.offline ? 'No connection' : l.busy ? 'Downloading the latest threats' : '')}">${label}${l.offline ? '<span class="n">!</span>' : k ? `<span class="n ${l.counts.affected ? 'critical' : 'medium'}">${k}</span>` : ''}</button>`; }
     if (id === 'quarantine') { const k = (D.blocks.quarantine || []).length; return `<button data-t="${id}" class="${id === S.tab ? 'on' : ''}">${label}${k ? `<span class="n medium">${k}</span>` : ''}</button>`; }
     const top = n.reduce((m, f) => Math.max(m, RANK[f.Sev]), 0);
     return `<button data-t="${id}" class="${id === 'auto' ? 'auto ' : ''}${id === S.tab ? 'on' : ''}">${label}${n.length ? `<span class="n ${top === 4 ? 'critical' : top === 2 ? 'medium' : ''}">${n.length}</span>` : ''}</button>`;
@@ -567,7 +618,7 @@ function render() {
   const keep = document.activeElement && document.activeElement.id === 'bport' ? $('#bport').value : null;
   const y = scrollY;
   QTIPS = {};
-  $('#view').innerHTML = ({auto: autoTab, ports: portsTab, processes: processesTab, threats: threatsTab, browsers: browsersTab, blocked: blockedTab, quarantine: quarantineTab}[S.tab] || (() => genericTab(S.tab)))() + qSection(S.tab);
+  $('#view').innerHTML = ({auto: autoTab, ports: portsTab, processes: processesTab, threats: threatsTab, latest: latestTab, browsers: browsersTab, blocked: blockedTab, quarantine: quarantineTab}[S.tab] || (() => genericTab(S.tab)))() + qSection(S.tab);
   if (keep !== null) { $('#bport').value = keep; $('#bport').focus(); }
   scrollTo(0, y);
 }
@@ -592,6 +643,12 @@ $('#view').onclick = async e => {
   if (t.closest('.how summary')) { S.how = !t.closest('details').open; return; }
   if (t.closest('.howtest summary')) { S.howtest = !t.closest('details').open; return; }
   if (t.closest('.toolsbox summary')) { S.tools = !t.closest('details').open; return; }
+  if (t.dataset.latest) { toast(await post('/latest-refresh')); return poll(true); }
+  if (t.dataset.lopen) return toast(await post('/latest-open', {page: t.dataset.lopen}));
+  if (t.dataset.larea) { S.larea = t.dataset.larea; return render(); }
+  if (t.dataset.lshow) { S.lshow = t.dataset.lshow; return render(); }
+  const more = t.closest('details[data-more] > summary');
+  if (more) { const id = more.parentElement.dataset.more; more.parentElement.open ? S.lopen.delete(id) : S.lopen.add(id); return; }
   const chip = t.closest('[data-chip]');
   if (chip) { const k = chip.dataset.chip; S.chips.has(k) ? S.chips.delete(k) : S.chips.add(k); return render(); }
   if (t.closest('#score')) { if (S.chips.size) { S.chips.clear(); render(); } return; }
@@ -620,7 +677,7 @@ async function poll(once) {
   try {
     const r = await fetch('/data?rev=' + REV, {headers: {'X-MySec-Token': TOKEN}, cache: 'no-store'});
     if (r.status === 403) { $('#meta').textContent = 'The app restarted, reconnecting…'; setTimeout(() => location.reload(), 1000); return; }
-    if (r.ok) { const d = await r.json(); if (d.stopping) return closed(); if (!d.same) { D = d; REV = d.rev; render(); if (D.notice && !noticeShown) { noticeShown = true; toast(D.notice); } } }
+    if (r.ok) { const d = await r.json(); if (d.stopping) return closed(); if (!d.same) { D = d; REV = d.rev; render(); if (D.notice && !noticeShown) { noticeShown = true; toast(D.notice); } if (D.latest.offline && !latestWarned) { latestWarned = true; toast({ok: false, message: D.latest.message}); } if (!D.latest.offline) latestWarned = false; } }
   } catch (e) { return closed(); }
   timer = setTimeout(poll, 2000);
 }

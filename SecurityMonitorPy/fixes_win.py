@@ -25,7 +25,7 @@ ICACLS = os.path.join(S.SYSTEM32, 'icacls.exe')
 NO_TOUCH_PROCS = {'system', 'system idle', 'registry', 'secure system', 'memcompression', 'memory compression', 'smss', 'csrss', 'wininit', 'winlogon', 'services', 'lsass', 'lsaiso', 'fontdrvhost', 'dwm', 'svchost',
                   'msmpeng', 'nissrv', 'mpdefendercoreservice', 'securityhealthservice', 'smartscreen', 'csfalconservice', 'csfalconcontainer', 'explorer'}
 SHARED_HOSTS = {'powershell', 'pwsh', 'cmd', 'conhost', 'msedgewebview2', 'dllhost', 'rundll32', 'runtimebroker', 'backgroundtaskhost', 'taskhostw', 'wscript', 'cscript', 'sihost', 'wudfhost', 'searchprotocolhost', 'python', 'pythonw', 'py', 'mshta', 'regsvr32'}
-SETTINGS_PAGES = ('ms-settings:windowsupdate', 'ms-settings:appsfeatures', 'ms-settings:otherusers', 'ms-settings:network-proxy', 'ms-settings:storagesense', 'ms-settings:startupapps', 'ms-settings:network-status', 'ms-settings:network-wifisettings', 'ms-settings:workplace', 'windowsdefender://threatsettings', 'windowsdefender://coreisolation')
+SETTINGS_PAGES = ('ms-settings:windowsupdate', 'ms-settings:appsfeatures', 'ms-settings:otherusers', 'ms-settings:network-proxy', 'ms-settings:storagesense', 'ms-settings:startupapps', 'ms-settings:network-status', 'ms-settings:network-wifisettings', 'ms-settings:workplace', 'windowsdefender://threatsettings', 'windowsdefender://coreisolation', 'ms-windows-store://downloadsandupdates')
 QUARANTINE = os.path.join(os.environ.get('ProgramData', r'C:\ProgramData'), 'MySecurity', 'Quarantine') if S.is_admin() else os.path.join(S.APP_DIR, 'Quarantine')
 
 
