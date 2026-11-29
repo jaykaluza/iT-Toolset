@@ -269,7 +269,7 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
       <div class="peek"><span class="n">ii.</span><div><b>My Security</b><span class="t">What to fix first, in plain words.</span></div></div>
       <div class="peek"><span class="n">iii.</span><div><b>My Network</b><span class="t">Every device around you, in three dimensions.</span></div></div>
       <div class="peek"><span class="n">iv.</span><div><b>My Disk</b><span class="t">Every disk, how full and how healthy, and how to fix it.</span></div></div>
-      <div class="peek"><span class="n">v.</span><div><b>My AD Traffic</b><span class="t">Every call to your domain and DNS, and what is unsafe.</span></div></div>
+      <div class="peek"><span class="n">v.</span><div><b>My Active Directory Traffic</b><span class="t">Every call to your domain and DNS, and what is unsafe.</span></div></div>
     </div>
   </section>
 
@@ -374,13 +374,13 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
           <path d="M27 27.5H6M9.5 24L6 27.5"/></svg>
       </div>
       <div class="info">
-        <h3>My AD Traffic</h3>
+        <h3>My Active Directory Traffic</h3>
         <div class="muted">See every call your PC makes to domain controllers and DNS, and every other protocol and broadcast. Unsafe ones are marked, with how to fix them and what may break.</div>
       </div>
       <div class="tool-actions">
         <button class="run" id="runAdTraffic">RUN</button>
         <div class="more">
-          <button class="more-btn" aria-label="More options for My AD Traffic" aria-haspopup="true" aria-expanded="false" title="More options">⋯</button>
+          <button class="more-btn" aria-label="More options for My Active Directory Traffic" aria-haspopup="true" aria-expanded="false" title="More options">⋯</button>
           <div class="more-menu hidden">
             <button class="more-item" id="removeAdTrafficLink">Remove the RUN link</button>
           </div>
@@ -453,8 +453,8 @@ const TOOLS = [
    download: `${REPO}/releases/download/network-v0.6/MyNetwork.exe`, release: `${REPO}/releases/tag/network-v0.6`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/network-v0.6', events: false},
   {name: 'My Disk', exe: 'MyDisk.exe', scheme: 'mydisk', ports: [8811, 8812, 8813], apps: ['My Disk'], key: 'mydisk-setup', run: '#runDisk', remove: '#removeDiskLink',
    download: `${REPO}/releases/download/disk-v0.5/MyDisk.exe`, release: `${REPO}/releases/tag/disk-v0.5`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/disk-v0.5', events: false},
-  {name: 'My AD Traffic', exe: 'MyADTraffic.exe', scheme: 'myadtraffic', ports: [8821, 8822, 8823], apps: ['My AD Traffic'], key: 'myadtraffic-setup', run: '#runAdTraffic', remove: '#removeAdTrafficLink',
-   download: `${REPO}/releases/download/adtraffic-v0.1/MyADTraffic.exe`, release: `${REPO}/releases/tag/adtraffic-v0.1`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/adtraffic-v0.1', events: false}
+  {name: 'My Active Directory Traffic', exe: 'MyActiveDirectoryTraffic.exe', scheme: 'myactivedirectorytraffic', ports: [8821, 8822, 8823], apps: ['My Active Directory Traffic'], key: 'myactivedirectorytraffic-setup', run: '#runAdTraffic', remove: '#removeAdTrafficLink',
+   download: `${REPO}/releases/download/adtraffic-v0.1/MyActiveDirectoryTraffic.exe`, release: `${REPO}/releases/tag/adtraffic-v0.1`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/adtraffic-v0.1', events: false}
 ];
 for (const t of TOOLS) Object.assign(t, {appPort: null, stopRequested: false, watching: false, checking: false, siteEvents: null, row: $(t.run).closest('.tool')});
 let current = TOOLS[0];   // the tool the popup is showing

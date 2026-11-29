@@ -1,4 +1,4 @@
-# My AD Traffic
+# My Active Directory Traffic
 
 Shows what this computer says to domain controllers and DNS servers, call by call, and every other protocol and broadcast on its network connections. Legacy or unsafe protocols are red, potentially unsafe ones yellow. Hover any protocol to read what it is, why the PC uses it, whether it is safe, how to disable or remedy it, and what may break.
 
@@ -22,13 +22,13 @@ Lists can be searched and most can be saved as CSV.
 ## Run
 
 ```powershell
-py MyADTraffic.py
+py MyActiveDirectoryTraffic.py
 ```
 
 It asks for Administrator rights (packet capture needs them) and opens the page in your browser. To try it with a made-up domain:
 
 ```powershell
-py MyADTraffic.py --demo
+py MyActiveDirectoryTraffic.py --demo
 ```
 
 ## What can be seen
@@ -56,11 +56,11 @@ To make some domain traffic: `gpupdate /force`, `klist purge` then open a file s
 
 ## Files
 
-- `MyADTraffic.py`: the app, capture and local web server (capture code shared with `../MyNetworkPy/My_network.py`)
+- `MyActiveDirectoryTraffic.py`: the app, capture and local web server (capture code shared with `../MyNetworkPy/My_network.py`)
 - `adcalls.py`: reads DNS, LDAP, Kerberos, SMB, RPC and NetBIOS messages
 - `protocols.py`: the explanations and ratings
 - `winlogs.py`: tickets, secure channel, events and `netlogon.log`
-- `my_ad_traffic.html`: the page
+- `my_active_directory_traffic.html`: the page
 - `demo.py`: the made-up domain
-- `test_my_ad_traffic.py`: tests (`py test_my_ad_traffic.py`)
-- `build_exe.py`: builds `MyADTraffic.exe`
+- `test_my_active_directory_traffic.py`: tests (`py test_my_active_directory_traffic.py`)
+- `build_exe.py`: builds `MyActiveDirectoryTraffic.exe`

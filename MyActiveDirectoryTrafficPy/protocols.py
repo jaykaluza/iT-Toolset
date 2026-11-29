@@ -1,5 +1,5 @@
 r"""
-What every protocol My AD Traffic can name is for, how safe it is, how to remedy it and what that may break.
+What every protocol My Active Directory Traffic can name is for, how safe it is, how to remedy it and what that may break.
 
 Ratings: 'bad'  legacy or not safe (red)
          'warn' potentially unsafe: fine when set up well, risky otherwise (yellow)
@@ -252,7 +252,7 @@ _p('delivery', 'Delivery Optimization', 'warn', CAST, 'TCP 7680 (UDP 3544 used f
 _p('cdp-windows', 'Windows Connected Devices', 'warn', CAST, 'UDP 5050, TCP 5040', 'The Windows platform for Phone Link, Nearby sharing and continuing work between devices.', 'The Connected Devices Platform service.',
    'Potentially unsafe: a listening service not needed on most work PCs.', ['Settings > System > Nearby sharing = Off.', 'PS> reg add HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System /v EnableCdp /t REG_DWORD /d 0 /f'], 'Nearby sharing, clipboard sync and some Phone Link features stop.')
 
-_p('broadcast-other', 'Other broadcast', 'warn', CAST, 'various', 'A message sent to every device on the local network, on a port My AD Traffic does not recognise.', 'Often a vendor\'s device finder, a game or a backup agent.',
+_p('broadcast-other', 'Other broadcast', 'warn', CAST, 'various', 'A message sent to every device on the local network, on a port My Active Directory Traffic does not recognise.', 'Often a vendor\'s device finder, a game or a backup agent.',
    'Potentially unsafe: every device hears it. Check which program or device sends it.', ['Look at the Program column or the sender, and disable the discovery feature in that product.'], 'That product may no longer find its devices.')
 
 _p('multicast-other', 'Other multicast', 'warn', CAST, 'various', 'A message sent to a group of devices that asked for it, on a port not recognised here.', 'Streaming, cluster, vendor discovery or conferencing software.',
@@ -419,7 +419,7 @@ _p('bad-port', 'Known hacking-tool port', 'bad', OTHER, 'TCP 1337, 4444, 12345, 
 
 # ---------------------------------------------------------------- everything else
 
-_p('tcp-other', 'Other TCP', 'unknown', OTHER, 'any', 'A reliable connection on a port that is not on My AD Traffic\'s list, so its purpose cannot be told from outside.', 'See the Program column: that is the best clue.',
+_p('tcp-other', 'Other TCP', 'unknown', OTHER, 'any', 'A reliable connection on a port that is not on My Active Directory Traffic\'s list, so its purpose cannot be told from outside.', 'See the Program column: that is the best clue.',
    'Not rated. Judge it by the program and the destination.', ['Look up the port number and the program. Block it in Windows Firewall if it is unwanted.'], 'Whatever the program does with that connection.')
 _p('udp-other', 'Other UDP', 'unknown', OTHER, 'any', 'Connectionless messages on a port that is not on the list: games, video calls, VPNs and vendor tools.', 'See the Program column.', 'Not rated.',
    ['Look up the port and program before blocking.'], 'Calls, games or that program may fail.')

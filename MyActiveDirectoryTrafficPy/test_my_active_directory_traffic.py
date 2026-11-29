@@ -1,5 +1,5 @@
 r"""
-Tests for My AD Traffic. Run from this folder:  py test_my_ad_traffic.py
+Tests for My Active Directory Traffic. Run from this folder:  py test_my_active_directory_traffic.py
 All traffic is made up (demo.py); nothing is captured or sent.
 """
 
@@ -7,7 +7,7 @@ import random
 import struct
 import unittest
 
-import MyADTraffic as M
+import MyActiveDirectoryTraffic as M
 import adcalls as A
 import demo as D
 import protocols as P

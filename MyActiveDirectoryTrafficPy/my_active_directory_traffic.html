@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="only light">
-<title>My AD Traffic</title>
+<title>My Active Directory Traffic</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Cdefs%3E%3CradialGradient id=%22r%22 cx=%22.32%22 cy=%22.28%22 r=%22.85%22%3E%3Cstop offset=%220%22 stop-color=%22%23fff%22/%3E%3Cstop offset=%22.1%22 stop-color=%22%23ff8a80%22/%3E%3Cstop offset=%22.42%22 stop-color=%22%23ff1400%22/%3E%3Cstop offset=%221%22 stop-color=%22%23f00000%22/%3E%3C/radialGradient%3E%3CradialGradient id=%22b%22 cx=%22.32%22 cy=%22.28%22 r=%22.85%22%3E%3Cstop offset=%220%22 stop-color=%22%23fff%22/%3E%3Cstop offset=%22.1%22 stop-color=%22%236fc3ff%22/%3E%3Cstop offset=%22.42%22 stop-color=%22%230090ff%22/%3E%3Cstop offset=%221%22 stop-color=%22%230060ff%22/%3E%3C/radialGradient%3E%3CradialGradient id=%22g%22 cx=%22.32%22 cy=%22.28%22 r=%22.85%22%3E%3Cstop offset=%220%22 stop-color=%22%23fff%22/%3E%3Cstop offset=%22.1%22 stop-color=%22%237dffa8%22/%3E%3Cstop offset=%22.42%22 stop-color=%22%2300ff55%22/%3E%3Cstop offset=%221%22 stop-color=%22%2300d13f%22/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23161617%22/%3E%3Ccircle cx=%2219.5%22 cy=%2224%22 r=%224%22 fill=%22url%28%23r%29%22/%3E%3Cpath d=%22M7.5 27V12.5M7.5 18c0-4 2.6-6.2 6-6.2s6 2.2 6 6.2V27%22 fill=%22none%22 stroke=%22%23fff%22 stroke-width=%224%22/%3E%3Ccircle cx=%2219%22 cy=%226.5%22 r=%224%22 fill=%22url%28%23b%29%22/%3E%3Ccircle cx=%2227%22 cy=%2224%22 r=%223.6%22 fill=%22url%28%23g%29%22/%3E%3C/svg%3E">
 <style>
 :root{--bg:#f5f5f7;--card:#fff;--ink:#1d1d1f;--muted:#66666b;--line:#e2e2e7;--head:#161617;--side-ink:#f5f5f7;--side-muted:#a1a1a6;--blue:#0071e3;--red:#8c1515;
@@ -109,12 +109,12 @@ pre{background:#f1f1f4;border-radius:8px;padding:10px;margin:0;overflow:auto;max
 <body>
 <div class="app">
   <aside class="side">
-    <div class="brand"><b>My AD Traffic</b><span>by Nesiam.com</span></div>
+    <div class="brand"><b>My Active Directory Traffic</b><span>by Nesiam.com</span></div>
     <nav id="nav"></nav>
     <div class="side-foot"><div><span class="dot" id="dot"></span><span id="conn">Starting</span></div><div id="ver"></div></div>
   </aside>
   <main>
-    <header><h1 id="title">Overview</h1><span id="hint"></span><button class="btn" id="pause">Pause</button><button class="btn red" id="quit" data-tip="text:Stop My AD Traffic and close this tab.">Exit</button></header>
+    <header><h1 id="title">Overview</h1><span id="hint"></span><button class="btn" id="pause">Pause</button><button class="btn red" id="quit" data-tip="text:Stop My Active Directory Traffic and close this tab.">Exit</button></header>
     <div id="banner" hidden></div>
     <div id="view"></div>
   </main>
@@ -280,7 +280,7 @@ function callsTable(rows, empty) {
 }
 const exportCalls = (name, rows) => csv(name, ['Time', 'Direction', 'Peer', 'Port', 'Protocol', 'Rating', 'Call', 'Detail', 'Result', 'Program'],
   rows.map(c => [new Date(c.t * 1000).toISOString(), c.dir, c.peer, c.port, P(c.proto).name, RATING[P(c.proto).rating], c.op, c.detail, c.result, c.program]));
-const needCapture = () => S.engine ? 'Nothing seen yet. Calls appear as they happen (sign in to a share, or run gpupdate, to make some).' : 'Individual calls need packet capture: start My AD Traffic as Administrator.';
+const needCapture = () => S.engine ? 'Nothing seen yet. Calls appear as they happen (sign in to a share, or run gpupdate, to make some).' : 'Individual calls need packet capture: start My Active Directory Traffic as Administrator.';
 
 // ---- pages: build(): the fixed part (filters); body(): what is redrawn as data arrives
 const PAGES = {
@@ -395,7 +395,7 @@ function status() {
     banner.replaceChildren(S.note + ' ', !demo && !S.npcap ? h('button', { class: 'btn sm', onclick: () => post('/open-npcap-page'), 'data-tip': 'text:Opens the official Npcap download page. Npcap is a capture driver from the Nmap project; check its licence for business use.' }, 'Get Npcap') : '');
   }
 }
-function stopped() { done = true; hideTip(); document.body.replaceChildren(h('div', { id: 'stopped' }, h('h2', {}, 'My AD Traffic has stopped'), h('p', {}, 'You can close this tab.'))); }
+function stopped() { done = true; hideTip(); document.body.replaceChildren(h('div', { id: 'stopped' }, h('h2', {}, 'My Active Directory Traffic has stopped'), h('p', {}, 'You can close this tab.'))); }
 $('quit').onclick = async () => { await post('/quit').catch(() => {}); stopped(); };
 $('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Resume' : 'Pause'; $('pause').classList.toggle('primary', paused); if (!paused) draw(); };
 addEventListener('pagehide', () => navigator.sendBeacon('/tab-closed', TOKEN));

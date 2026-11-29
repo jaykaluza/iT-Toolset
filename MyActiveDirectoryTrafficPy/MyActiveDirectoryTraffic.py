@@ -1,11 +1,11 @@
 r"""
-My AD Traffic: what this computer says to domain controllers and DNS servers, call by call, and every other protocol and
+My Active Directory Traffic: what this computer says to domain controllers and DNS servers, call by call, and every other protocol and
 broadcast on its network connections, each rated and explained.
 
 Standard library only. Windows 10/11 and Windows Server.
-    py MyADTraffic.py                asks for Administrator rights (packet capture needs them), opens the page
-    py MyADTraffic.py --no-elevate   no prompt; open connections only, no packets
-    py MyADTraffic.py --demo         made-up domain and traffic, to try the page
+    py MyActiveDirectoryTraffic.py                asks for Administrator rights (packet capture needs them), opens the page
+    py MyActiveDirectoryTraffic.py --no-elevate   no prompt; open connections only, no packets
+    py MyActiveDirectoryTraffic.py --demo         made-up domain and traffic, to try the page
 
 With Npcap installed it reads complete frames (IPv4, IPv6, ARP and switch protocols). Without it, a Windows raw socket gives
 IPv4 only. It only listens: it sends nothing to the domain controllers. Packet contents are not written to disk and
@@ -33,7 +33,7 @@ import webbrowser
 import winreg
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FROZEN = getattr(sys, 'frozen', False)       # running as MyADTraffic.exe
+FROZEN = getattr(sys, 'frozen', False)       # running as MyActiveDirectoryTraffic.exe
 RESOURCES = getattr(sys, '_MEIPASS', HERE)
 if not FROZEN:
     sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'MyNetworkPy'))
@@ -44,12 +44,12 @@ import adcalls as A         # noqa: E402
 import protocols as P       # noqa: E402
 import winlogs as W         # noqa: E402
 
-APP_NAME = 'My AD Traffic'
+APP_NAME = 'My Active Directory Traffic'
 APP_VERSION = '0.1'
-APP_DIR = os.path.join(os.environ.get('LOCALAPPDATA', HERE), 'MyADTraffic')
+APP_DIR = os.path.join(os.environ.get('LOCALAPPDATA', HERE), 'MyActiveDirectoryTraffic')
 SITE_ORIGINS = ('https://nesiam.com', 'https://www.nesiam.com', 'https://jaykaluza.github.io')
-LINK_SCHEME = 'myadtraffic'
-LINK_PATTERN = re.compile(r'^myadtraffic:(//)?(run|unregister)?/?$', re.I)
+LINK_SCHEME = 'myactivedirectorytraffic'
+LINK_PATTERN = re.compile(r'^myactivedirectorytraffic:(//)?(run|unregister)?/?$', re.I)
 DASHBOARD_URL = re.compile(r'^http://localhost:\d{1,5}/\?k=[\w-]{20,}$')
 CLOSED_GRACE_S = 8
 
@@ -730,7 +730,7 @@ def make_handler(monitor, page, token, port, launch_key, nonce):
     origins = (f'http://localhost:{port}', f'http://127.0.0.1:{port}')
 
     class Handler(http.server.BaseHTTPRequestHandler):
-        server_version = 'My AD Traffic'
+        server_version = 'My Active Directory Traffic'
         sys_version = ''
         timeout = 20
 
@@ -774,7 +774,7 @@ def make_handler(monitor, page, token, port, launch_key, nonce):
             if url.path == '/':
                 if secrets.compare_digest(self.path.encode('utf-8', 'replace'), page_path):
                     return self.send(200, 'text/html; charset=utf-8', page)
-                return self.send(403, 'text/plain; charset=utf-8', b'This address has expired. Start My AD Traffic again.')
+                return self.send(403, 'text/plain; charset=utf-8', b'This address has expired. Start My Active Directory Traffic again.')
             if url.path == '/status':
                 headers = self.site_headers()
                 if not headers:
@@ -827,7 +827,7 @@ def make_handler(monitor, page, token, port, launch_key, nonce):
 
 
 def start_server(monitor, first_port):
-    with open(os.path.join(RESOURCES, 'my_ad_traffic.html'), encoding='utf-8') as f:
+    with open(os.path.join(RESOURCES, 'my_active_directory_traffic.html'), encoding='utf-8') as f:
         page = f.read()
     token, launch_key, nonce = secrets.token_hex(32), secrets.token_urlsafe(24), secrets.token_urlsafe(18)
     body = (page.replace('__NET_TOKEN__', token).replace('<script>', f'<script nonce="{nonce}">')
@@ -847,10 +847,10 @@ def open_view(url):
     if not N.is_admin():
         return webbrowser.open(url)
     try:
-        handle, path = tempfile.mkstemp(prefix='my_ad_traffic_', suffix='.html')
+        handle, path = tempfile.mkstemp(prefix='my_active_directory_traffic_', suffix='.html')
         with os.fdopen(handle, 'w', encoding='utf-8') as f:
             f.write(f'<!doctype html><meta charset=utf-8><script>location.replace({json.dumps(url)})</script>'
-                    f'<meta http-equiv=refresh content="0;url={url}"><a href="{url}">Open My AD Traffic</a>')
+                    f'<meta http-equiv=refresh content="0;url={url}"><a href="{url}">Open My Active Directory Traffic</a>')
         subprocess.Popen([os.path.join(N.WINDIR, 'explorer.exe'), path])
     except OSError:
         return False
@@ -880,7 +880,7 @@ def another_copy_running():
     global _instance_mutex
     N.kernel32.CreateMutexW.restype = ctypes.c_void_p
     N.kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
-    _instance_mutex = N.kernel32.CreateMutexW(None, False, 'Local\\MyADTraffic')
+    _instance_mutex = N.kernel32.CreateMutexW(None, False, 'Local\\MyActiveDirectoryTraffic')
     return ctypes.get_last_error() == 183
 
 
@@ -927,7 +927,7 @@ def main():
         if (match.group(2) or '').lower() == 'unregister':
             unregister_link()
             if FROZEN:
-                ctypes.windll.user32.MessageBoxW(None, 'The RUN button link was removed. Running MyADTraffic.exe again sets it up again.', APP_NAME, 0x40)
+                ctypes.windll.user32.MessageBoxW(None, 'The RUN button link was removed. Running MyActiveDirectoryTraffic.exe again sets it up again.', APP_NAME, 0x40)
             return
     # the copy you run takes over the RUN link
     if FROZEN and args.app and os.path.normcase(os.path.abspath(link_target() or '')) != os.path.normcase(os.path.abspath(exe)):
