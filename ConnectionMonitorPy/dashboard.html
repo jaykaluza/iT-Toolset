@@ -330,7 +330,14 @@ function render() {
   const now = new Date(d.generated);
   const active = d.connections.filter(c => !c.Closed), ext = active.filter(c => c.External);
   $('#meta').innerHTML = `[${esc(d.host)} · updated ${now.toLocaleTimeString()} · every ${d.interval}s · v${esc(d.version)}]` +
-    (d.admin ? '' : ' · <span class="warn">not elevated: some app paths hidden — run as Administrator for full detail</span>');
+    (d.admin || d.store ? '' : ' · <span class="warn">not elevated: some app paths hidden — run as Administrator for full detail</span>');
+  // Microsoft Store edition: no Administrator rights, so nothing can be blocked; apps can still be ended
+  if (d.store) {
+    if (S.tab === 'blocked') S.tab = 'conn';
+    document.querySelector('#tabs button[data-t="blocked"]').hidden = true;
+    $('#blockapp').hidden = true;
+    $('#kill').hidden = false;
+  }
   TIPS = [];
   const riskyApps = new Set([...active.filter(c => c.Risk === 'high'), ...d.listeners.filter(l => l.Risk === 'high')].map(x => x.App));
   const st = [[riskyApps.size,'Risky apps (red)', riskyApps.size ? 'alert' : ''],[active.length,'Active connections'],[ext.filter(c=>c.Direction==='Inbound').length,'External inbound'],
@@ -345,7 +352,7 @@ function render() {
   $('#allbtn').hidden = S.tab !== 'blocked';
   $('#allbtn').textContent = ALLB_OPEN ? 'Hide all blocks' : 'Show all blocks';   // only where recording matters
   $('#closed').disabled = S.tab === 'listen' || S.tab === 'blocked' || S.tab === 'sites'; $('#risky').disabled = S.tab === 'blocked' || S.tab === 'sites';
-  $('#blockform').hidden = S.tab !== 'blocked' && S.tab !== 'sites';
+  $('#blockform').hidden = d.store || (S.tab !== 'blocked' && S.tab !== 'sites');
 
   document.body.classList.toggle('showclosed', (S.tab === 'conn' || S.tab === 'apps') && S.closed && filtered(d).some(c => c.Closed));   // only fade when there's something closed to see
   let out = '';
@@ -505,7 +512,7 @@ function browserSection(d) {
   const rows = sortRows(BTABS.filter(x => !q || [x.Title, x.Host, x.Browser].join(' ').toLowerCase().includes(q)).map(x => ({...x})), 'tabs').map(x =>
     `<tr><td><b>${esc(x.Title)}</b><span class="small" title="${esc(x.Url)}">${x.Url ? esc(x.Url) : 'address not found in the browser\'s history'}</span></td>
     <td>${esc(x.Browser)}</td><td>${x.Site ? esc(x.Site) : '<span class="small" style="display:inline">—</span>'}${blocked.has(x.Site) ? '<span class="pill blk">Blocked by you</span>' : ''}</td>
-    <td>${!x.Site ? '' : x.Protected ? '<span class="small" style="display:inline" title="Windows uses this site for sign-in, updates or connection checks">used by Windows</span>' : blocked.has(x.Site) ? `<button class="unblock" data-unblocksite="${esc(x.Site)}">Unblock</button>` : `<button class="unblock danger" data-blocksite="${esc(x.Site)}">Block site</button>`}</td></tr>`);
+    <td>${!x.Site || (window.NETDATA || {}).store ? '' : x.Protected ? '<span class="small" style="display:inline" title="Windows uses this site for sign-in, updates or connection checks">used by Windows</span>' : blocked.has(x.Site) ? `<button class="unblock" data-unblocksite="${esc(x.Site)}">Unblock</button>` : `<button class="unblock danger" data-blocksite="${esc(x.Site)}">Block site</button>`}</td></tr>`);
   const list = rows.length ? table([['Title', 'Tab'], ['Browser', 'Browser'], ['Site', 'Site'], ['', '']], rows, 'tabs')
     : BTABS.length ? emptyMessage() : '<div class="empty">No browser tabs are open (or the browsers are minimised to the tray).</div>';
   return intro + list + `<span class="small" style="max-width:none;margin-top:6px">${BTABS.length} tab${BTABS.length === 1 ? '' : 's'} open · updated ${new Date(bsitesAt).toLocaleTimeString()}, refreshes every 15 seconds. <a class="link" data-bsites="show">Refresh now</a></span>`;
@@ -620,7 +627,8 @@ function updateKillBar() {
     : !SEL.path ? 'Its location is unknown, so it can\'t be blocked by its file.' : '');
   bb.textContent = blockedNow ? 'Unblock app' : 'Block app';
   bb.disabled = !blockedNow && !!blockWhy;
-  document.querySelector('.killbar').dataset.tip = blockedNow ? 'Remove the Windows Firewall block for this app' : (blockWhy || 'Block this app in Windows Firewall and close it (asks first)');
+  document.querySelector('.killbar').dataset.tip = d && d.store ? 'Close the selected program (asks first)'
+    : blockedNow ? 'Remove the Windows Firewall block for this app' : (blockWhy || 'Block this app in Windows Firewall and close it (asks first)');
   bb.title = '';
   info.textContent = `Selected: ${SEL.name}.exe · PID ${SEL.pids.join(', ')}`;
   info.title = SEL.path || '';
@@ -788,7 +796,7 @@ const GENERIC_RISK = {
 const KERNEL_PARTS = ['system', 'system idle', 'registry', 'secure system', 'memcompression', 'memory compression'];
 const noFileReason = (name, admin) => KERNEL_PARTS.includes(String(name).toLowerCase())
   ? 'No program file: this is part of the Windows kernel itself.'
-  : admin ? 'Windows didn\'t reveal its location.' : 'Hidden: run as Administrator to see it';
+  : admin ? 'Windows didn\'t reveal its location.' : (window.NETDATA || {}).store ? 'Hidden: Windows shows it only to Administrators.' : 'Hidden: run as Administrator to see it';
 // Windows parts that normally live outside C:\Windows, and where
 const MS_HOMES = {
   msedge: /^[a-z]:\\program files( \(x86\))?\\microsoft\\edge( beta| dev| sxs)?\\application\\/i,
@@ -809,6 +817,7 @@ function selfCheckHtml() {
   const answer = {
     match: `<strong>Yes.</strong> This file's fingerprint matches the one GitHub lists for version ${v}.`,
     mismatch: `<strong style="color:var(--risk)">No.</strong> This file's fingerprint doesn't match the one GitHub lists for version ${v}. It may have been changed, or it may be a test build. If you didn't build it yourself, delete it and download the app again.`,
+    store: 'This copy came from the Microsoft Store, which signs it and keeps it up to date.',
     unpublished: `Version ${v} isn't published on GitHub, so there's nothing to compare it with.`,
     unknown: 'Couldn\'t reach GitHub. Hover again to try again.'
   }[c.state] || 'Couldn\'t check this file.';

@@ -1,10 +1,11 @@
-# Builds store\out\MyConnections.msix from dist\MyConnections.exe.
+# Builds store\out\MyConnections.msix from dist\store\MyConnections.exe
+# (first: py build_exe.py --store).
 # Usage: .\build_msix.ps1 -Name "<Package/Identity/Name>" -Publisher "CN=<Package/Identity/Publisher>"
 # Both values come from Partner Center (Product management > Product identity). They are never guessed.
 param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Publisher)
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot; $root = Split-Path $here
-$exe = Join-Path $root 'dist\MyConnections.exe'
+$exe = Join-Path $root 'dist\store\MyConnections.exe'
 $ver = (Get-Item $exe).VersionInfo.FileVersion        # e.g. 1.18.0.0
 $stage = Join-Path $here 'out\stage'; $out = Join-Path $here 'out\MyConnections.msix'
 Remove-Item (Join-Path $here 'out') -Recurse -Force -ErrorAction SilentlyContinue

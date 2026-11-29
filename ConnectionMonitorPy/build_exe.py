@@ -4,6 +4,9 @@ Builds MyConnections.exe: a double-click app version of NetMonitor.py.
 Needs PyInstaller on the build PC only (pip install pyinstaller); people who run the .exe need nothing.
 Run from this folder:  py build_exe.py
 Output: dist\MyConnections.exe, plus its SHA-256 fingerprint.
+
+py build_exe.py --store builds the Microsoft Store edition instead (never asks for Administrator rights):
+dist\store\MyConnections.exe
 """
 
 import hashlib
@@ -50,6 +53,8 @@ def main():
     name = re.search(r'''^APP_NAME = (['"])(.+)\1''', source, re.M).group(2)
     version = re.search(r"^APP_VERSION = '(.+)'", source, re.M).group(1)
 
+    store = '--store' in sys.argv[1:]
+    dist = os.path.join(DIST, 'store') if store else DIST
     shutil.rmtree(BUILD, ignore_errors=True)
     os.makedirs(BUILD)
     icon, version_file = os.path.join(BUILD, 'NetMonitor.ico'), os.path.join(BUILD, 'version_info.txt')
@@ -57,12 +62,12 @@ def main():
     write_version_file(version_file, name, version)
 
     subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--onefile', '--noconsole',
-                    '--uac-admin', '--exclude-module', 'multiprocessing', '--name', EXE, '--icon', icon, '--version-file', version_file,
+                    *([] if store else ['--uac-admin']), '--exclude-module', 'multiprocessing', '--name', EXE, '--icon', icon, '--version-file', version_file,
                     '--add-data', f"{os.path.join(HERE, 'dashboard.html')}{os.pathsep}.",
-                    '--distpath', DIST, '--workpath', BUILD, '--specpath', BUILD,
+                    '--distpath', dist, '--workpath', BUILD, '--specpath', BUILD,
                     os.path.join(HERE, 'NetMonitor.py')], check=True)
 
-    exe = os.path.join(DIST, EXE + '.exe')
+    exe = os.path.join(dist, EXE + '.exe')
     digest = hashlib.sha256(open(exe, 'rb').read()).hexdigest().upper()
     print(f'\nBuilt {exe} (version {version}, {os.path.getsize(exe) // 1024} KB)')
     print(f'SHA-256: {digest}')

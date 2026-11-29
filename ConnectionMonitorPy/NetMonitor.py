@@ -76,6 +76,25 @@ kernel32 = system_dll('kernel32', use_last_error=True)
 user32 = system_dll('user32', use_last_error=True)
 shell32 = system_dll('shell32')
 
+
+def package_family():
+    """The Microsoft Store (MSIX) package this process belongs to, or '' for the downloaded app."""
+    ask = kernel32.GetCurrentPackageFamilyName
+    ask.restype, ask.argtypes = wt.LONG, [ctypes.POINTER(wt.DWORD), wt.LPWSTR]
+    size = wt.DWORD(0)
+    if ask(ctypes.byref(size), None) != 122:   # 122 = there is a name, and this is the room it needs
+        return ''
+    buf = ctypes.create_unicode_buffer(size.value)
+    return buf.value if ask(ctypes.byref(size), buf) == 0 else ''
+
+
+# Store edition: never asks for Administrator rights, so it shows connections but can't block anything.
+# (MYCONNECTIONS_STORE=1 tries it out from the source; it only takes features away.)
+PACKAGE = package_family() if FROZEN else ''
+STORE = bool(PACKAGE) or os.environ.get('MYCONNECTIONS_STORE') == '1'
+if PACKAGE:   # Windows redirects a package's files here; using the real path lets Notepad and Explorer find them too
+    APP_DIR = os.path.join(os.environ.get('LOCALAPPDATA', HERE), 'Packages', PACKAGE, 'LocalCache', 'Local', 'MyConnections')
+
 AF_INET, AF_INET6 = 2, 23
 TCP_TABLE_OWNER_PID_ALL = 5
 UDP_TABLE_OWNER_PID = 1
@@ -927,6 +946,8 @@ def verify_self():
     with _self_check_lock:
         if _self_check:
             return _self_check
+        if STORE:   # the Store's copy is built differently from the GitHub download, and Windows checks its signature
+            return {'state': 'store', 'version': APP_VERSION, 'sha256': ''}
         exe = self_exe()
         if not exe:
             return {'state': 'unknown', 'version': APP_VERSION, 'sha256': ''}
@@ -1051,12 +1072,13 @@ def append_csv(path, fields, rows):
 class Monitor:
     def __init__(self, args):
         self.args = args
-        self.admin = is_admin()
+        self.admin = is_admin() and not STORE
         self.out_dir = args.outdir
         os.makedirs(self.out_dir, exist_ok=True)
         self.csv_path = os.path.join(self.out_dir, f'connections-{dt.date.today():%Y%m%d}.csv')
         # activity log lives next to the exe (or NetMonitor.py) and keeps the last 10 days
-        self.activity_log = os.path.join(os.path.dirname(sys.executable) if FROZEN else HERE, 'activity-log.txt')
+        # (the Store's program folder is read-only)
+        self.activity_log = os.path.join(self.out_dir if STORE else os.path.dirname(sys.executable) if FROZEN else HERE, 'activity-log.txt')
         self.activity_pruned = 0.0
         self.prune_activity_log()
         self.lock = threading.RLock()
@@ -1714,7 +1736,7 @@ class Monitor:
                    'blockedStatus': self.blocked_status, 'blockedError': self.blocked_error,
                    'fwBlocked': self.fw_blocked, 'fwIps': [{**{k: e[k] for k in ('Address', 'Directions', 'Rules', 'App', 'When')},
                               'Name': e['Name'] or ('' if '/' in e['Address'] else self.host_for(e['Address'], True))} for e in self.fw_ips],
-                   'fwSites': self.fw_sites, 'siteOpen': self.site_tabs > 0, 'selfPath': self_exe(), 'version': APP_VERSION}
+                   'fwSites': self.fw_sites, 'siteOpen': self.site_tabs > 0, 'selfPath': self_exe(), 'version': APP_VERSION, 'store': STORE}
         self.latest_json = json.dumps(payload, separators=(',', ':'))
         # only processes currently shown in the dashboard may be ended
         self.dashboard_pids = frozenset([r['PID'] for r in self.conns.values() if not r['Closed']] + [l['PID'] for l in listeners])
@@ -1790,7 +1812,8 @@ class Monitor:
         path = self.proc_cache.get(pid, {}).get('Path', '')
         result = terminate(pid)
         if result == 'denied':
-            ok, msg = False, f'Windows refused to end {name} (PID {pid}). Restart the app as Administrator and try again.'
+            ok, msg = False, f'Windows refused to end {name} (PID {pid}). ' + (
+                'It has higher rights than this app. End it in Task Manager.' if STORE else 'Restart the app as Administrator and try again.')
         else:
             ok, msg = True, f'Ended {name} (PID {pid}).'
         self.log_action('ENDED', [pid], name, path, msg)
@@ -1825,7 +1848,8 @@ class Monitor:
             refused = sum(1 for p in targets if is_running(p) and terminate(p) == 'denied')
             n = len(targets)
             if refused:
-                msg = f'Closed {n - refused} of {n} {name} processes. Windows refused the rest; restart the app as Administrator and try again.'
+                msg = f'Closed {n - refused} of {n} {name} processes. Windows refused the rest; ' + (
+                    'end them in Task Manager.' if STORE else 'restart the app as Administrator and try again.')
             else:
                 msg = f'Closed {name}.' if n == 1 else f'Closed {name} completely ({n} processes).'
             self.log_action('ENDED', targets, name, path, msg)
@@ -2071,7 +2095,8 @@ def is_redirected(path):
 def another_copy_running():
     """True if the app is already running as the app (one copy per Windows session)."""
     global _instance_mutex
-    _instance_mutex = kernel32.CreateMutexW(None, False, 'Local\\MyConnections')
+    # the Store edition and the downloaded app each count their own copies
+    _instance_mutex = kernel32.CreateMutexW(None, False, 'Local\\MyConnectionsStore' if STORE else 'Local\\MyConnections')
     return ctypes.get_last_error() == ERROR_ALREADY_EXISTS
 
 
@@ -2240,13 +2265,15 @@ def main():
         print('myconnections:// link removed.')
         return
     if args.register_link:
+        if STORE:
+            sys.exit('The Microsoft Store edition has no website RUN link. Open it from the Start menu.')
         if not FROZEN:
             sys.exit(f'The myconnections:// link can only be set up from {EXE_NAME}.')
         register_link(exe)
         user32.MessageBoxW(None, 'Done. A RUN button on a web page can now start this app on this PC.', APP_NAME, 0x40)
         return
     # the app sets up its RUN-button link (for this Windows user), unless an equal or newer saved copy already has it
-    if FROZEN and args.app and not link_registered(exe) and should_take_link(exe):
+    if FROZEN and not STORE and args.app and not link_registered(exe) and should_take_link(exe):
         try:
             register_link(exe)
         except OSError:
@@ -2290,7 +2317,7 @@ def main():
             f.write(url)
     print(f'{APP_NAME} is running. Dashboard: {url}')
     print(f'CSV log:   {monitor.csv_path}')
-    if not monitor.admin:
+    if not monitor.admin and not STORE:
         print('Tip: run as Administrator to resolve paths for all processes and to end elevated programs.')
     print('Press Ctrl+C or use Exit on the dashboard to stop.')
 
