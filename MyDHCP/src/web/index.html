@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="only light">
 <title>My DHCP</title>
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="css/app.css">
@@ -13,6 +14,7 @@
     <div class="brand">
       <img id="logo" class="brand-logo" src="assets/logo.svg" alt="My DHCP logo" width="36" height="36">
       <div class="brand-text"><strong>My DHCP</strong><span>DHCP monitor</span></div>
+      <button type="button" id="side-toggle" class="side-toggle" aria-label="Collapse side panel" data-tip="Collapse or open the side panel, to give the tables more room.">&#171;</button>
     </div>
     <nav id="nav" class="nav">
       <button class="nav-item" data-page="dashboard" data-tip="Overview of your lease, the DHCP servers, scope usage and recent problems.">
@@ -36,7 +38,7 @@
       <div id="conn" class="conn" data-tip="Live: reading real data from this PC and your DHCP servers. Demo: showing sample data only.">
         <span class="dot"></span><span id="conn-text">Connecting</span>
       </div>
-      <div class="ver">Version 1.4.8</div>
+      <div class="ver">Version 1.4.9</div>
     </div>
   </aside>
 

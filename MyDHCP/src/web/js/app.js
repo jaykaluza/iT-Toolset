@@ -201,7 +201,7 @@ function makeDemo() {
     { serverId: '192.168.1.250', offeredIp: '192.168.1.200', lease: '1d00h00m00s', mask: '255.255.255.0', router: '192.168.1.250', dns: '8.8.8.8', domain: '', authorized: false }
   ];
   return {
-    ping: async () => ({ app: 'mydhcp', demo: true, version: '1.4.8', computer: 'Temp-PC', user: 'CORP\\you', isAdmin: true, servers: [], defaultServer: '' }),
+    ping: async () => ({ app: 'mydhcp', demo: true, version: '1.4.9', computer: 'Temp-PC', user: 'CORP\\you', isAdmin: true, servers: [], defaultServer: '' }),
     client: async () => ({ adapters: [adapter] }),
     servers: async () => ({ moduleAvailable: true, servers }),
     scanner: async () => ({ nmapInstalled: demoNmap, nmapPath: demoNmap ? 'C:\\Program Files (x86)\\Nmap\\nmap.exe' : '', wingetAvailable: true, isAdmin: true, adapters: [{ name: 'Ethernet', ip: '192.168.1.57' }, { name: 'Wi-Fi', ip: '10.0.0.23' }] }),
@@ -910,6 +910,24 @@ function watchApp() {
   $('#exit').hidden = false;
   $('#exit').addEventListener('click', async () => { try { await api('exit', { method: 'POST', body: {} }); } catch (e) { /* already gone */ } showStopped(); });
 }
+
+/* ---------------------------------------------------------------- side panel */
+function setSide(small) {
+  $('.app').classList.toggle('side-small', small);
+  const b = $('#side-toggle');
+  b.textContent = small ? '\u00bb' : '\u00ab';
+  b.setAttribute('aria-label', small ? 'Open side panel' : 'Collapse side panel');
+}
+// the choice is remembered; until one is made, narrow windows start collapsed
+function savedSide() { try { return localStorage.getItem('mydhcp-side'); } catch (e) { return null; } }
+$$('.nav-item').forEach(b => b.setAttribute('data-tip', `${b.textContent.trim()}: ${b.getAttribute('data-tip')}`));
+setSide(savedSide() ? savedSide() === 'small' : innerWidth < 1500);
+$('#side-toggle').addEventListener('click', () => {
+  const small = !$('.app').classList.contains('side-small');
+  setSide(small); hideTip();
+  try { localStorage.setItem('mydhcp-side', small ? 'small' : 'open'); } catch (e) { /* ignore */ }
+});
+addEventListener('resize', () => { if (!savedSide()) setSide(innerWidth < 1500); });
 
 /* ---------------------------------------------------------------- start */
 (async function init() {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.9 - 2026-11-29
+- The side panel can be collapsed to icons; it starts collapsed in windows narrower than 1500 pixels until you choose.
+- Tables fit the window instead of being cut off on the right.
+- The browser's forced dark mode no longer recolours the page; the Theme button still switches to dark.
+
 ## 1.4.8 - 2026-11-29
 - Same background as My Active Directory Traffic: light grey page, white cards, black sidebar.
 - The page stays light when Windows is in dark mode; the Theme button still switches to dark.

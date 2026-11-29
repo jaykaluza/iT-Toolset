@@ -252,3 +252,42 @@ td .chip, td .btn { vertical-align: middle; }
 .kpi .value { font-size: 15px; margin-right: 6px; }
 .kpi .sub { font-size: 11px; }
 .grid.kpis { gap: 8px; }
+
+/* ---- 1.4.9: collapsible side panel, tables that fit the window */
+/* "only": the browser's forced dark mode must not recolour the page; the Theme button does that */
+:root { color-scheme: only light; }
+:root[data-theme="dark"] { color-scheme: only dark; }
+.app { grid-template-columns: 216px minmax(0, 1fr); }
+.side-toggle { margin-left: auto; flex: none; width: 26px; height: 26px; padding: 0; border: 1px solid rgba(255,255,255,.22); border-radius: 7px;
+  background: none; color: var(--side-ink); cursor: pointer; font-size: 15px; line-height: 1; }
+.side-toggle:hover { background: rgba(255,255,255,.1); }
+@media (min-width: 901px) {
+  .app.side-small { grid-template-columns: 56px minmax(0, 1fr); }
+  .side-small .brand { flex-direction: column; gap: 8px; padding: 12px 6px 10px; }
+  .side-small .brand-text, .side-small #conn-text, .side-small .ver { display: none; }
+  .side-small .side-toggle { margin: 0; }
+  .side-small .nav { padding: 10px 6px; }
+  .side-small .nav-item { justify-content: center; padding: 9px 0; gap: 0; font-size: 0; }
+  .side-small .nav-item svg { width: 18px; height: 18px; }
+  .side-small .sidebar-foot { padding: 12px 0; display: flex; justify-content: center; }
+  .side-small .conn { margin: 0; }
+}
+@media (max-width: 900px) { .app { grid-template-columns: minmax(0, 1fr); } .side-toggle { display: none; } }
+/* a table narrower than this tightens up instead of running off the right edge */
+.tablewrap { container-type: inline-size; }
+@container (max-width: 1250px) {
+  th, td { padding: 6px 5px; }
+  th:first-child, td:first-child { padding-left: 10px; }
+  th:last-child, td:last-child { padding-right: 10px; }
+  th { font-size: 10.5px; letter-spacing: 0; text-transform: none; white-space: normal; }
+  td { font-size: 12px; }
+  td .mono, td.mono { font-size: 11.5px; }
+  td.wrap { min-width: 140px; }
+  td .chip { padding: 0 6px; font-size: 11px; }
+}
+@container (max-width: 950px) {
+  th, td { padding: 5px 3px; }
+  td, td .mono, td.mono { font-size: 11px; }
+  td.mono, td.nowrap, td .mono { white-space: normal; overflow-wrap: anywhere; }
+  td.wrap { min-width: 90px; }
+}

@@ -10,7 +10,7 @@ $script:AppMode = $false    # true when started by MyDHCP.exe
 $script:Cap = $null
 Add-Type -AssemblyName System.Web
 
-$script:Version = '1.4.8'
+$script:Version = '1.4.9'
 
 # ------------------------------------------------------------------ pure helper functions (unit tested)
 

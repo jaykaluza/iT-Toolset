@@ -505,7 +505,7 @@ const TOOLS = [
   {name: 'My Active Directory Traffic', exe: 'MyActiveDirectoryTraffic.exe', scheme: 'myactivedirectorytraffic', ports: [8821, 8822, 8823], apps: ['My Active Directory Traffic'], key: 'myactivedirectorytraffic-setup', run: '#runAdTraffic', remove: '#removeAdTrafficLink',
    download: `${REPO}/releases/download/adtraffic-v0.2/MyActiveDirectoryTraffic.exe`, release: `${REPO}/releases/tag/adtraffic-v0.2`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/adtraffic-v0.2', events: false},
   {name: 'My DHCP', exe: 'MyDHCP.exe', scheme: 'mydhcp', ports: [8787, 8788, 8789], apps: ['My DHCP'], key: 'mydhcp-setup', run: '#runDhcp', remove: '#removeDhcpLink',
-   download: `${REPO}/releases/download/mydhcp-v1.4.8/MyDHCP.exe`, release: `${REPO}/releases/tag/mydhcp-v1.4.8`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/mydhcp-v1.4.8', events: false}
+   download: `${REPO}/releases/download/mydhcp-v1.4.9/MyDHCP.exe`, release: `${REPO}/releases/tag/mydhcp-v1.4.9`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/mydhcp-v1.4.9', events: false}
 ];
 for (const t of TOOLS) Object.assign(t, {appPort: null, stopRequested: false, watching: false, checking: false, siteEvents: null, row: $(t.run).closest('.tool')});
 let current = TOOLS[0];   // the tool the popup is showing
