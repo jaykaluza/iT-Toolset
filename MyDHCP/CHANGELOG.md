@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.8 - 2026-11-29
+- Same background as My Active Directory Traffic: light grey page, white cards, black sidebar.
+- The page stays light when Windows is in dark mode; the Theme button still switches to dark.
+
 ## 1.4.7 - 2026-11-29
 - First public release, as MyDHCP.exe from Nesiam.com.
 - Security: CSV export can no longer be run as a formula; the token check is case-sensitive and constant-time; server names and scope IDs reject a trailing newline; ipconfig is run by full path; request bodies over 4 KB are refused.

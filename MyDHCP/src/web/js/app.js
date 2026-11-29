@@ -201,7 +201,7 @@ function makeDemo() {
     { serverId: '192.168.1.250', offeredIp: '192.168.1.200', lease: '1d00h00m00s', mask: '255.255.255.0', router: '192.168.1.250', dns: '8.8.8.8', domain: '', authorized: false }
   ];
   return {
-    ping: async () => ({ app: 'mydhcp', demo: true, version: '1.4.7', computer: 'Temp-PC', user: 'CORP\\you', isAdmin: true, servers: [], defaultServer: '' }),
+    ping: async () => ({ app: 'mydhcp', demo: true, version: '1.4.8', computer: 'Temp-PC', user: 'CORP\\you', isAdmin: true, servers: [], defaultServer: '' }),
     client: async () => ({ adapters: [adapter] }),
     servers: async () => ({ moduleAvailable: true, servers }),
     scanner: async () => ({ nmapInstalled: demoNmap, nmapPath: demoNmap ? 'C:\\Program Files (x86)\\Nmap\\nmap.exe' : '', wingetAvailable: true, isAdmin: true, adapters: [{ name: 'Ethernet', ip: '192.168.1.57' }, { name: 'Wi-Fi', ip: '10.0.0.23' }] }),
@@ -883,7 +883,7 @@ $('#refresh').addEventListener('click', () => show(state.page));
 $('#auto').addEventListener('change', e => { clearInterval(state.timer); if (e.target.checked) state.timer = setInterval(silentRefresh, 15000); });
 $('#drawer-close').addEventListener('click', closeDrawer);
 $('#theme').addEventListener('click', () => {
-  const root = document.documentElement, dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  const root = document.documentElement, dark = root.dataset.theme === 'dark';
   root.dataset.theme = dark ? 'light' : 'dark'; try { localStorage.setItem('mydhcp-theme', root.dataset.theme); } catch (e) { /* ignore */ }
 });
 $('#logo').addEventListener('error', function () {

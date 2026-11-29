@@ -1,23 +1,14 @@
 /* My DHCP: layout is a fixed sidebar, a top toolbar and a scrolling content column.
    Palette: cool neutral greys with one blue accent; status colours are separate from the accent. */
 :root {
-  --bg: #f3f5f8; --surface: #ffffff; --surface-2: #f8fafc; --ink: #1c2733; --muted: #5d6b7a;
-  --line: #d9e0e8; --accent: #0b63c5; --accent-ink: #ffffff; --accent-soft: #e5f0fc;
+  --bg: #f5f5f7; --surface: #ffffff; --surface-2: #fafafb; --ink: #1c2733; --muted: #5d6b7a;
+  --line: #e2e2e7; --accent: #0b63c5; --accent-ink: #ffffff; --accent-soft: #e5f0fc;
   --ok: #17803d; --ok-soft: #e3f4ea; --warn: #9a6400; --warn-soft: #fdf1d6;
   --err: #b42318; --err-soft: #fde8e6; --info: #1d5fa8; --info-soft: #e3eefb;
-  --side: #14202e; --side-ink: #dfe7f0; --side-muted: #8fa1b5; --side-active: #22344a;
+  --side: #161617; --side-ink: #f5f5f7; --side-muted: #a1a1a6; --side-active: #2f2f33;
   --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 1px 3px rgba(16, 24, 40, .08);
   --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --mono: "Cascadia Mono", Consolas, "Courier New", monospace;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #0f1620; --surface: #17212d; --surface-2: #1b2735; --ink: #e6edf5; --muted: #98a8b9;
-    --line: #2a384a; --accent: #5aa2f0; --accent-ink: #0b1420; --accent-soft: #1b3350;
-    --ok: #4cc27c; --ok-soft: #153324; --warn: #e3b04b; --warn-soft: #382d14;
-    --err: #f2796d; --err-soft: #3d1c19; --info: #7db4ee; --info-soft: #17304b;
-    --side: #0b121b; --side-active: #1a2a3c; color-scheme: dark;
-  }
 }
 :root[data-theme="dark"] {
   --bg: #0f1620; --surface: #17212d; --surface-2: #1b2735; --ink: #e6edf5; --muted: #98a8b9;
