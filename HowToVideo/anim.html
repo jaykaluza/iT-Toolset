@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>How to run</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1280px;height:720px;overflow:hidden;font-family:"Segoe UI",system-ui,sans-serif;color:#111114;background:#e9e8f1}
+.layer{position:absolute;display:none}
+/* browser window */
+.browser{left:90px;top:16px;width:1100px;height:612px;border-radius:12px;overflow:hidden;background:#fff;box-shadow:0 24px 60px -18px rgba(20,18,50,.45),0 0 0 1px rgba(20,18,50,.1)}
+.bar{height:46px;background:#dfe1e8;display:flex;align-items:center;gap:12px;padding:0 14px}
+.dots{display:flex;gap:7px}.dots i{width:11px;height:11px;border-radius:50%;background:#b9bcc7}
+.addr{flex:1;height:30px;border-radius:15px;background:#fff;font-size:14px;line-height:30px;padding:0 16px;color:#3a3a44}
+.dlicon{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;font-size:18px;color:#3a3a44}
+.view{position:relative;width:1100px;height:566px;background:#fff}
+.view img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#app{background:#fff}
+/* small windows */
+.card{background:#fff;border-radius:12px;box-shadow:0 30px 70px -16px rgba(10,8,30,.55),0 0 0 1px rgba(20,18,50,.12)}
+#flyout{left:806px;top:66px;width:372px;padding:16px 18px}
+#flyout h4{font-size:15px;margin-bottom:10px}
+.file{display:flex;gap:12px;align-items:center}
+.exe{flex:none;width:40px;height:44px;border-radius:6px;background:#161617;display:grid;place-items:center;color:#fff;font-weight:700;font-size:20px;position:relative}
+.exe::after{content:'';position:absolute;right:6px;bottom:8px;width:9px;height:9px;border-radius:50%;background:#00d13f}
+.file b{display:block;font-size:15px}.file span{font-size:13px;color:#5c5c66}
+.link{color:#0066cc}
+.dim{left:0;top:0;width:1280px;height:720px;background:rgba(15,13,35,.45)}
+#explorer{left:290px;top:96px;width:700px;height:440px;overflow:hidden}
+#explorer .title{height:44px;background:#eef0f5;display:flex;align-items:center;gap:10px;padding:0 16px;font-size:14px}
+#explorer .path{height:40px;border-bottom:1px solid #e3e4ea;display:flex;align-items:center;padding:0 18px;font-size:14px;color:#3a3a44}
+.folder{width:20px;height:15px;border-radius:2px;background:#f2c04b;position:relative}.folder::before{content:'';position:absolute;left:0;top:-4px;width:9px;height:5px;border-radius:2px 2px 0 0;background:#f2c04b}
+#explorer .side{position:absolute;left:0;top:84px;bottom:0;width:180px;border-right:1px solid #e3e4ea;padding:12px 10px;font-size:14px}
+#explorer .side div{padding:7px 10px;border-radius:6px;display:flex;gap:10px;align-items:center}
+#explorer .side div.on{background:#dcebfb}
+#fileRow{position:absolute;left:200px;top:104px;width:480px;height:62px;border-radius:8px;display:flex;align-items:center;gap:14px;padding:0 14px}
+#fileRow.sel{background:#cfe4fb;box-shadow:0 0 0 1px #7db4ee inset}
+#smart{left:360px;top:110px;width:560px;height:430px;background:#0067b8;color:#fff;box-shadow:0 30px 70px -16px rgba(10,8,30,.6);padding:34px 38px}
+#smart h3{font-size:28px;font-weight:400;margin-bottom:18px}
+#smart p{font-size:15px;line-height:1.55}
+#more{display:inline-block;margin-top:8px;font-size:15px;text-decoration:underline}
+#smartInfo{margin-top:22px;font-size:15px;line-height:1.9}
+.sbtn{position:absolute;bottom:30px;height:40px;width:150px;border:1px solid #fff;display:grid;place-items:center;font-size:15px}
+#runAnyway{right:200px}#dontRun{right:38px;background:#fff;color:#111}
+#uac{left:400px;top:130px;width:480px;height:390px;overflow:hidden;border-radius:10px}
+#uac .head{background:#f7e7b5;padding:20px 26px}
+#uac .head small{display:block;font-size:13px;margin-bottom:6px}
+#uac .head h3{font-size:21px;font-weight:600;line-height:1.35}
+#uac .body{padding:22px 26px;font-size:15px;line-height:1.8}
+.ubtn{position:absolute;bottom:24px;height:42px;width:200px;display:grid;place-items:center;border-radius:5px;font-size:15px;background:#e6e6ea}
+#yes{left:30px}#no{right:30px;background:#0067b8;color:#fff}
+#ask{left:410px;top:66px;width:460px;padding:20px 22px;height:168px}
+#ask h4{font-size:16px;margin-bottom:6px}#ask p{font-size:13.5px;color:#5c5c66;line-height:1.5}
+.abtn{position:absolute;bottom:18px;height:34px;padding:0 26px;border-radius:17px;display:grid;place-items:center;font-size:14px}
+#open{right:132px;background:#0b63c5;color:#fff;width:100px}#cancel{right:22px;width:100px;border:1px solid #c9cad3}
+/* title and end cards */
+.full{left:0;top:0;width:1280px;height:720px;background:#161617;color:#f5f5f7;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.logo{display:inline-block;white-space:nowrap;font:600 66px/1.2 -apple-system,"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;letter-spacing:-.025em;color:#fff;isolation:isolate}
+.logo .lt{display:inline-block;position:relative}
+.logo .gap{color:transparent;margin:0 .02em}
+.logo i{position:absolute;left:50%;width:.26em;height:.26em;margin-left:-.13em;border-radius:50%;box-shadow:0 1px 2px rgba(0,0,0,.6)}
+.logo .blue{top:.16em;background:radial-gradient(circle at 32% 28%,#fff 0,#6fc3ff 10%,#0090ff 42%,#0060ff 100%)}
+.logo .green{top:.77em;background:radial-gradient(circle at 32% 28%,#fff 0,#7dffa8 10%,#00ff55 42%,#00d13f 100%)}
+.logo .red{top:.75em;left:-.037em;z-index:-1;background:radial-gradient(circle at 32% 28%,#fff 0,#ff8a80 10%,#ff1400 42%,#f00000 100%)}
+.full h2{font-size:42px;font-weight:600;margin-top:34px}
+.full p{font-size:22px;color:#a1a1a6;margin-top:14px;line-height:1.6}
+/* caption */
+#cap{left:90px;top:642px;width:1100px;height:64px;border-radius:32px;background:#161617;color:#fff;align-items:center;gap:18px;padding:0 12px;font-size:22px}
+#num{flex:none;min-width:42px;height:42px;border-radius:21px;background:#8c1515;display:grid;place-items:center;font-weight:700;font-size:20px;padding:0 14px}
+#text b{color:#ffd54a;font-weight:600}
+/* highlight ring and pointer */
+#ring{border:4px solid #ff2d1f;border-radius:999px;box-shadow:0 0 0 6px rgba(255,45,31,.22)}
+#ripple{width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;border:4px solid #ff2d1f}
+#cursor{width:34px;height:48px;filter:drop-shadow(0 3px 4px rgba(0,0,0,.35));z-index:50}
+.layer.z{z-index:40}
+</style></head><body>
+
+<div class="layer browser" id="browser">
+  <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="addr" id="addr">nesiam.com</span><span class="dlicon">⭳</span></div>
+  <div class="view"><img id="page" src="work/site.png" alt=""><img id="app" src="work/app.png" alt="" style="display:none"></div>
+</div>
+
+<div class="layer card" id="flyout"><h4>Downloads</h4>
+  <div class="file"><div class="exe">n</div><div><b>MyNetwork.exe</b><span id="dlState">Downloading…</span></div></div></div>
+
+<div class="layer dim" id="dim"></div>
+
+<div class="layer card" id="explorer">
+  <div class="title"><span class="folder"></span>Documents</div>
+  <div class="path">This PC &nbsp;›&nbsp; Documents</div>
+  <div class="side"><div><span class="folder"></span>Downloads</div><div class="on"><span class="folder"></span>Documents</div><div><span class="folder"></span>Pictures</div></div>
+  <div id="fileRow"><div class="exe">n</div><div class="file"><div><b>MyNetwork.exe</b><span>Application</span></div></div></div>
+</div>
+
+<div class="layer" id="smart"><h3>Windows protected your PC</h3>
+  <p>Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</p>
+  <span id="more">More info</span>
+  <div id="smartInfo">App: &nbsp;MyNetwork.exe<br>Publisher: &nbsp;Unknown publisher</div>
+  <div class="sbtn" id="runAnyway">Run anyway</div><div class="sbtn" id="dontRun">Don't run</div></div>
+
+<div class="layer card" id="uac"><div class="head"><small>User Account Control</small><h3>Do you want to allow this app from an unknown publisher to make changes to your device?</h3></div>
+  <div class="body"><b>MyNetwork.exe</b><br>Publisher: Unknown<br>File origin: Hard drive on this computer</div>
+  <div class="ubtn" id="yes">Yes</div><div class="ubtn" id="no">No</div></div>
+
+<div class="layer card" id="ask"><h4>This site is trying to open MyNetwork.exe.</h4><p>https://nesiam.com wants to open this application.</p>
+  <div class="abtn" id="open">Open</div><div class="abtn" id="cancel">Cancel</div></div>
+
+<div class="layer full" id="title"><span class="logo"><span aria-hidden="true"><span class="lt">n<i class="red"></i></span>es<span class="lt">ı<i class="blue"></i></span>am<span class="lt gap">.<i class="green"></i></span>com</span></span>
+  <h2>How to run a tool</h2><p>The first time takes about a minute. After that, one click.</p></div>
+
+<div class="layer full" id="end"><span class="logo"><span aria-hidden="true"><span class="lt">n<i class="red"></i></span>es<span class="lt">ı<i class="blue"></i></span>am<span class="lt gap">.<i class="green"></i></span>com</span></span>
+  <h2>That's it</h2><p>Click RUN on nesiam.com to start.<br>Close a tool with Exit in the app, or STOP on the website.</p></div>
+
+<div class="layer" id="cap"><span id="num"></span><span id="text"></span></div>
+<div class="layer z" id="ring"></div>
+<div class="layer z" id="ripple"></div>
+<svg class="layer" id="cursor" viewBox="0 0 17 24"><path d="M1 1v19l4.6-4.3 3 7.1 3.3-1.4-3-7h6.3z" fill="#fff" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/></svg>
+
+<script>
+const $ = id => document.getElementById(id);
+const clamp = v => Math.max(0, Math.min(1, v));
+const ease = v => v < .5 ? 4 * v * v * v : 1 - Math.pow(-2 * v + 2, 3) / 2;
+// where things are (video pixels)
+const AT = { run: [641, 254], download: [553, 248], file: [730, 231], more: [431, 264], anyway: [645, 490], yes: [530, 475], open: [688, 199] };
+const SIZE = { run: [72, 33], download: [186, 32], file: [492, 74], more: [96, 36], anyway: [164, 54], yes: [214, 56], open: [114, 48] };
+const LENGTH = 50.5;
+// [from, to, step, caption]
+const CAPTIONS = [
+  [2.8, 6.4, '1', 'On <b>nesiam.com</b>, click <b>RUN</b> on the tool you want'],
+  [6.4, 12, '2', 'First time only: click <b>Download</b>. If the browser warns you, choose <b>Keep</b>'],
+  [12, 17, '3', 'Save it somewhere you\'ll keep, such as <b>Documents</b>, and <b>double-click</b> it there'],
+  [17, 22.8, '4', 'If Windows warns you, click <b>More info</b>, then <b>Run anyway</b>'],
+  [22.8, 26.4, '5', 'Click <b>Yes</b> to let the app start'],
+  [26.4, 31.4, '6', 'It opens in your browser. Asked to connect to apps on this device? Choose <b>Allow</b>'],
+  [31.4, 34.6, '✓', 'Done. The website now shows <b>STOP</b> while the tool is running'],
+  [34.6, 37.6, 'Next time', 'Just click <b>RUN</b>. No download needed'],
+  [37.6, 41, 'Next time', 'When your browser asks, click <b>Open</b>'],
+  [41, 43.6, 'Next time', 'Click <b>Yes</b>'],
+  [43.6, 47, '✓', 'Your tool is open in the browser']];
+// pointer path: [time, place]; a click at each time in CLICKS
+const PATH = [[2.8, [1000, 560]], [3.6, [1000, 560]], [5.2, AT.run], [6.9, AT.run], [8.4, AT.download], [12.3, AT.download], [13.9, AT.file], [17.4, AT.file],
+  [18.5, AT.more], [19.8, AT.more], [20.9, AT.anyway], [23, AT.anyway], [24.3, AT.yes], [27, AT.yes], [28.6, [1010, 520]], [34.6, [1000, 560]], [36, AT.run],
+  [37.8, AT.run], [39.2, AT.open], [41.2, AT.open], [42.1, AT.yes], [44, AT.yes], [45.5, [1010, 520]]];
+const CLICKS = [[5.7, 'run'], [9.2, 'download'], [14.8, 'file'], [15.15, 'file'], [19.2, 'more'], [21.7, 'anyway'], [25.2, 'yes'], [36.5, 'run'], [39.8, 'open'], [42.6, 'yes']];
+
+function show(id, on, t, from, pop) {
+  const e = $(id);
+  e.style.display = on ? (e.classList.contains('full') || id === 'cap' ? 'flex' : 'block') : 'none';
+  if (on && from !== undefined) {
+    const k = ease(clamp((t - from) / .35));
+    e.style.opacity = k;
+    if (pop) e.style.transform = `scale(${.94 + .06 * k})`;
+  }
+}
+const between = (t, a, b) => t >= a && t < b;
+
+function seek(t) {
+  // the browser window and what is on its page
+  show('browser', true);
+  const appOn = between(t, 26.4, 31.4) || between(t, 43.6, 47);
+  const page = t < 5.95 ? 'site' : t < 14.0 ? 'setup' : t < 26.4 ? 'setup' : t < 36.75 ? (t < 34.6 ? 'running' : 'site') : t < 43.6 ? 'waiting' : 'running';
+  if (!$('page').src.endsWith('/' + page + '.png')) $('page').src = 'work/' + page + '.png';
+  $('app').style.display = appOn ? 'block' : 'none';
+  if (appOn) { const k = ease(clamp((t - (t < 40 ? 26.4 : 43.6)) / .6)); $('app').style.opacity = k; $('app').style.transform = `scale(${.9 + .1 * k})`; }
+  $('addr').textContent = appOn ? 'localhost:8801  —  My Network, running on your PC' : 'nesiam.com';
+
+  show('flyout', between(t, 9.4, 12.2), t, 9.4, true);
+  $('dlState').innerHTML = t < 10.6 ? 'Downloading…' : 'Done · <span class="link">Show in folder</span>';
+  const dim = between(t, 12.2, 26.4) || between(t, 41, 43.6);
+  show('dim', dim, t, t < 30 ? 12.2 : 41);
+  show('explorer', between(t, 12.2, 17), t, 12.2, true);
+  $('fileRow').classList.toggle('sel', t >= 14.8);
+  show('smart', between(t, 17, 22.8), t, 17, true);
+  const info = t >= 19.35;
+  $('smartInfo').style.display = $('runAnyway').style.display = info ? '' : 'none';
+  if (info) $('runAnyway').style.display = 'grid';
+  $('more').style.visibility = info ? 'hidden' : 'visible';
+  const uac2 = between(t, 41, 43.6);
+  show('uac', between(t, 22.8, 26.4) || uac2, t, uac2 ? 41 : 22.8, true);
+  show('ask', between(t, 37.8, 40.1), t, 37.8, true);
+  show('title', t < 2.8);
+  if (t < 2.8) $('title').style.opacity = 1 - ease(clamp((t - 2.45) / .35));
+  show('end', t >= 47, t, 47);
+
+  const c = CAPTIONS.find(x => between(t, x[0], x[1]));
+  show('cap', !!c, t, c && c[0]);
+  if (c) { $('num').textContent = c[2]; $('text').innerHTML = c[3]; }
+
+  // pointer
+  let i = 0; while (i < PATH.length - 1 && t >= PATH[i + 1][0]) i++;
+  const [t0, a] = PATH[i], [t1, b] = PATH[Math.min(i + 1, PATH.length - 1)];
+  const k = t1 > t0 ? ease(clamp((t - t0) / (t1 - t0))) : 1, x = a[0] + (b[0] - a[0]) * k, y = a[1] + (b[1] - a[1]) * k;
+  const pointer = t >= 2.8 && t < 47;
+  show('cursor', pointer);
+  const click = CLICKS.find(([ct]) => between(t, ct, ct + .45));
+  const press = click && t - click[0] < .15 ? .86 : 1;
+  Object.assign($('cursor').style, { left: x + 'px', top: y + 'px', transform: `scale(${press})`, transformOrigin: '0 0' });
+  show('ripple', !!click);
+  if (click) { const p = (t - click[0]) / .45; Object.assign($('ripple').style, { left: x + 'px', top: y + 'px', transform: `scale(${.3 + p})`, opacity: 1 - p }); }
+  // ring around what is about to be clicked
+  const next = CLICKS.find(([ct]) => t >= ct - 1.25 && t < ct + .1);
+  show('ring', !!next);
+  if (next) {
+    const [w, h] = SIZE[next[1]], [cx, cy] = AT[next[1]], beat = 1 + .05 * Math.sin(t * 9);
+    Object.assign($('ring').style, { left: cx - w * beat / 2 + 'px', top: cy - h * beat / 2 + 'px', width: w * beat + 'px', height: h * beat + 'px', opacity: ease(clamp((t - next[0] + 1.25) / .3)),
+      borderRadius: next[1] === 'file' || next[1] === 'anyway' || next[1] === 'yes' ? '12px' : '999px' });
+  }
+}
+// every picture decoded before a frame is taken
+async function frame(t) { seek(t); await Promise.all([...document.images].map(i => i.decode().catch(() => {}))); return true; }
+seek(+new URLSearchParams(location.search).get('t') || 0);
+</script>
+</body></html>
