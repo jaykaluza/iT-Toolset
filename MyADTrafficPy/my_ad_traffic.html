@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="only light">
+<title>My AD Traffic</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Cdefs%3E%3CradialGradient id=%22r%22 cx=%22.32%22 cy=%22.28%22 r=%22.85%22%3E%3Cstop offset=%220%22 stop-color=%22%23fff%22/%3E%3Cstop offset=%22.1%22 stop-color=%22%23ff8a80%22/%3E%3Cstop offset=%22.42%22 stop-color=%22%23ff1400%22/%3E%3Cstop offset=%221%22 stop-color=%22%23f00000%22/%3E%3C/radialGradient%3E%3CradialGradient id=%22b%22 cx=%22.32%22 cy=%22.28%22 r=%22.85%22%3E%3Cstop offset=%220%22 stop-color=%22%23fff%22/%3E%3Cstop offset=%22.1%22 stop-color=%22%236fc3ff%22/%3E%3Cstop offset=%22.42%22 stop-color=%22%230090ff%22/%3E%3Cstop offset=%221%22 stop-color=%22%230060ff%22/%3E%3C/radialGradient%3E%3CradialGradient id=%22g%22 cx=%22.32%22 cy=%22.28%22 r=%22.85%22%3E%3Cstop offset=%220%22 stop-color=%22%23fff%22/%3E%3Cstop offset=%22.1%22 stop-color=%22%237dffa8%22/%3E%3Cstop offset=%22.42%22 stop-color=%22%2300ff55%22/%3E%3Cstop offset=%221%22 stop-color=%22%2300d13f%22/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23161617%22/%3E%3Ccircle cx=%2219.5%22 cy=%2224%22 r=%224%22 fill=%22url%28%23r%29%22/%3E%3Cpath d=%22M7.5 27V12.5M7.5 18c0-4 2.6-6.2 6-6.2s6 2.2 6 6.2V27%22 fill=%22none%22 stroke=%22%23fff%22 stroke-width=%224%22/%3E%3Ccircle cx=%2219%22 cy=%226.5%22 r=%224%22 fill=%22url%28%23b%29%22/%3E%3Ccircle cx=%2227%22 cy=%2224%22 r=%223.6%22 fill=%22url%28%23g%29%22/%3E%3C/svg%3E">
+<style>
+:root{--bg:#f5f5f7;--card:#fff;--ink:#1d1d1f;--muted:#66666b;--line:#e2e2e7;--head:#161617;--side-ink:#f5f5f7;--side-muted:#a1a1a6;--blue:#0071e3;--red:#8c1515;
+  --bad:#a11212;--bad-soft:#fde3e3;--warn:#7a5200;--warn-soft:#fff1c2;--ok:#146c33;--ok-soft:#e2f3e8;--unk:#55555b;--unk-soft:#ececef;--mono:"Cascadia Mono",Consolas,monospace}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:13px/1.5 Inter,-apple-system,"Segoe UI",sans-serif}
+h1,h2,h3{margin:0}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.app{display:grid;grid-template-columns:216px minmax(0,1fr);min-height:100%}
+aside.side{background:var(--head);color:var(--side-ink);display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
+.brand{padding:16px 16px 12px;border-bottom:1px solid #2e2e31}
+.brand b{display:block;font-size:16px}
+.brand span{font-size:12px;color:var(--side-muted)}
+nav{display:flex;flex-direction:column;gap:2px;padding:10px 8px;flex:1;overflow-y:auto}
+nav button{display:flex;justify-content:space-between;align-items:center;gap:8px;background:none;border:0;color:var(--side-ink);padding:7px 12px;border-radius:8px;cursor:pointer;text-align:left}
+nav button:hover{background:#242427}
+nav button.on{background:#2f2f33;box-shadow:inset 3px 0 0 var(--blue)}
+nav em{font-style:normal;font-size:11px;color:var(--side-muted)}
+nav em.alert{background:#c4201a;color:#fff;border-radius:99px;padding:0 7px}
+.side-foot{padding:12px 16px;border-top:1px solid #2e2e31;font-size:12px;color:var(--side-muted)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#8a8a90;margin-right:7px}
+.dot.live{background:#33d17a}.dot.demo,.dot.part{background:#e8b339}
+main{min-width:0;display:flex;flex-direction:column}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 20px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header h1{font-size:18px;font-weight:600;flex:1}
+.btn{background:var(--card);border:1px solid #c9c9d0;border-radius:980px;padding:4px 14px;cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--bg)}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.btn.red{background:var(--red);border-color:var(--red);color:#fff}
+.btn.sm{padding:1px 9px;font-size:11.5px}
+#hint{font-size:12px;color:var(--muted)}
+#banner{margin:14px 20px 0;padding:9px 14px;border-radius:9px;background:var(--warn-soft);color:var(--warn);border:1px solid #e5c766}
+#banner[hidden]{display:none}
+#view{padding:16px 20px 60px;max-width:1700px;width:100%}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:12px;min-width:0}
+.card>h2{font-size:14px;font-weight:600;padding:11px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}
+.card>h2 small{font-weight:400;color:var(--muted);font-size:12px}
+.pad{padding:12px 16px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-bottom:12px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:7px 13px;text-align:left;cursor:pointer}
+.kpi span{display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted)}
+.kpi b{font-size:17px}
+.kpi.bad{background:var(--bad-soft);border-color:#eaa}.kpi.warn{background:var(--warn-soft);border-color:#e5c766}
+.filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:9px 16px;border-bottom:1px solid var(--line)}
+.filters input[type=search],.filters select{background:var(--card);border:1px solid #c9c9d0;border-radius:8px;padding:4px 10px}
+.filters input[type=search]{min-width:240px}
+.filters label{display:flex;gap:5px;align-items:center}
+.scroll{overflow-x:auto}
+td.peer{white-space:nowrap}
+.tall .scroll{max-height:430px;overflow-y:auto}
+.tall th{position:sticky;top:0}
+.peer .chip{margin-left:6px;line-height:16px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid #ececf0;vertical-align:top}
+th:first-child,td:first-child{padding-left:16px}
+th{font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);background:#fafafb;white-space:nowrap;font-weight:600}
+tr:last-child td{border-bottom:0}
+tbody tr.click{cursor:pointer}
+tbody tr:hover{background:#f3f6fb}
+tr.bad{background:var(--bad-soft)}tr.bad:hover{background:#fbd3d3}
+tr.bad td:first-child{box-shadow:inset 4px 0 0 #c4201a}
+tr.warn{background:#fff7dc}tr.warn:hover{background:#ffefbd}
+tr.warn td:first-child{box-shadow:inset 4px 0 0 #e0a800}
+td.nw{white-space:nowrap}
+td.wrap{overflow-wrap:anywhere;min-width:220px}
+.mono{font-family:var(--mono);font-size:12px}
+.muted{color:var(--muted)}
+.empty{padding:20px 16px;text-align:center;color:var(--muted)}
+.chip{display:inline-block;padding:0 9px;line-height:20px;border-radius:99px;font-size:11.5px;font-weight:600;white-space:nowrap;cursor:help;border:1px solid transparent}
+.chip.bad{background:#c4201a;color:#fff}
+.chip.warn{background:#ffd54a;color:#4a3200}
+.chip.ok{background:var(--ok-soft);color:var(--ok)}
+.chip.unknown,.chip.neutral{background:var(--unk-soft);color:var(--unk)}
+[data-tip]{cursor:help}
+#tip{position:fixed;z-index:60;width:min(520px,calc(100vw - 20px));max-height:min(70vh,560px);overflow-y:auto;background:#fff;color:var(--ink);border:1px solid #bbbcc4;border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:12px 15px}
+#tip[hidden]{display:none}
+#tip.bad{border-top:5px solid #c4201a}#tip.warn{border-top:5px solid #e0a800}#tip.ok{border-top:5px solid #1f9d4c}
+.info h3{font-size:14px;margin-bottom:4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.info h4{margin:9px 0 2px;font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted)}
+.info p{margin:0}
+.info .verdict{border-radius:7px;padding:6px 10px}
+.info .verdict.bad{background:var(--bad-soft)}.info .verdict.warn{background:var(--warn-soft)}.info .verdict.ok{background:var(--ok-soft)}.info .verdict.unknown{background:var(--unk-soft)}
+.info ul{margin:2px 0;padding-left:18px}
+.cmd{display:flex;gap:8px;align-items:flex-start;background:#f1f1f4;border-radius:7px;padding:5px 8px;margin:4px 0}
+.cmd code{flex:1;font-family:var(--mono);font-size:11.5px;overflow-wrap:anywhere;white-space:pre-wrap}
+#drawer{position:fixed;top:0;right:0;bottom:0;width:min(620px,100vw);background:#fff;border-left:1px solid var(--line);box-shadow:-10px 0 34px rgba(0,0,0,.2);z-index:30;display:flex;flex-direction:column}
+#drawer[hidden]{display:none}
+#drawer>div:first-child{display:flex;justify-content:space-between;align-items:center;padding:11px 16px;border-bottom:1px solid var(--line)}
+#drawer h2{font-size:15px;overflow-wrap:anywhere}
+#dbody{overflow-y:auto;padding:14px 16px 30px}
+#dbody h4{margin:16px 0 4px;font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted)}
+#dbody table td{padding:4px 6px}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:0}
+dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
+pre{background:#f1f1f4;border-radius:8px;padding:10px;margin:0;overflow:auto;max-height:340px;font:11.5px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+#stopped{padding:60px 20px;text-align:center}
+@media(max-width:860px){.app{grid-template-columns:1fr}aside.side{position:static;height:auto}nav{flex-direction:row;flex-wrap:wrap}.side-foot{display:none}header{position:static}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><b>My AD Traffic</b><span>by Nesiam.com</span></div>
+    <nav id="nav"></nav>
+    <div class="side-foot"><div><span class="dot" id="dot"></span><span id="conn">Starting</span></div><div id="ver"></div></div>
+  </aside>
+  <main>
+    <header><h1 id="title">Overview</h1><span id="hint"></span><button class="btn" id="pause">Pause</button><button class="btn red" id="quit" data-tip="text:Stop My AD Traffic and close this tab.">Exit</button></header>
+    <div id="banner" hidden></div>
+    <div id="view"></div>
+  </main>
+</div>
+<div id="tip" hidden></div>
+<aside id="drawer" hidden><div><h2 id="dtitle">Details</h2><button class="btn" id="dclose">Close</button></div><div id="dbody"></div></aside>
+<script>
+'use strict';
+const TOKEN = '__NET_TOKEN__';
+const $ = id => document.getElementById(id);
+const hdr = { 'X-Net-Token': TOKEN };
+const get = p => fetch(p, { headers: hdr, cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+const post = p => fetch(p, { method: 'POST', headers: hdr });
+
+let S = null, LIB = null, since = 0, paused = false, page = 'overview', failures = 0, overTable = false, done = false;
+const calls = [], dnslog = [], live = [];
+const KEEP = { calls: 8000, dnslog: 4000, live: 1500 }, SHOW = 600;
+const F = { q: {}, kind: 'all', rating: 'all', ad: false, cast: 'all', lib: '' };
+const RATING = { bad: 'Legacy / not safe', warn: 'Potentially unsafe', ok: 'Safe', unknown: 'Not rated' };
+const ORDER = { bad: 0, warn: 1, ok: 2, unknown: 3 };
+
+// ---- DOM helpers: everything from the network goes in as text, never as HTML
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'class') e.className = v; else if (k.startsWith('on')) e[k] = v; else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+  return e;
+}
+const P = key => (LIB && LIB.protocols[key]) || { key, name: key, rating: 'unknown', ports: '', fix: [] };
+const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour12: false }) + '.' + String(Math.floor(t * 1000) % 1000).padStart(3, '0');
+const when = t => new Date(t * 1000).toLocaleTimeString([], { hour12: false });
+const size = n => n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n >= 1e3 ? (n / 1e3).toFixed(1) + ' KB' : n + ' B';
+const chip = (key, text) => h('span', { class: 'chip ' + P(key).rating, 'data-tip': 'p:' + key, tabindex: '0' }, text || P(key).name);
+const rated = rating => h('span', { class: 'chip ' + rating, 'data-tip': 'text:' + ({ bad: 'Red: an old or unsafe protocol. Replace or disable it.', warn: 'Yellow: safe only when set up well. Check it and harden it.', ok: 'Green: safe as normally used.', unknown: 'Grey: not recognised, so not rated.' })[rating] }, RATING[rating]);
+const rowClass = rating => rating === 'bad' ? 'bad' : rating === 'warn' ? 'warn' : '';
+const nameOf = address => { if (!S) return ''; const d = S.dcs.find(x => x.address === address); if (d && d.names.length) return d.names[0]; const c = S.conversations.find(x => x.peer === address && x.name); return c ? c.name : ''; };
+const peerCell = address => { const name = nameOf(address), dc = S.dcs.some(x => x.address === address); return h('td', { class: 'peer' }, h('span', { class: 'mono' }, address), dc ? h('span', { class: 'chip neutral', 'data-tip': 'text:This address was identified as a domain controller.' }, 'DC') : null, name ? h('div', { class: 'muted' }, name) : null); };
+const arrow = d => h('td', { class: 'nw', 'data-tip': 'text:' + (d === 'out' ? 'Sent by this computer.' : 'Received by this computer.') }, d === 'out' ? '→ sent' : '← received');
+
+function opHelp(op) {
+  const hit = LIB && LIB.operations.find(([k]) => op.startsWith(k));
+  if (hit) return hit[1];
+  const loose = LIB && LIB.operations.find(([k]) => op.includes(k.split(' ')[0]));
+  return loose ? loose[1] : 'A message between this computer and the server.';
+}
+
+// ---- the full explanation of one protocol (hover box and side panel)
+function explain(key) {
+  const p = P(key);
+  const steps = [], list = [];
+  for (const s of p.fix || []) {
+    if (s.startsWith('PS> ')) {
+      const text = s.slice(4);
+      const b = h('button', { class: 'btn sm', onclick: e => { e.stopPropagation(); navigator.clipboard.writeText(text).then(() => b.textContent = 'Copied'); } }, 'Copy');
+      steps.push(h('div', { class: 'cmd' }, h('code', {}, text), b));
+    } else steps.push(h('ul', {}, h('li', {}, s)));
+  }
+  const seen = S ? S.conversations.filter(c => c.proto === key) : [];
+  if (seen.length) list.push(h('h4', {}, 'Seen on this computer'), h('p', {}, `${seen.length} peer${seen.length > 1 ? 's' : ''}: ` + seen.slice(0, 6).map(c => c.peer).join(', ') + (seen.length > 6 ? ' …' : '')),
+    h('p', { class: 'muted' }, [...new Set(seen.flatMap(c => c.programs))].slice(0, 6).join(', ')));
+  return h('div', { class: 'info' }, h('h3', {}, p.name, h('span', { class: 'chip ' + p.rating }, RATING[p.rating])), h('p', { class: 'muted' }, p.ports),
+    h('h4', {}, 'What it is'), h('p', {}, p.what), h('h4', {}, 'Why this computer uses it'), h('p', {}, p.here),
+    h('h4', {}, 'Is it safe?'), h('p', { class: 'verdict ' + p.rating }, p.risk),
+    h('h4', {}, 'How to disable or remedy'), steps,
+    h('h4', {}, 'What may break'), h('p', {}, p.breaks), list,
+    steps.some(s => s.className === 'cmd') ? h('p', { class: 'muted' }, 'Commands run in PowerShell as Administrator. Try on one computer first.') : null);
+}
+
+// ---- hover box: stays open while the pointer is on it, so long text can be scrolled and commands copied
+const tipEl = $('tip');
+let tipKey = '', tipTimer = 0, hideTimer = 0;
+function showTip(target) {
+  const key = target.getAttribute('data-tip');
+  if (key !== tipKey || tipEl.hidden) {
+    tipKey = key; tipEl.scrollTop = 0; tipEl.className = '';
+    if (key.startsWith('p:')) { tipEl.replaceChildren(explain(key.slice(2))); tipEl.className = P(key.slice(2)).rating; }
+    else if (key.startsWith('o:')) { const i = key.indexOf('|'); const op = key.slice(i + 1), proto = key.slice(2, i); tipEl.replaceChildren(h('div', { class: 'info' }, h('h3', {}, op), h('p', {}, opHelp(op)), h('h4', {}, 'Protocol'), explain(proto))); tipEl.className = P(proto).rating; }
+    else tipEl.replaceChildren(h('div', { class: 'info' }, h('p', {}, key.slice(5))));
+    tipEl.hidden = false;
+    const r = target.getBoundingClientRect(), w = tipEl.offsetWidth, hh = tipEl.offsetHeight;
+    let x = Math.min(innerWidth - w - 8, Math.max(8, r.left)), y = r.bottom + 6;
+    if (y + hh > innerHeight - 8) y = r.top - hh - 6;
+    if (y < 8) { y = Math.max(8, Math.min(innerHeight - hh - 8, r.top - hh / 2)); x = r.right + 12 + w < innerWidth ? r.right + 12 : Math.max(8, r.left - w - 12); }
+    tipEl.style.left = x + 'px'; tipEl.style.top = y + 'px';
+  }
+}
+const hideTip = () => { tipEl.hidden = true; tipKey = ''; };
+document.addEventListener('mouseover', e => {
+  if (tipEl.contains(e.target)) { clearTimeout(hideTimer); clearTimeout(tipTimer); return; }
+  const t = e.target.closest('[data-tip]');
+  clearTimeout(tipTimer);
+  if (t) { clearTimeout(hideTimer); tipTimer = setTimeout(() => showTip(t), tipEl.hidden ? 220 : 350); }
+  else if (!tipEl.hidden) { clearTimeout(hideTimer); hideTimer = setTimeout(hideTip, 300); }
+});
+document.addEventListener('focusin', e => { const t = e.target.closest('[data-tip]'); if (t && !tipEl.contains(t)) showTip(t); });
+document.documentElement.addEventListener('mouseleave', () => { clearTimeout(tipTimer); hideTimer = setTimeout(hideTip, 300); });
+addEventListener('keydown', e => { if (e.key === 'Escape') { hideTip(); $('drawer').hidden = true; } });
+
+// ---- tables
+function table(cols, rows, empty) {
+  if (!rows.length) return h('div', { class: 'empty' }, empty);
+  return h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, cols.map(([label, tip]) => h('th', { 'data-tip': tip ? 'text:' + tip : null }, label)))), h('tbody', {}, rows)));
+}
+const tr = (rating, click, ...cells) => h('tr', { class: rowClass(rating) + (click ? ' click' : ''), onclick: click || null }, cells);
+const td = (content, cls, tip) => h('td', { class: cls || null, 'data-tip': tip || null }, content);
+const card = (title, small, ...body) => h('section', { class: 'card' }, h('h2', {}, title, small ? h('small', {}, small) : null), body);
+function search(id, placeholder) {
+  return h('input', { type: 'search', placeholder, value: F.q[id] || '', 'aria-label': placeholder, oninput: e => { F.q[id] = e.target.value; draw(); } });
+}
+const matches = (id, ...fields) => { const q = (F.q[id] || '').toLowerCase().trim(); return !q || fields.join(' ').toLowerCase().includes(q); };
+function select(value, options, change) { const s = h('select', { onchange: e => { change(e.target.value); draw(); } }, options.map(([v, t]) => h('option', { value: v }, t))); s.value = value; return s; }
+function check(label, value, change, tip) { const c = h('input', { type: 'checkbox', onchange: e => { change(e.target.checked); draw(); } }); c.checked = value; return h('label', { 'data-tip': tip ? 'text:' + tip : null }, c, label); }
+function csv(name, head, rows) {
+  const cell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+  const a = h('a', { href: URL.createObjectURL(new Blob(['﻿' + [head, ...rows].map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' })), download: name });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const exportBtn = fn => h('button', { class: 'btn', onclick: fn, 'data-tip': 'text:Save the rows that match the filters as a CSV file.' }, 'Export CSV');
+const shownNote = n => n > SHOW ? `newest ${SHOW} of ${n} shown; Export CSV has all` : `${n} shown`;
+
+// ---- side panel
+function openDrawer(title, ...body) { hideTip(); $('dtitle').textContent = title; $('dbody').replaceChildren(...body.flat().filter(Boolean)); $('drawer').hidden = false; $('dbody').scrollTop = 0; }
+$('dclose').onclick = () => { $('drawer').hidden = true; };
+function facts(rows) { return h('dl', {}, rows.filter(([, v]) => v !== '' && v !== undefined && v !== null).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])); }
+function openProtocol(key) {
+  const rows = S.conversations.filter(c => c.proto === key).sort((a, b) => b.last - a.last);
+  openDrawer(P(key).name, explain(key), rows.length ? h('h4', {}, 'Conversations (click one)') : null, rows.length ? table([['Peer'], ['Role'], ['Sent / received'], ['Last']],
+    rows.slice(0, 80).map(c => tr(P(key).rating, () => openConversation(c.proto, c.peer), peerCell(c.peer), td(c.role), td(`${c.out} / ${c.in}`), td(when(c.last), 'nw'))), '') : null);
+}
+function openConversation(proto, peer) {
+  const c = S.conversations.find(x => x.proto === proto && x.peer === peer); if (!c) return;
+  openDrawer(`${P(proto).name} · ${peer}`, facts([['Peer', peer], ['Name', nameOf(peer)], ['Role', c.role], ['Ports', c.ports.join(', ')], ['Programs', c.programs.join(', ')],
+    ['Sent', `${c.out} packets, ${size(c.bytes_out)}`], ['Received', `${c.in} packets, ${size(c.bytes_in)}`], ['First seen', when(c.first)], ['Last seen', when(c.last)]]),
+    h('h4', {}, 'Latest messages'), h('pre', {}, c.samples.map(([t, d, text]) => `${clock(t)} ${d === 'out' ? '→' : '←'} ${text}`).reverse().join('\n') || 'No message text captured.'),
+    h('h4', {}, 'About this protocol'), explain(proto));
+}
+function openCall(c) {
+  openDrawer(c.op, facts([['Time', clock(c.t)], ['Direction', c.dir === 'out' ? 'Sent by this computer' : 'Received'], ['Server', c.peer], ['Name', nameOf(c.peer)], ['Port', c.port || ''], ['What', c.detail], ['Result', c.result], ['Program', c.program]]),
+    h('h4', {}, 'What this call is'), h('p', {}, opHelp(c.op)), h('h4', {}, 'Protocol'), explain(c.proto));
+}
+
+// ---- AD calls
+const KINDS = [['all', 'All calls'], ['locator', 'DC locator'], ['dns', 'DNS'], ['netlogon', 'Netlogon'], ['kerberos', 'Kerberos'], ['ldap', 'LDAP / Global Catalog'], ['ntlm', 'NTLM'], ['smb', 'SMB (Group Policy, shares)'], ['rpc', 'RPC'], ['conn', 'Connections'], ['other', 'Other']];
+function kindsOf(c) {
+  const k = [], o = c.op, p = c.proto;
+  if (/DC locator/.test(o) || /DC locator/.test(c.detail)) k.push('locator');
+  if (['dns', 'llmnr', 'mdns'].includes(p)) k.push('dns');
+  if (/Netlogon/i.test(o + c.detail)) k.push('netlogon');
+  if (p.startsWith('kerberos') || p === 'kpasswd') k.push('kerberos');
+  if (['ldap', 'ldap-simple', 'cldap', 'ldaps', 'gc', 'gcs'].includes(p)) k.push('ldap');
+  if (p === 'ntlm') k.push('ntlm');
+  if (p.startsWith('smb')) k.push('smb');
+  if (o.startsWith('RPC') || p === 'dcsync') k.push('rpc');
+  if (/^(Connection|Existing connection)/.test(o)) k.push('conn');
+  return k.length ? k : ['other'];
+}
+function callsTable(rows, empty) {
+  return table([['Time', 'When the call was seen.'], ['Direction'], ['Server / peer', 'The other end of the call.'], ['Protocol', 'Hover for a full explanation.'], ['Call', 'Hover for what this call does.'], ['What was asked or answered'], ['Result'], ['Program', 'The program on this computer that used the connection, when Windows reveals it.']],
+    rows.slice(-SHOW).reverse().map(c => tr(P(c.proto).rating, () => openCall(c), td(clock(c.t), 'nw mono'), arrow(c.dir), peerCell(c.peer), td(chip(c.proto)), td(c.op, '', `o:${c.proto}|${c.op}`), td(c.detail, 'wrap'), td(c.result, 'wrap'), td(c.program, 'muted'))), empty);
+}
+const exportCalls = (name, rows) => csv(name, ['Time', 'Direction', 'Peer', 'Port', 'Protocol', 'Rating', 'Call', 'Detail', 'Result', 'Program'],
+  rows.map(c => [new Date(c.t * 1000).toISOString(), c.dir, c.peer, c.port, P(c.proto).name, RATING[P(c.proto).rating], c.op, c.detail, c.result, c.program]));
+const needCapture = () => S.engine ? 'Nothing seen yet. Calls appear as they happen (sign in to a share, or run gpupdate, to make some).' : 'Individual calls need packet capture: start My AD Traffic as Administrator.';
+
+// ---- pages: build(): the fixed part (filters); body(): what is redrawn as data arrives
+const PAGES = {
+  overview: { name: 'Overview', body() {
+    const seen = [...new Set(S.conversations.map(c => c.proto))], n = r => seen.filter(k => P(k).rating === r).length;
+    const kpi = (label, value, to, cls, tip) => h('button', { class: 'kpi ' + (cls || ''), onclick: () => go(to), 'data-tip': 'text:' + tip }, h('span', {}, label), h('b', {}, String(value)));
+    const attention = seen.filter(k => ['bad', 'warn'].includes(P(k).rating)).sort((a, b) => ORDER[P(a).rating] - ORDER[P(b).rating] || P(a).name.localeCompare(P(b).name));
+    return [h('div', { class: 'kpis' }, kpi('Domain controllers', S.dcs.length, 'calls', '', 'Servers identified as domain controllers.'), kpi('AD / DC calls', calls.length, 'calls', '', 'Every call to do with Active Directory.'),
+      kpi('DNS questions', dnslog.filter(d => !d.response).length, 'dns', '', 'DNS questions asked or heard.'), kpi('Protocols seen', seen.length, 'protocols', '', 'Different protocols on this computer.'),
+      kpi('Legacy / not safe', n('bad'), 'protocols', n('bad') ? 'bad' : '', 'Red protocols seen. Hover one below.'), kpi('Potentially unsafe', n('warn'), 'protocols', n('warn') ? 'warn' : '', 'Yellow protocols seen.')),
+      card('This computer', '', h('div', { class: 'pad' }, facts([['Domain membership', S.join], ['Domains seen', S.domains.join(', ') || 'None'], ['Addresses', S.computer.join(', ')]]))),
+      card('Domain controllers', 'identified from what this computer is told and says', table([['Address'], ['Name'], ['How it was identified'], ['Calls']],
+        S.dcs.map(d => tr('', () => { F.q.calls = d.address; F.kind = 'all'; go('calls'); }, td(d.address, 'mono'), td(d.names.join(', ')), td(d.why.join('; '), 'wrap'), td(String(calls.filter(c => c.peer === d.address).length)))), 'No domain controller seen. On a computer that is not in a domain this is normal.')),
+      card('DNS servers', '', table([['Address'], ['Name'], ['Where it came from'], ['Questions sent']],
+        S.dns.map(d => tr('', () => { F.q.dns = d.address; go('dns'); }, td(d.address, 'mono'), td(d.name + (d.dc ? ' (domain controller)' : '')), td(d.source), td(String(dnslog.filter(q => q.server === d.address && !q.response).length)))), 'No DNS server found.')),
+      card('Needs attention', 'hover a protocol for how to fix it and what may break', table([['Protocol'], ['Rating'], ['Why'], ['Peers']],
+        attention.map(k => tr(P(k).rating, () => openProtocol(k), td(chip(k), 'nw'), td(rated(P(k).rating), 'nw'), td(P(k).risk, 'wrap'), td(String(S.conversations.filter(c => c.proto === k).length)))), 'Nothing red or yellow seen so far.'))];
+  } },
+  calls: { name: 'AD & DC calls', filters: () => [search('calls', 'Search server, name, user, result…'), select(F.kind, KINDS, v => F.kind = v), check('Red and yellow only', F.rating === 'flag', v => F.rating = v ? 'flag' : 'all'), exportBtn(() => exportCalls('ad-calls.csv', filteredCalls()))],
+    body() { const rows = filteredCalls(); return card('Every call to Active Directory, domain controllers and the DC locator', shownNote(rows.length), callsTable(rows, needCapture())); } },
+  signin: { name: 'Netlogon & Kerberos', filters: () => [search('signin', 'Search service, user, event…'), exportBtn(() => exportCalls('netlogon-kerberos.csv', signinCalls()))],
+    body() {
+      const s = S.signin, rows = signinCalls();
+      if (!s.checked) return [card('Netlogon and Kerberos', '', h('div', { class: 'empty' }, 'Reading Windows…')), card('On the network', shownNote(rows.length), callsTable(rows, needCapture()))];
+      const tickets = s.tickets.filter(t => matches('signin', t.server, t.client, t.etype)), events = s.events.filter(e => matches('signin', e.source, e.id, e.meaning, e.details));
+      const log = s.netlogon.filter(l => matches('signin', l));
+      return [card('Secure channel to the domain (Netlogon)', 'how this computer itself stays signed in to the domain', h('div', { class: 'pad' }, s.channel)),
+        h('div', { class: 'tall' }, card('Netlogon and Kerberos on the network', shownNote(rows.length), callsTable(rows, needCapture()))),
+        card('Kerberos tickets held now', s.admin ? 'yours and the computer\'s' : 'yours; run as Administrator to also see the computer\'s', table([['Held by'], ['Client'], ['Service', 'What the ticket opens. krbtgt is the ticket used to ask for others.'], ['Encryption'], ['Start'], ['End'], ['From DC']],
+          tickets.map(t => tr(t.weak ? 'bad' : '', () => openDrawer(t.server, facts([['Held by', t.owner], ['Client', t.client], ['Encryption', t.etype], ['Valid from', t.start], ['Valid to', t.end], ['Issued by', t.kdc]]), explain(t.weak ? 'kerberos-weak' : 'kerberos')),
+            td(t.owner), td(t.client), td(t.server, 'wrap'), h('td', {}, chip(t.weak ? 'kerberos-weak' : 'kerberos', t.etype || 'unknown')), td(t.start, 'nw'), td(t.end, 'nw'), td(t.kdc))), 'No Kerberos tickets. Normal on a computer that is not signed in to a domain.')),
+        card('Windows events: Netlogon and Kerberos', 'newest first', table([['Time'], ['Source'], ['Event'], ['Level'], ['What it means'], ['What to do'], ['Details']],
+          events.map(e => tr(e.level === 'Error' || e.level === 'Critical' ? 'bad' : e.level === 'Warning' ? 'warn' : '', null, td(new Date(e.time).toLocaleString(), 'nw'), td(e.source), td(String(e.id), 'mono'), td(e.level), td(e.meaning, 'wrap'), td(e.fix, 'wrap'), td(e.details, 'wrap muted'))), 'No Netlogon or Kerberos events recorded.')),
+        card('netlogon.log', 'Netlogon\'s own detailed log', h('div', { class: 'pad' }, log.length ? h('pre', {}, log.slice().reverse().join('\n')) : h('p', { class: 'muted' }, s.netlogon.length ? 'No lines match.' : 'Debug logging is off, or the log cannot be read.'),
+          h('div', { class: 'cmd' }, h('code', {}, 'nltest /dbflag:0x2080ffff'), h('span', { class: 'muted' }, 'turns logging on (Administrator)')), h('div', { class: 'cmd' }, h('code', {}, 'nltest /dbflag:0x0'), h('span', { class: 'muted' }, 'turns it off again')),
+          h('p', { class: 'muted' }, 'To record every Kerberos error as an event: set HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa\\Kerberos\\Parameters LogLevel (DWORD) to 1, and back to 0 afterwards.')))];
+    } },
+  dns: { name: 'DNS', filters: () => [search('dns', 'Search name, server, answer…'), check('Active Directory only', F.ad, v => F.ad = v, 'Only questions about domain controllers, AD services and domain names.'), exportBtn(() => csv('dns.csv', ['Time', 'Protocol', 'Direction', 'Server', 'Type', 'Name', 'Question or answer', 'Result', 'Active Directory meaning', 'Program'], filteredDns().map(d => [new Date(d.t * 1000).toISOString(), P(d.proto).name, d.dir, d.server, d.type, d.name, d.response ? 'answer' : 'question', d.result, d.ad, d.program])))],
+    body() {
+      const rows = filteredDns();
+      return card('Every DNS question and answer', shownNote(rows.length), table([['Time'], ['Protocol'], ['Direction'], ['Server / peer'], ['Type', 'A and AAAA: address. SRV: where a service runs. PTR: name for an address. SOA: start of a zone, used in updates.'], ['Name'], ['Answer'], ['Active Directory meaning'], ['Program']],
+        rows.slice(-SHOW).reverse().map(d => tr(P(d.proto).rating, () => openConversation(d.proto, d.server), td(clock(d.t), 'nw mono'), td(chip(d.proto)), arrow(d.dir), peerCell(d.server), td(d.type), td(d.name, 'wrap mono'), td(d.response ? d.result : 'question', d.response ? 'wrap' : 'muted'), td(d.ad, 'wrap'), td(d.program, 'muted'))), needCapture()));
+    } },
+  protocols: { name: 'All protocols', filters: () => [search('protocols', 'Search protocol, address, program…'), select(F.rating === 'flag' ? 'all' : F.rating, [['all', 'All ratings'], ['bad', RATING.bad], ['warn', RATING.warn], ['ok', RATING.ok], ['unknown', RATING.unknown]], v => F.rating = v),
+      exportBtn(() => csv('protocols.csv', ['Protocol', 'Rating', 'Ports', 'Peer', 'Role', 'Programs', 'Sent', 'Received', 'Why', 'Remedy', 'May break'], S.conversations.map(c => { const p = P(c.proto); return [p.name, RATING[p.rating], c.ports.join(' '), c.peer, c.role, c.programs.join('; '), c.out, c.in, p.risk, p.fix.join(' | '), p.breaks]; })))],
+    body() {
+      const groups = new Map();
+      for (const c of S.conversations) { if (!groups.has(c.proto)) groups.set(c.proto, []); groups.get(c.proto).push(c); }
+      const rows = [...groups].filter(([k, list]) => (F.rating === 'all' || F.rating === 'flag' || P(k).rating === F.rating) && matches('protocols', P(k).name, k, ...list.map(c => c.peer + ' ' + c.name + ' ' + c.programs.join(' '))))
+        .sort(([a], [b]) => ORDER[P(a).rating] - ORDER[P(b).rating] || P(a).name.localeCompare(P(b).name));
+      return card('Every protocol this computer sends or receives', `${rows.length} protocols · hover for the full explanation, click for who it talks to`, table([['Protocol'], ['Rating'], ['Port'], ['Talks to'], ['Programs'], ['Sent / received', 'Packets and bytes sent, then received.'], ['Last seen']],
+        rows.map(([k, list]) => { const sum = f => list.reduce((t, c) => t + c[f], 0), peers = list.map(c => c.peer), programs = [...new Set(list.flatMap(c => c.programs))], ports = [...new Set(list.flatMap(c => c.ports))];
+          const r = tr(P(k).rating, () => openProtocol(k), td(chip(k), 'nw'), td(rated(P(k).rating), 'nw'), td(ports.slice(0, 5).join(', ') || P(k).ports, 'mono'), td(peers.slice(0, 4).join(', ') + (peers.length > 4 ? ` +${peers.length - 4}` : ''), 'wrap mono'), td(programs.slice(0, 3).join(', '), 'muted'), td(`${sum('out')} (${size(sum('bytes_out'))}) / ${sum('in')} (${size(sum('bytes_in'))})`), td(when(Math.max(...list.map(c => c.last))), 'nw'));
+          r.setAttribute('data-tip', 'p:' + k); return r; }), 'Nothing seen yet.'));
+    } },
+  cast: { name: 'Broadcast & multicast', filters: () => [search('cast', 'Search protocol, address…'), select(F.cast, [['all', 'Broadcast and multicast'], ['broadcast', 'Broadcast only'], ['multicast', 'Multicast only']], v => F.cast = v)],
+    body() {
+      const rows = S.conversations.filter(c => c.cast && (F.cast === 'all' || c.cast === F.cast) && matches('cast', P(c.proto).name, c.peer, c.name)).sort((a, b) => ORDER[P(a.proto).rating] - ORDER[P(b.proto).rating] || b.last - a.last);
+      return card('Messages sent to many devices at once', `${rows.length} rows · "sent" shows the group address, "received" the sender`, table([['Protocol'], ['Rating'], ['Kind', 'Broadcast reaches every device on the local network; multicast reaches those that joined a group.'], ['Direction'], ['Address'], ['Packets'], ['Latest message'], ['Last seen']],
+        rows.map(c => { const r = tr(P(c.proto).rating, () => openConversation(c.proto, c.peer), td(chip(c.proto), 'nw'), td(rated(P(c.proto).rating), 'nw'), td(c.cast), td([c.out ? 'sent' : '', c.in ? 'received' : ''].filter(Boolean).join(' & ')), peerCell(c.peer), td(String(c.out + c.in)), td(c.samples.length ? c.samples[c.samples.length - 1][2] : '', 'wrap muted'), td(when(c.last), 'nw')); r.setAttribute('data-tip', 'p:' + c.proto); return r; }), S.engine ? 'No broadcast or multicast seen yet.' : 'Broadcasts need packet capture: start as Administrator.'));
+    } },
+  live: { name: 'Live traffic', filters: () => [search('live', 'Search protocol, address, text…')],
+    body() {
+      const rows = live.filter(x => matches('live', P(x.proto).name, x.peer, x.summary, x.program));
+      return card('Latest messages, every protocol', shownNote(rows.length), table([['Time'], ['Protocol'], ['Direction'], ['Peer'], ['Size'], ['Message'], ['Program']],
+        rows.slice(-SHOW).reverse().map(x => { const r = tr(P(x.proto).rating, () => openConversation(x.proto, x.peer), td(clock(x.t), 'nw mono'), td(chip(x.proto), 'nw'), arrow(x.dir), peerCell(x.peer), td(x.size ? size(x.size) : '', 'nw'), td(x.summary, 'wrap'), td(x.program, 'muted')); r.setAttribute('data-tip', 'p:' + x.proto); return r; }), 'Nothing seen yet.'));
+    } },
+  library: { name: 'Protocol library', still: true, filters: () => [search('library', 'Search name, port or text…'), select(F.lib || 'all', [['all', 'All ratings'], ['bad', RATING.bad], ['warn', RATING.warn], ['ok', RATING.ok], ['unknown', RATING.unknown]], v => F.lib = v)],
+    body() {
+      return LIB.groups.map(g => { const rows = Object.values(LIB.protocols).filter(p => p.group === g && (!F.lib || F.lib === 'all' || p.rating === F.lib) && matches('library', p.name, p.ports, p.what, p.risk)).sort((a, b) => ORDER[a.rating] - ORDER[b.rating]);
+        return rows.length ? card(g, `${rows.length}`, table([['Protocol'], ['Rating'], ['Ports'], ['What it is'], ['Seen here']], rows.map(p => { const r = tr(p.rating, () => openProtocol(p.key), td(chip(p.key), 'nw'), td(rated(p.rating), 'nw'), td(p.ports, 'mono'), td(p.what, 'wrap'), td(S.conversations.some(c => c.proto === p.key) ? 'Yes' : '', 'nw')); r.setAttribute('data-tip', 'p:' + p.key); return r; }), '')) : null; });
+    } },
+  help: { name: 'Help', still: true, body() {
+    const text = (title, ...lines) => card(title, '', h('div', { class: 'pad' }, lines.map(l => h('p', {}, l))));
+    return [text('Colours', 'Red: legacy or not safe. Replace or disable it.', 'Yellow: potentially unsafe. Fine only when set up well.', 'Green: safe as normally used. Grey: not recognised.', 'Hover any protocol for what it is, why it is used, whether it is safe, how to disable or fix it and what may break. Click for the same text in a side panel with its conversations.'),
+      text('What can and cannot be seen', 'With Npcap: IPv4, IPv6, ARP and switch protocols. Without it, Windows only provides IPv4, and only to an Administrator. Without either, only open TCP connections are listed.',
+        'Signed or encrypted traffic (most LDAP after sign-in, SMB 3 encryption, TLS, sealed RPC) shows who, when and sometimes which function, not the contents.', 'Names answered from the Windows DNS cache never reach the network, so they are not listed. To see them again run ipconfig /flushdns.',
+        'Traffic between two other devices does not reach this computer.'),
+      text('Privacy', 'Everything stays on this computer. The app only listens; it sends nothing to your domain controllers, apart from Windows looking up the name of the domain controller already configured here. Nothing is saved unless you export it. Passwords and ticket contents are never shown.'),
+      text('Make some traffic to look at', 'gpupdate /force   (Group Policy)', 'klist purge, then open a file share   (Kerberos)', 'nltest /dsgetdc:yourdomain /force   (DC locator)', 'Restart-Service Netlogon   (secure channel and DNS registration; domain computers only)')];
+  } },
+};
+function filteredCalls() { return calls.filter(c => (F.kind === 'all' || kindsOf(c).includes(F.kind)) && (F.rating !== 'flag' || ['bad', 'warn'].includes(P(c.proto).rating)) && matches('calls', c.peer, nameOf(c.peer), P(c.proto).name, c.op, c.detail, c.result, c.program)); }
+function signinCalls() { return calls.filter(c => kindsOf(c).some(k => k === 'netlogon' || k === 'kerberos') && matches('signin', c.peer, c.op, c.detail, c.result, c.program)); }
+function filteredDns() { return dnslog.filter(d => (!F.ad || d.ad) && matches('dns', d.server, d.name, d.type, d.result, d.ad, d.program, P(d.proto).name)); }
+
+// ---- drawing
+let body = null;
+function go(to) {
+  page = to; hideTip(); overTable = false;
+  $('title').textContent = PAGES[to].name;
+  body = h('div', { onmouseenter: () => overTable = true, onmouseleave: () => { overTable = false; draw(); } });
+  const filters = PAGES[to].filters;
+  $('view').replaceChildren(...(filters ? [h('div', { class: 'card filters' }, filters())] : []), body);
+  draw(); nav(); scrollTo(0, 0);
+}
+function draw() { if (S && LIB && body) body.replaceChildren(...[PAGES[page].body()].flat().filter(Boolean)); }
+function nav() {
+  const seen = S ? [...new Set(S.conversations.map(c => c.proto))] : [], red = seen.filter(k => P(k).rating === 'bad').length;
+  const count = { calls: calls.length, dns: dnslog.length, protocols: red || seen.length, cast: S ? S.conversations.filter(c => c.cast).length : 0 };
+  $('nav').replaceChildren(...Object.entries(PAGES).map(([k, p]) => h('button', { class: k === page ? 'on' : '', onclick: () => go(k) }, p.name,
+    count[k] ? h('em', { class: k === 'protocols' && red ? 'alert' : '', title: k === 'protocols' && red ? 'Legacy or unsafe protocols seen' : '' }, String(count[k])) : null)));
+}
+function status() {
+  const demo = S.mode === 'demo', cap = !!S.engine;
+  $('dot').className = 'dot ' + (demo ? 'demo' : cap ? 'live' : 'part');
+  $('conn').textContent = demo ? 'Demo data' : S.engine === 'npcap' ? 'Live capture (Npcap)' : S.engine === 'raw' ? 'Live capture (IPv4)' : 'Connections only';
+  $('ver').textContent = 'Version ' + S.version;
+  const banner = $('banner'); banner.hidden = !S.note;
+  if (banner.dataset.note !== S.note + S.npcap) {
+    banner.dataset.note = S.note + S.npcap;
+    banner.replaceChildren(S.note + ' ', !demo && !S.npcap ? h('button', { class: 'btn sm', onclick: () => post('/open-npcap-page'), 'data-tip': 'text:Opens the official Npcap download page. Npcap is a capture driver from the Nmap project; check its licence for business use.' }, 'Get Npcap') : '');
+  }
+}
+function stopped() { done = true; hideTip(); document.body.replaceChildren(h('div', { id: 'stopped' }, h('h2', {}, 'My AD Traffic has stopped'), h('p', {}, 'You can close this tab.'))); }
+$('quit').onclick = async () => { await post('/quit').catch(() => {}); stopped(); };
+$('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Resume' : 'Pause'; $('pause').classList.toggle('primary', paused); if (!paused) draw(); };
+addEventListener('pagehide', () => navigator.sendBeacon('/tab-closed', TOKEN));
+
+async function poll() {
+  if (done) return;
+  try {
+    if (!LIB) LIB = await get('/library');
+    const next = await get('/state?since=' + since); failures = 0;
+    if (next.stopping) { stopped(); window.close(); return; }
+    const first = !S; S = next; since = S.seq;
+    for (const [list, name] of [[calls, 'calls'], [dnslog, 'dnslog'], [live, 'live']]) { for (const row of S[name]) list.push(row); if (list.length > KEEP[name]) list.splice(0, list.length - KEEP[name]); }
+    status();
+    if (first) go(page);
+    else {
+      // the list holds still while the pointer is on it or you're typing, so rows don't move away
+      const held = paused || overTable || !tipEl.hidden || window.getSelection().toString();
+      $('hint').textContent = paused ? 'Paused' : held && !PAGES[page].still ? 'List held while you point at it' : '';
+      if (!held && !PAGES[page].still) draw();
+      if (!$('nav').matches(':hover')) nav();
+    }
+  } catch (e) { if (++failures > 4) { stopped(); return; } }
+  setTimeout(poll, 2000);
+}
+nav(); poll();
+</script>
+</body>
+</html>
