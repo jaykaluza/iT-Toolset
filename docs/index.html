@@ -94,6 +94,11 @@ input::placeholder{color:#a3a1b6}
 .launch-close{color:#111;background:#ebe9f6;border-color:#ebe9f6}
 .launch-close:hover{background:#dedbf0}
 #authBox p{margin:6px 0!important}
+#authBox .btn{font-size:11px;padding:3px 12px}   /* small buttons in the sign-in popup */
+/* the two hints: one line each, the spam reminder a step smaller and tucked under the first */
+#authBox p.nopass{font-size:12px;white-space:nowrap}
+#authBox p.spam{font-size:11px;white-space:nowrap}
+#authBox p.nopass + p.spam{margin-top:-3px!important}
 #authBox label{margin:8px 0 5px!important}
 #authBox [data-r=err]{min-height:0!important;margin:6px 0!important}
 
@@ -264,7 +269,7 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
   .title-row{margin-bottom:14px}
   .display{font-size:26px}
   main{padding:26px 16px 12px}
-  #authBox p.muted:last-child{display:none}
+  #authBox p.nopass{display:none}
   footer{padding:0 16px 10px}
 }
 </style>

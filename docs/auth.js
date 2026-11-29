@@ -137,7 +137,8 @@
           <input id="nsAuthEmail" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" value="${esc(email)}" maxlength="254" required>
           <p class="muted" data-r="err" style="color:#8c1515;min-height:1.2em">${esc(state.error)}</p>
           <p><button class="btn" type="submit"${busy ? ' disabled' : ''}>${busy ? 'Sending…' : 'Send me a code'}</button></p>
-          <p class="muted">No password. We email you a ${CODE_LENGTH}-digit code.</p></form>`;
+          <p class="muted nopass">No password. We email you a ${CODE_LENGTH}-digit code.</p>
+          <p class="muted spam">Can't find it? Check your <b>spam or junk</b> folder.</p></form>`;
         const f = root.querySelector('form'), input = root.querySelector('input');
         input.focus();
         f.onsubmit = async e => {
@@ -148,7 +149,8 @@
         };
       } else {
         root.innerHTML = `<form data-f="code" novalidate>
-          <p>We sent a ${CODE_LENGTH}-digit code to <b>${esc(email)}</b>. Enter it below.</p>
+          <p>Enter the ${CODE_LENGTH}-digit code we sent to<br><b style="overflow-wrap:anywhere">${esc(email)}</b></p>
+          <p class="muted spam">Can't find it? Check your <b>spam or junk</b> folder.</p>
           ${state.note ? `<p class="muted" style="background:#fff3d6;color:#a05a00;border-radius:8px;padding:6px 10px">${state.note}</p>` : ''}
           <label for="nsAuthCode" style="display:block;font-weight:600;font-size:12px;margin:14px 0 4px">Code</label>
           <input id="nsAuthCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="${CODE_LENGTH}" placeholder="${'0'.repeat(CODE_LENGTH)}" style="max-width:160px;letter-spacing:.35em;font-weight:600;text-align:center" ${busy ? 'disabled' : ''}>
