@@ -2,7 +2,7 @@
 
 A small local web app that shows your DHCP servers, the offers they make, and **all DHCP related activity** in one place. It can renew the lease on the PC it runs on. Every button, heading, status and event ID has a hover explanation.
 
-- Version 1.4.9, for Windows 10/11 and Windows Server 2022, PowerShell 5.1
+- Version 1.4.10, for Windows 10/11 and Windows Server 2022, PowerShell 5.1
 - Runs only on `127.0.0.1`. Nothing is exposed to the network.
 - Read-only toward DHCP servers. The only change it can make is renew or release the lease of an adapter on this PC.
 
@@ -15,13 +15,14 @@ A small local web app that shows your DHCP servers, the offers they make, and **
 | Servers & offers | Authorized servers, reachability, and **Discover offers** with a choice of scanner: Built-in (no install), Automatic, or Nmap. Flags unrecognized servers |
 | Scopes & leases | Every scope with usage, every lease, search, CSV export |
 | Live capture | Every DHCP packet this PC can see, live, from all servers and clients, flagging unrecognized servers. Needs Administrator |
+| Client details | In the client lists: name and kind of device when it says them, who made its network card, and a Find names button |
 | Activity | One merged timeline: DHCP audit log, DHCP Server events, DHCP Client events, System authorization events, NPS accept/deny. Filters, search, CSV export, explanation for each ID |
 | Failover & stats | Failover relationships, server statistics, live counters |
 | Help | How DHCP works, glossary, audit log ID table |
 
 ## Install and run
 
-**The app:** download `MyDHCP.exe` from [nesiam.com](https://nesiam.com) or the [release](https://github.com/jaykaluza/iT-Toolset/releases/tag/mydhcp-v1.4.9) and run it. Windows asks for Administrator rights, and your browser opens the page. Close it with **Exit** on the page, or close the tab.
+**The app:** download `MyDHCP.exe` from [nesiam.com](https://nesiam.com) or the [release](https://github.com/jaykaluza/iT-Toolset/releases/tag/mydhcp-v1.4.10) and run it. Windows asks for Administrator rights, and your browser opens the page. Close it with **Exit** on the page, or close the tab.
 
 The app needs no server names: it watches the network and finds DHCP servers by itself. To also read scopes, leases, failover and server logs, add the servers to `%LOCALAPPDATA%\MyDHCP\mydhcp.config.json` and start the app again:
 

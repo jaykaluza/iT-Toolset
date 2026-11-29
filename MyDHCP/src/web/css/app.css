@@ -253,6 +253,8 @@ td .chip, td .btn { vertical-align: middle; }
 .kpi .sub { font-size: 11px; }
 .grid.kpis { gap: 8px; }
 
+.who { color: var(--muted); font-size: 11px; line-height: 1.35; white-space: normal; max-width: 230px; }
+
 /* ---- 1.4.9: collapsible side panel, tables that fit the window */
 /* "only": the browser's forced dark mode must not recolour the page; the Theme button does that */
 :root { color-scheme: only light; }
@@ -291,3 +293,18 @@ td .chip, td .btn { vertical-align: middle; }
   td.mono, td.nowrap, td .mono { white-space: normal; overflow-wrap: anywhere; }
   td.wrap { min-width: 90px; }
 }
+
+/* the nesiam.com logo: opens the website in a new tab */
+.logo{display:inline-block;flex:none;white-space:nowrap;font:600 17.3px/1.2 -apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;letter-spacing:-.025em;margin:0;color:#fff;isolation:isolate;text-decoration:none}
+.logo .lt{display:inline-block;position:relative}
+.logo .gap{color:transparent;margin:0 .02em}
+.logo i{position:absolute;left:50%;width:.26em;height:.26em;margin-left:-.13em;border-radius:50%;box-shadow:0 1px 2px rgba(0,0,0,.6)}
+.logo .blue{top:.16em;background:radial-gradient(circle at 32% 28%,#fff 0,#6fc3ff 10%,#0090ff 42%,#0060ff 100%)}
+.logo .green{top:.77em;background:radial-gradient(circle at 32% 28%,#fff 0,#7dffa8 10%,#00ff55 42%,#00d13f 100%)}
+.logo .red{top:.75em;left:-.037em;z-index:-1;background:radial-gradient(circle at 32% 28%,#fff 0,#ff8a80 10%,#ff1400 42%,#f00000 100%)}
+.logo:hover{text-decoration:none;opacity:.85}
+/* wide panel: the logo on its own line above the app name; collapsed: only the small mark, which is a link too */
+.brand { flex-wrap: wrap; }
+.brand .logo { flex-basis: 100%; margin-bottom: 2px; }
+.brand-mark { display: flex; flex: none; border-radius: 8px; }
+@media (min-width: 901px) { .side-small .brand .logo { display: none; } }

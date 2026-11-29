@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.10 - 2026-11-29
+- Client lists show the name and kind of device when it says them, and who made its network card (from the MAC address).
+- Find names button asks the local network for names of clients that sent none.
+- nesiam.com logo; it opens the website in a new tab.
+
 ## 1.4.9 - 2026-11-29
 - The side panel can be collapsed to icons; it starts collapsed in windows narrower than 1500 pixels until you choose.
 - Tables fit the window instead of being cut off on the right.

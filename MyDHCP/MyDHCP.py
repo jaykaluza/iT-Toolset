@@ -29,7 +29,7 @@ import winreg
 HERE = os.path.dirname(os.path.abspath(__file__))
 FROZEN = getattr(sys, 'frozen', False)       # running as MyDHCP.exe
 APP_NAME = 'My DHCP'
-APP_VERSION = '1.4.9'                        # the same as $script:Version in the module
+APP_VERSION = '1.4.10'                        # the same as $script:Version in the module
 WINDIR = os.environ.get('SystemRoot', r'C:\Windows')
 SYSTEM32 = os.path.join(WINDIR, 'System32')
 POWERSHELL = os.path.join(SYSTEM32, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
@@ -50,7 +50,7 @@ try {
     Import-Module (New-Module -Name MyDhcp -ScriptBlock ([scriptblock]::Create($code)))
     $assets = @{}
     foreach ($a in $p.assets.PSObject.Properties) { $assets[$a.Name] = [Convert]::FromBase64String($a.Value) }
-    Start-MyDhcpServer -Assets $assets -Config $p.config -Token $p.token -ParentId $p.parent -NoBrowser -AppMode
+    Start-MyDhcpServer -Assets $assets -Config $p.config -Token $p.token -ParentId $p.parent -DataDir $p.data -NoBrowser -AppMode
 } catch {
     [Console]::Out.WriteLine('MYDHCP-ERROR ' + ($_.Exception.Message -replace '\s+', ' ')); exit 1
 }
@@ -125,7 +125,7 @@ def start_app(config, token):
     process = subprocess.Popen([POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand',
                                 base64.b64encode(BOOTSTRAP.encode('utf-16-le')).decode()], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, env=environment(), cwd=SYSTEM32, creationflags=subprocess.CREATE_NO_WINDOW)
-    process.stdin.write(json.dumps({'module': module, 'assets': assets, 'config': config, 'token': token, 'parent': os.getpid()}).encode('ascii'))
+    process.stdin.write(json.dumps({'module': module, 'assets': assets, 'config': config, 'token': token, 'parent': os.getpid(), 'data': APP_DIR}).encode('ascii'))
     process.stdin.close()
     said = collections.deque(maxlen=30)
     ready = threading.Event()

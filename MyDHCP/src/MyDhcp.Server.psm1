@@ -10,7 +10,7 @@ $script:AppMode = $false    # true when started by MyDHCP.exe
 $script:Cap = $null
 Add-Type -AssemblyName System.Web
 
-$script:Version = '1.4.9'
+$script:Version = '1.4.10'
 
 # ------------------------------------------------------------------ pure helper functions (unit tested)
 
@@ -782,6 +782,119 @@ function Get-MyDhcpCaptureData {
     return [pscustomobject]@{ running = [bool]$c.State.Running; packets = $rows; last = $c.Seq; errors = @($c.State.Errors); adapters = @($c.Adapters) }
 }
 
+# ------------------------------------------------------------------ who is a client: maker of the network card, and its name
+
+$script:MakerUrl = 'https://www.wireshark.org/download/automated/data/manuf'   # Wireshark's copy of the public IEEE register
+$script:Makers = $null          # @{ 24 = @{prefix = name}; 28 = ...; 36 = ... }
+$script:MakerJob = $null
+$script:MakerFile = ''
+
+# Downloads the list when it is missing or a month old. Only the list is fetched; nothing about this network is sent.
+# The folder can be changed by programs without Administrator rights, so the file is created under a new random name
+# (never opened if something is already there) and then moved into place.
+$script:MakerDownload = {
+    param([string]$Url, [string]$File)
+    try {
+        $folder = Split-Path -Parent $File
+        if (-not (Test-Path -LiteralPath $folder)) { [void][IO.Directory]::CreateDirectory($folder) }
+        if ([IO.File]::GetAttributes($folder) -band [IO.FileAttributes]::ReparsePoint) { return }
+        if ((Test-Path -LiteralPath $File) -and ((Get-Date) - (Get-Item -LiteralPath $File).LastWriteTime).TotalDays -lt 30) { return }
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $request = [Net.HttpWebRequest]::Create($Url); $request.UserAgent = 'network-tool'; $request.Timeout = 60000
+        $response = $request.GetResponse()
+        try {
+            $stream = $response.GetResponseStream(); $memory = New-Object IO.MemoryStream; $buffer = New-Object byte[] 65536
+            while (($n = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) { $memory.Write($buffer, 0, $n); if ($memory.Length -gt 16MB) { return } }
+        } finally { $response.Close() }
+        if ($memory.Length -lt 500KB) { return }    # a damaged or partial answer is ignored
+        $temp = Join-Path $folder ([guid]::NewGuid().ToString('N') + '.tmp')
+        $out = [IO.File]::Open($temp, [IO.FileMode]::CreateNew)
+        try { $bytes = $memory.ToArray(); $out.Write($bytes, 0, $bytes.Length) } finally { $out.Close() }
+        Move-Item -LiteralPath $temp -Destination $File -Force
+    } catch { }
+}
+
+function Start-MyDhcpMakerList {
+    param([string]$Folder)
+    $script:MakerFile = Join-Path $Folder 'manufacturers.txt'
+    $script:Makers = $null
+    $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
+    $ps = [powershell]::Create(); $ps.Runspace = $rs
+    [void]$ps.AddScript($script:MakerDownload).AddArgument($script:MakerUrl).AddArgument($script:MakerFile)
+    $script:MakerJob = @{ PS = $ps; RS = $rs; Handle = $ps.BeginInvoke() }
+}
+
+function ConvertFrom-MyDhcpMakerList {
+    # Lines look like "00:00:0C<tab>Cisco<tab>Cisco Systems, Inc" or "00:1B:C5:00:00:00/36<tab>...".
+    param([string[]]$Lines)
+    $table = @{ 24 = @{}; 28 = @{}; 36 = @{} }
+    foreach ($line in $Lines) {
+        $parts = $line.Split([char]9)
+        if ($parts.Count -lt 2 -or $line.StartsWith('#')) { continue }
+        $prefix = $parts[0].Trim(); $bits = 24
+        $slash = $prefix.IndexOf('/')
+        if ($slash -ge 0) { if (-not [int]::TryParse($prefix.Substring($slash + 1), [ref]$bits)) { continue }; $prefix = $prefix.Substring(0, $slash) }
+        if (-not $table.ContainsKey($bits)) { continue }
+        $hex = $prefix.Replace(':', '').Replace('-', '').ToUpperInvariant()
+        $digits = [int]($bits / 4)
+        if ($hex.Length -lt $digits -or $hex -notmatch '^[0-9A-F]+\z') { continue }
+        $name = $parts[$parts.Count - 1].Trim(); if (-not $name) { $name = $parts[1].Trim() }
+        $name = ($name -replace '[\x00-\x1F\x7F]', '')
+        if ($name.Length -gt 80) { $name = $name.Substring(0, 80) }
+        $table[$bits][$hex.Substring(0, $digits)] = $name
+    }
+    return $table
+}
+
+function Find-MyDhcpMaker {
+    # The maker's name, 'private' for a randomised address, or ''.
+    param([string]$Mac, $Table)
+    $hex = ($Mac -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+    if ($hex.Length -ne 12) { return '' }
+    if ([Convert]::ToInt32($hex.Substring(1, 1), 16) -band 2) { return 'private' }
+    if ($Table) { foreach ($bits in 36, 28, 24) { $key = $hex.Substring(0, [int]($bits / 4)); if ($Table[$bits].ContainsKey($key)) { return $Table[$bits][$key] } } }
+    return ''
+}
+
+function Get-MyDhcpMakers {
+    param([string]$Macs)
+    $loading = [bool]($script:MakerJob -and -not $script:MakerJob.Handle.IsCompleted)
+    if (-not $script:Makers -and $script:MakerFile -and (Test-Path -LiteralPath $script:MakerFile -PathType Leaf)) {
+        try {
+            if ((Get-Item -LiteralPath $script:MakerFile).Length -le 16MB) {
+                $table = ConvertFrom-MyDhcpMakerList -Lines ([IO.File]::ReadAllLines($script:MakerFile, [Text.Encoding]::UTF8))
+                if ($table[24].Count -gt 10000) { $script:Makers = $table }
+            }
+        } catch { }
+    }
+    $found = @{}
+    foreach ($mac in @($Macs.Split(',') | Where-Object { $_ } | Select-Object -First 300)) { $found[$mac] = Find-MyDhcpMaker -Mac $mac -Table $script:Makers }
+    $state = if ($script:Makers) { 'ok' } elseif ($loading) { 'loading' } else { 'unavailable' }
+    return [pscustomobject]@{ state = $state; makers = $found }
+}
+
+function Test-MyDhcpLanAddress {
+    param([string]$Address)
+    return [bool]((Test-MyDhcpScopeId $Address) -and $Address -match '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)')
+}
+
+function Get-MyDhcpClientNames {
+    # Asks Windows for the names of addresses on the local network (the router's DNS, or the device itself). Only when the button is pressed.
+    param([string]$Addresses)
+    $ips = @($Addresses.Split(',') | Where-Object { Test-MyDhcpLanAddress $_ } | Select-Object -Unique -First 64)
+    $found = @{}
+    if ($ips.Count) {
+        $tasks = @($ips | ForEach-Object { [Net.Dns]::GetHostEntryAsync([string]$_) })
+        try { [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]$tasks, 5000) } catch { }    # an address without a name is an error
+        for ($i = 0; $i -lt $ips.Count; $i++) {
+            if ($tasks[$i].Status -ne 'RanToCompletion') { continue }
+            $name = ([string]$tasks[$i].Result.HostName) -replace '[\x00-\x1F\x7F]', ''
+            if ($name -and $name -ne $ips[$i]) { if ($name.Length -gt 100) { $name = $name.Substring(0, 100) }; $found[$ips[$i]] = $name }
+        }
+    }
+    return [pscustomobject]@{ names = $found; asked = $ips.Count }
+}
+
 # ------------------------------------------------------------------ http server
 
 function Send-MyDhcpResponse {
@@ -817,6 +930,8 @@ function Invoke-MyDhcpApi {
             $script:Life.StopAt = (Get-Date).AddSeconds(1)
             return [pscustomobject]@{ ok = $true }
         }
+        'makers' { return Get-MyDhcpMakers ([string]$Query['macs']) }
+        'names'  { return Get-MyDhcpClientNames ([string]$Query['ips']) }
         'ping' {
             return [pscustomobject]@{ app = 'mydhcp'; demo = $false; version = $script:Version; computer = $env:COMPUTERNAME
                 user = "$env:USERDOMAIN\$env:USERNAME"; isAdmin = (Test-MyDhcpAdmin); servers = @($Config.servers); defaultServer = $Config.defaultServer }
@@ -919,9 +1034,11 @@ function Start-MyDhcpServer {
         $Config,
         [string]$Token,
         [int]$ParentId,
-        [switch]$AppMode
+        [switch]$AppMode,
+        [string]$DataDir
     )
     $script:AppMode = [bool]$AppMode
+    if (-not $DataDir) { $DataDir = Join-Path $env:LOCALAPPDATA 'MyDHCP' }
     if (-not $Config) { $Config = Get-MyDhcpConfig -Path $ConfigPath }
     $port = [int]$Config.port
     if (-not $Token) {
@@ -944,6 +1061,7 @@ function Start-MyDhcpServer {
     if ($script:AppMode) { $listener.Prefixes.Add("http://localhost:$port/") }   # the website asks on localhost
     try { $listener.Start() } catch { throw "Could not listen on port $port. Is another copy running? $($_.Exception.Message)" }
     $script:Life = @{ Seen = Get-Date; TabClosed = $null; StopAt = $null }
+    Start-MyDhcpMakerList -Folder $DataDir
     $url = "http://127.0.0.1:$port/#token=$Token"
     Write-Host ''
     Write-Host "My DHCP $script:Version is running." -ForegroundColor Green
@@ -1018,4 +1136,4 @@ function Start-MyDhcpServer {
     }
 }
 
-Export-ModuleMember -Function Start-MyDhcpServer, Test-MyDhcpToken, Get-MyDhcpConfig, Test-MyDhcpName, Test-MyDhcpScopeId, ConvertFrom-MyDhcpAuditLine, ConvertFrom-MyDhcpNmap, Get-MyDhcpAuditCategory, New-MyDhcpDiscoverPacket, ConvertFrom-MyDhcpReply, ConvertFrom-MyDhcpPacket
+Export-ModuleMember -Function Start-MyDhcpServer, Test-MyDhcpToken, ConvertFrom-MyDhcpMakerList, Find-MyDhcpMaker, Test-MyDhcpLanAddress, Get-MyDhcpClientNames, Get-MyDhcpConfig, Test-MyDhcpName, Test-MyDhcpScopeId, ConvertFrom-MyDhcpAuditLine, ConvertFrom-MyDhcpNmap, Get-MyDhcpAuditCategory, New-MyDhcpDiscoverPacket, ConvertFrom-MyDhcpReply, ConvertFrom-MyDhcpPacket

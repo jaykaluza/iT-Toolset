@@ -2,7 +2,7 @@
 
 Shows what this computer says to domain controllers and DNS servers, call by call, and every other protocol and broadcast on its network connections. Legacy or unsafe protocols are red, potentially unsafe ones yellow. Hover any protocol to read what it is, why the PC uses it, whether it is safe, how to disable or remedy it, and what may break.
 
-Version 0.2, for Windows 10/11 and Windows Server. Standard library only. Works whether or not the computer is joined to a domain.
+Version 0.3, for Windows 10/11 and Windows Server. Standard library only. Works whether or not the computer is joined to a domain.
 
 ## What you see
 

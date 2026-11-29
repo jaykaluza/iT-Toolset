@@ -32,7 +32,7 @@ import webbrowser
 import winreg
 
 APP_NAME = 'My Disk'
-APP_VERSION = '0.5'
+APP_VERSION = '0.6'
 HERE = os.path.dirname(os.path.abspath(__file__))
 FROZEN = getattr(sys, 'frozen', False)       # running as MyDisk.exe
 RESOURCES = getattr(sys, '_MEIPASS', HERE)

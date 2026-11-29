@@ -154,10 +154,20 @@ tbody tr.sel td:first-child{box-shadow:inset 3px 0 0 var(--accent),inset 0 1px 0
   box-shadow:0 10px 30px rgba(0,0,0,.3);display:none}
 #toast.bad{border-left-color:var(--risk)}
 #toast p{margin:0 0 4px}#toast p:last-child{margin:0}
+/* the nesiam.com logo: opens the website in a new tab */
+.logo{display:inline-block;flex:none;white-space:nowrap;font:600 17.3px/1.2 -apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;letter-spacing:-.025em;margin:0;color:#fff;isolation:isolate;text-decoration:none}
+.logo .lt{display:inline-block;position:relative}
+.logo .gap{color:transparent;margin:0 .02em}
+.logo i{position:absolute;left:50%;width:.26em;height:.26em;margin-left:-.13em;border-radius:50%;box-shadow:0 1px 2px rgba(0,0,0,.6)}
+.logo .blue{top:.16em;background:radial-gradient(circle at 32% 28%,#fff 0,#6fc3ff 10%,#0090ff 42%,#0060ff 100%)}
+.logo .green{top:.77em;background:radial-gradient(circle at 32% 28%,#fff 0,#7dffa8 10%,#00ff55 42%,#00d13f 100%)}
+.logo .red{top:.75em;left:-.037em;z-index:-1;background:radial-gradient(circle at 32% 28%,#fff 0,#ff8a80 10%,#ff1400 42%,#f00000 100%)}
+.logo:hover{text-decoration:none;opacity:.85}
+header h1.appname{padding-left:12px;border-left:1px solid #3a3a3e}
 </style>
 </head>
 <body>
-<header><h1><a id="home" href="https://jaykaluza.github.io/iT-Toolset/" target="nesiam-landing" title="Go to the Nesiam.com landing page">My Connections</a></h1><span class="sub" id="meta">Starting up…</span><button id="openlog" title="Open activity-log.txt: every Block, Unblock and End process from the last 10 days">Activity log</button><button id="quit" title="Exit My Connections and close the app">Exit</button></header>
+<header><a class="logo" href="https://www.nesiam.com/" target="_blank" rel="noopener noreferrer" title="Open nesiam.com in a new tab" aria-label="nesiam.com (opens in a new tab)"><span aria-hidden="true"><span class="lt">n<i class="red"></i></span>es<span class="lt">ı<i class="blue"></i></span>am<span class="lt gap">.<i class="green"></i></span>com</span></a><h1 class="appname"><a id="home" href="https://jaykaluza.github.io/iT-Toolset/" target="nesiam-landing" title="Go to the Nesiam.com landing page">My Connections</a></h1><span class="sub" id="meta">Starting up…</span><button id="openlog" title="Open activity-log.txt: every Block, Unblock and End process from the last 10 days">Activity log</button><button id="quit" title="Exit My Connections and close the app">Exit</button></header>
 <div class="stats" id="stats"></div>
 <div class="bar">
   <div class="tabs" id="tabs">

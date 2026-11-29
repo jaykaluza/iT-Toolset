@@ -25,6 +25,12 @@ Filter by level or category, or type a MAC, IP or host name to follow one device
 ## 3b. Live capture
 Live capture > **Start capture** (Administrator). It listens passively and lists every DHCP packet it can see: type, who sent it, client MAC, address, server ID, transaction ID. Packets from servers not in the authorized list are marked **Unrecognized** and raise a red alert. On a switched network you only see broadcasts and traffic addressed to this PC; to see all traffic run it on the DHCP server or use a switch mirror (SPAN) port. See the explanation on the page.
 
+## 3c. Who is a client?
+Client lists show, when it can be known:
+- **Name and kind of device**: what the device itself sends in its DHCP messages. `MSFT 5.0` is shown as Windows, `android-dhcp-13` as Android 13. Many small devices send neither.
+- **Made by**: who made the network card or chip, looked up from the MAC address. It may differ from the maker of the product. **Private (random) address** means the device made up its address to hide its maker, as phones and laptops often do.
+- **Find names** (on "Who is talking to whom") asks your network for names of clients that sent none: the router's DNS, or the device itself. Only local addresses are asked, and only when you press it.
+
 ## 4. Follow one device (example)
 1. Activity, period 24 h, type the MAC (no dashes) in the search box.
 2. Read bottom to top: NPS access granted, DHCP Discover (client), Offer, lease (ID 10), DNS update (ID 32), later renews (ID 11).

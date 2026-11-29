@@ -33,6 +33,7 @@ header h1 i{position:absolute;left:50%;width:.26em;height:.26em;margin-left:-.13
 header h1 .blue{top:.16em;background:radial-gradient(circle at 32% 28%,#fff 0,#6fc3ff 10%,#0090ff 42%,#0060ff 100%)}
 header h1 .green{top:.77em;background:radial-gradient(circle at 32% 28%,#fff 0,#7dffa8 10%,#00ff55 42%,#00d13f 100%)}
 header h1{isolation:isolate}
+header h1 a{color:inherit;font:inherit;text-decoration:none;cursor:pointer}
 header h1 .red{top:.75em;left:-.037em;z-index:-1;background:radial-gradient(circle at 32% 28%,#fff 0,#ff8a80 10%,#ff1400 42%,#f00000 100%)}
 header .who{margin-left:auto;font-size:12px;color:var(--head-muted)}
 header button{font:inherit;font-size:11px;font-weight:500;color:#111;background:#fff;border:0;border-radius:999px;padding:2px 12px;cursor:pointer}
@@ -255,7 +256,7 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
 </head>
 <body>
 <header>
-  <h1 aria-label="nesiam.com"><span aria-hidden="true"><span class="lt">n<i class="red"></i></span>es<span class="lt">ı<i class="blue"></i></span>am<span class="lt gap">.<i class="green"></i></span>com</span></h1>
+  <h1><a href="./" id="logoHome" title="Refresh nesiam.com" aria-label="nesiam.com"><span aria-hidden="true"><span class="lt">n<i class="red"></i></span>es<span class="lt">ı<i class="blue"></i></span>am<span class="lt gap">.<i class="green"></i></span>com</span></a></h1>
   <button type="button" class="signin-btn" id="signinBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="signin">Sign in</button>
   <span class="who hidden" id="who"></span>
   <button class="hidden" id="signout">Sign out</button>
@@ -499,13 +500,13 @@ const TOOLS = [
   {name: 'My Security', exe: 'MySecurity.exe', scheme: 'mysecurity', ports: [8775, 8776, 8777], apps: ['MySecurity'], key: 'mysecurity-setup', run: '#runSecurity', remove: '#removeSecurityLink',
    download: `${REPO}/releases/download/security-v0.1/MySecurity.exe`, release: `${REPO}/releases/tag/security-v0.1`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/security-v0.1', events: false},
   {name: 'My Network', exe: 'MyNetwork.exe', scheme: 'mynetwork', ports: [8801, 8802, 8803], apps: ['My Network', 'My_network'], key: 'mynetwork-setup', run: '#runNetwork', remove: '#removeNetworkLink',
-   download: `${REPO}/releases/download/network-v0.6/MyNetwork.exe`, release: `${REPO}/releases/tag/network-v0.6`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/network-v0.6', events: false},
+   download: `${REPO}/releases/download/network-v0.7/MyNetwork.exe`, release: `${REPO}/releases/tag/network-v0.7`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/network-v0.7', events: false},
   {name: 'My Disk', exe: 'MyDisk.exe', scheme: 'mydisk', ports: [8811, 8812, 8813], apps: ['My Disk'], key: 'mydisk-setup', run: '#runDisk', remove: '#removeDiskLink',
-   download: `${REPO}/releases/download/disk-v0.5/MyDisk.exe`, release: `${REPO}/releases/tag/disk-v0.5`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/disk-v0.5', events: false},
+   download: `${REPO}/releases/download/disk-v0.6/MyDisk.exe`, release: `${REPO}/releases/tag/disk-v0.6`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/disk-v0.6', events: false},
   {name: 'My Active Directory Traffic', exe: 'MyActiveDirectoryTraffic.exe', scheme: 'myactivedirectorytraffic', ports: [8821, 8822, 8823], apps: ['My Active Directory Traffic'], key: 'myactivedirectorytraffic-setup', run: '#runAdTraffic', remove: '#removeAdTrafficLink',
-   download: `${REPO}/releases/download/adtraffic-v0.2/MyActiveDirectoryTraffic.exe`, release: `${REPO}/releases/tag/adtraffic-v0.2`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/adtraffic-v0.2', events: false},
+   download: `${REPO}/releases/download/adtraffic-v0.3/MyActiveDirectoryTraffic.exe`, release: `${REPO}/releases/tag/adtraffic-v0.3`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/adtraffic-v0.3', events: false},
   {name: 'My DHCP', exe: 'MyDHCP.exe', scheme: 'mydhcp', ports: [8787, 8788, 8789], apps: ['My DHCP'], key: 'mydhcp-setup', run: '#runDhcp', remove: '#removeDhcpLink',
-   download: `${REPO}/releases/download/mydhcp-v1.4.9/MyDHCP.exe`, release: `${REPO}/releases/tag/mydhcp-v1.4.9`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/mydhcp-v1.4.9', events: false}
+   download: `${REPO}/releases/download/mydhcp-v1.4.10/MyDHCP.exe`, release: `${REPO}/releases/tag/mydhcp-v1.4.10`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/mydhcp-v1.4.10', events: false}
 ];
 for (const t of TOOLS) Object.assign(t, {appPort: null, stopRequested: false, watching: false, checking: false, siteEvents: null, row: $(t.run).closest('.tool')});
 let current = TOOLS[0];   // the tool the popup is showing
@@ -720,6 +721,9 @@ for (const t of TOOLS) {
 }
 
 // each tool's ⋯ menu: opens and closes on its button, closes on any other click or Esc
+// the logo refreshes the page (also when the address ends in #something, where a plain link would only scroll)
+$('#logoHome').addEventListener('click', e => { e.preventDefault(); location.reload(); });
+
 // "…more": the card shows two lines of the description, the popup all of it
 for (const card of document.querySelectorAll('.tool')) {
   const name = card.querySelector('h3').textContent, b = document.createElement('button');

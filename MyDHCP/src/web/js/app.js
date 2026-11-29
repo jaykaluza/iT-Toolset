@@ -121,7 +121,8 @@ const liveData = {
   scopes: s => api('scopes?server=' + enc(s)), leases: (s, sc) => api('leases?server=' + enc(s) + (sc ? '&scope=' + enc(sc) : '')),
   failover: s => api('failover?server=' + enc(s)), stats: s => api('stats?server=' + enc(s)), counters: s => api('counters?server=' + enc(s)),
   activity: (s, h, src) => api(`activity?server=${enc(s)}&hours=${h}&sources=${src}`),
-  renew: (alias, mode) => api('renew', { method: 'POST', body: { adapter: alias, mode } })
+  renew: (alias, mode) => api('renew', { method: 'POST', body: { adapter: alias, mode } }),
+  makers: macs => api('makers?macs=' + enc(macs)), names: ips => api('names?ips=' + enc(ips))
 };
 
 /* ---------------------------------------------------------------- data: demo (sample data) */
@@ -201,7 +202,7 @@ function makeDemo() {
     { serverId: '192.168.1.250', offeredIp: '192.168.1.200', lease: '1d00h00m00s', mask: '255.255.255.0', router: '192.168.1.250', dns: '8.8.8.8', domain: '', authorized: false }
   ];
   return {
-    ping: async () => ({ app: 'mydhcp', demo: true, version: '1.4.9', computer: 'Temp-PC', user: 'CORP\\you', isAdmin: true, servers: [], defaultServer: '' }),
+    ping: async () => ({ app: 'mydhcp', demo: true, version: '1.4.10', computer: 'Temp-PC', user: 'CORP\\you', isAdmin: true, servers: [], defaultServer: '' }),
     client: async () => ({ adapters: [adapter] }),
     servers: async () => ({ moduleAvailable: true, servers }),
     scanner: async () => ({ nmapInstalled: demoNmap, nmapPath: demoNmap ? 'C:\\Program Files (x86)\\Nmap\\nmap.exe' : '', wingetAvailable: true, isAdmin: true, adapters: [{ name: 'Ethernet', ip: '192.168.1.57' }, { name: 'Wi-Fi', ip: '10.0.0.23' }] }),
@@ -212,6 +213,8 @@ function makeDemo() {
     },
     capture: async since => { if (demoCap.running) demoStep(); return { running: demoCap.running, packets: demoCap.buf.filter(p => p.seq > since), last: demoCap.seq, errors: [], adapters: ['Ethernet'] }; },
     captureStart: async () => { demoCap.running = true; return { running: true, packets: demoCap.buf.slice(), last: demoCap.seq, errors: [], adapters: ['Ethernet'] }; },
+    makers: async macs => ({ state: 'ok', makers: Object.fromEntries(String(macs).split(',').map(m => [m, m.startsWith('00155D') ? 'Microsoft Corporation' : 'Example Devices Inc.'])) }),
+    names: async ips => ({ names: Object.fromEntries(String(ips).split(',').map(ip => [ip, 'device-' + ip.split('.').pop() + '.corp.example'])) }),
     captureStop: async () => { demoCap.running = false; return { running: false, packets: demoCap.buf.slice(), last: demoCap.seq, errors: [], adapters: ['Ethernet'] }; },
     installNmap: async () => { await new Promise(r => setTimeout(r, 1200)); demoNmap = true; return { ok: true, output: 'Demo mode. In the live app this runs: winget install --id Insecure.Nmap\n\nSuccessfully installed.', scanner: null }; },
     scopes: async () => ({ scopes }),
@@ -495,12 +498,13 @@ async function pageScopes() {
 async function loadLeases() {
   const area = $('#lease-area'); if (!area) return;
   const r = await data.leases(state.server, state.scope);
+  loadMakers((r.leases || []).map(l => l.mac));
   let rows = r.leases || [];
   const q = state.leaseQ.toLowerCase();
   if (q) rows = rows.filter(l => [l.ip, l.mac, l.hostname, l.scopeId].join(' ').toLowerCase().includes(q));
   if (state.leaseState) rows = rows.filter(l => l.type === state.leaseState);
   const cols = [
-    { label: 'IP address', tip: TIPS.ip, key: 'ip', cls: 'mono' }, { label: 'Host name', tip: TIPS.host, key: 'hostname' }, { label: 'MAC address', tip: TIPS.mac, key: 'mac', cls: 'mono' },
+    { label: 'IP address', tip: TIPS.ip, key: 'ip', cls: 'mono' }, { label: 'Host name', tip: TIPS.host, key: 'hostname' }, { label: 'MAC address', tip: TIPS.mac + ' Under it: who made the network card.', html: l => `<span class="mono">${esc(l.mac)}</span>` + makerLine(l.mac), csv: l => l.mac },
     { label: 'Scope', tip: TIPS.scope, key: 'scopeId', cls: 'mono' },
     { label: 'Type', tip: TIPS.type, html: l => chip(l.type, l.type === 'Reservation' ? 'info' : 'neutral', TIPS.type), csv: l => l.type },
     { label: 'State', tip: 'Active: in use now. Expired: lease ran out. Declined: a client refused it (conflict).', html: l => chip(l.state, /Active/.test(l.state) ? 'ok' : 'warn', 'State of the lease in the DHCP database.'), csv: l => l.state },
@@ -647,6 +651,7 @@ function liveHtml(limit, showAllLink, part = 'all', compact = false) {
   let h = '';
   if (!c.running) h += `<div class="banner demo" style="margin:0 0 12px"><b>Live capture is not running.</b> ${probs.length ? esc([...new Set(probs)].join(' | ')) : 'It starts automatically when My DHCP runs as Administrator.'}</div>`;
   const servers = buildServers(c.packets), convos = buildConvos(c.packets);
+  learnClients(c.packets); loadMakers(convos.slice(0, limit).map(x => x.mac));
   const rogues = servers.filter(s => isBad(s.id, s.authorized)), unrev = servers.filter(s => srvStatus(s.id, s.authorized)[0] === 'Not reviewed');
   const authMap = new Map(servers.map(s => [s.id, s.authorized]));
   convos.forEach(c => { c.rogue = c.servers.some(id => isBad(id, authMap.get(id))); });
@@ -663,13 +668,14 @@ function liveHtml(limit, showAllLink, part = 'all', compact = false) {
   ], ['Router offered', 'DNS offered', 'Naks', 'Last seen']), servers, { empty: c.running ? 'No server has answered yet. Waiting for DHCP traffic...' : 'No data.' }), '', true);
   const convosCard = card('Who is talking to whom', table('live-convos', keep([
     { label: 'Last activity', tip: TIPS.time, cls: 'nowrap', html: x => esc(hm(x.last)) },
-    { label: 'Client', tip: 'The device asking for an address: its MAC address and host name.', html: x => `<span class="mono">${esc(x.mac)}</span>${x.host ? '<br>' + esc(x.host) : ''}` },
+    { label: 'Client', tip: 'The device asking for an address: its name and kind when it says them, its MAC address, and who made its network card.', html: x => nameLines(x.mac, x.host) + `<span class="mono">${esc(x.mac)}</span>` + makerLine(x.mac) },
     { label: 'Server(s)', tip: 'The DHCP server or servers that answered or were chosen. More than one server in one conversation means several offers.', cls: 'mono', html: x => x.servers.map(s => esc(s)).join('<br>') || '<span class="muted">none yet</span>' },
     { label: 'Address', tip: 'The address offered, requested or leased.', key: 'ip', cls: 'mono' },
     { label: 'What happened', tip: 'The messages of this conversation in order. Hover a chip for details.', cls: 'wrap', html: x => flowHtml(x) + (compact ? '<div style="margin-top:4px">' + resultHtml(x) + '</div>' : '') },
     { label: 'Result', tip: 'Outcome so far.', html: x => resultHtml(x) }
   ], ['Address', 'Result']), convos.slice(0, limit), { click: 'open-convo', empty: c.running ? 'No DHCP conversations yet. They appear as devices request or renew addresses.' : 'No data.' }),
-  showAllLink ? '<button class="btn" data-go="capture">Open Live capture</button>' : `<span class="muted">${convos.length} ${convos.length === 1 ? 'conversation' : 'conversations'}</span>`, true);
+  `${who.note ? `<span class="muted">${esc(who.note)}</span> ` : ''}<button class="btn" data-action="find-names" ${who.busy ? 'disabled' : ''} ${tip('Ask the network for the names of clients that sent none (the router\'s DNS, or the device itself). This sends a few lookups; nothing goes to the internet unless your DNS server forwards them.')}>Find names</button> ` +
+  (showAllLink ? '<button class="btn" data-go="capture">Open Live capture</button>' : `<span class="muted">${convos.length} ${convos.length === 1 ? 'conversation' : 'conversations'}</span>`), true);
   if (part === 'servers') return h + serversCard;
   if (part === 'convos') return convosCard;
   return h + serversCard + '<div class="section"></div>' + convosCard;
@@ -695,7 +701,8 @@ const CAP_COLS = [
   { label: 'Type', tip: 'The DHCP message type. Hover a type chip for an explanation.', html: r => chip(r.type, (PKT[r.type] || ['neutral'])[0], (PKT[r.type] || [0, 'DHCP message'])[1]), csv: r => r.type },
   { label: 'From', tip: 'Server: sent by a DHCP server (replies). Client: sent by a device asking for something.', html: r => `${chip(r.from, r.from === 'server' ? 'info' : 'neutral', r.from === 'server' ? 'Sent by a DHCP server.' : 'Sent by a client device.')} <span class="mono">${esc(r.src)}</span>`, csv: r => r.src },
   { label: 'To', tip: 'Destination address. 255.255.255.255 is a broadcast heard by everyone on the segment.', key: 'dst', cls: 'mono nowrap' },
-  { label: 'Client MAC', tip: TIPS.mac, key: 'mac', cls: 'mono nowrap' }, { label: 'Host', tip: TIPS.host, key: 'hostname' },
+  { label: 'Client MAC', tip: TIPS.mac + ' Under it: who made the network card.', cls: 'nowrap', html: r => `<span class="mono">${esc(r.mac)}</span>` + makerLine(r.mac), csv: r => r.mac },
+  { label: 'Host', tip: TIPS.host + ' Under it: the kind of device, when it says.', html: r => nameLines(r.mac, r.hostname), csv: r => r.hostname || clientFacts(r.mac, '').found },
   { label: 'Address', tip: 'Offer and Ack: the address given (Your IP). Request: the address asked for. Otherwise the address the client already has.', cls: 'mono nowrap', html: r => esc(r.yourIp || r.requestedIp || r.clientIp || ''), csv: r => r.yourIp || r.requestedIp || r.clientIp },
   { label: 'Server ID', tip: TIPS.serverId, key: 'serverId', cls: 'mono nowrap' },
   { label: 'Status', tip: TIPS.auth, html: r => r.from === 'server' ? srvChip(r.serverId || r.src, r.authorized) : '', csv: r => r.from === 'server' ? srvStatus(r.serverId || r.src, r.authorized)[0] : '' },
@@ -741,6 +748,7 @@ function drawCap() {
   const rogues = [...new Set(c.packets.filter(p => p.authorized === false).map(p => p.serverId || p.src))];
   if ($('#cap-summary')) $('#cap-summary').innerHTML = (rogues.length ? `<div class="banner error" style="margin:0 0 10px"><b>Unrecognized DHCP server seen:</b> <span class="mono">${esc(rogues.join(', '))}</span>. Find its switch port and remove it.</div>` : '') +
     Object.keys(PKT).filter(t => counts[t]).map(t => chip(`${t} ${counts[t]}`, PKT[t][0], PKT[t][1])).join(' ') + ` <span class="muted">${rows.length} shown${rows.length > shown.length ? ', newest 400 displayed' : ''}</span>`;
+  learnClients(c.packets); loadMakers(shown.map(r => r.mac));
   if ($('#cap-table')) $('#cap-table').innerHTML = table('cap', CAP_COLS, shown, { click: 'open-packet', empty: c.running ? 'Waiting for DHCP packets. Release and renew a lease on another PC to see traffic.' : 'Press Start capture.' });
 }
 async function pollCap() {
@@ -837,10 +845,11 @@ document.addEventListener('click', async e => {
     try { const c = await data.captureStop(); state.cap.running = !!c.running; state.cap.errors = c.errors || []; } catch (err) { state.cap.err = err; }
     drawCap();
   } else if (a === 'cap-clear') { state.cap.packets = []; drawCap(); }
-  else if (a === 'export-cap') downloadCsv('mydhcp-capture.csv', CAP_COLS, filteredCap());
+  else if (a === 'export-cap') downloadCsv('mydhcp-capture.csv', CAP_COLS.concat([{ label: 'Maker', csv: r => makerName(r.mac) }, { label: 'Kind of device', csv: r => clientFacts(r.mac, '').kind }]), filteredCap());
+  else if (a === 'find-names') findNames();
   else if (a === 'open-packet') {
     const r = (state.rows[el.dataset.id] || [])[Number(el.dataset.i)]; if (!r) return;
-    const rowsKv = [['Time', fmt(r.time)], ['Type', r.type], ['From', r.from + ' ' + r.src], ['To', r.dst], ['Client MAC', r.mac], ['Host name', r.hostname], ['Transaction', r.xid], ['Client IP', r.clientIp], ['Your IP (given)', r.yourIp], ['Requested IP', r.requestedIp], ['Server ID', r.serverId], ['Lease', r.lease], ['Mask', r.mask], ['Router', r.router], ['DNS', r.dns], ['Domain', r.domain], ['Relay', r.relay], ['Vendor class', r.vendor], ['Message', r.message]].filter(x => x[1]);
+    const rowsKv = [['Time', fmt(r.time)], ['Type', r.type], ['From', r.from + ' ' + r.src], ['To', r.dst], ['Client MAC', r.mac], ['Made by', makerName(r.mac)], ['Kind of device', deviceKind(r.vendor)], ['Host name', r.hostname || clientFacts(r.mac, '').found], ['Transaction', r.xid], ['Client IP', r.clientIp], ['Your IP (given)', r.yourIp], ['Requested IP', r.requestedIp], ['Server ID', r.serverId], ['Lease', r.lease], ['Mask', r.mask], ['Router', r.router], ['DNS', r.dns], ['Domain', r.domain], ['Relay', r.relay], ['Vendor class', r.vendor], ['Message', r.message]].filter(x => x[1]);
     openDrawer(`${r.type} (${r.xid})`, `<div class="callout">${esc((PKT[r.type] || [0, 'DHCP message.'])[1])}</div>${r.authorized === false ? '<div class="banner error">This message came from a server that is NOT in the authorized list.</div>' : ''}<dl class="kv">${rowsKv.map(([k, v]) => `<dt>${esc(k)}</dt><dd class="mono">${esc(v)}</dd>`).join('')}</dl>`);
   } else if (a === 'install-nmap') {
     const ok = await confirmDlg('Install Nmap?', 'This downloads Nmap (with the Npcap packet driver) from the internet using winget and installs it on this PC. It needs Administrator rights and may take a few minutes. A Npcap installer window may appear on screen. Continue?', 'Install Nmap');
@@ -909,6 +918,75 @@ function watchApp() {
   addEventListener('pagehide', () => navigator.sendBeacon('/tab-closed', state.token));
   $('#exit').hidden = false;
   $('#exit').addEventListener('click', async () => { try { await api('exit', { method: 'POST', body: {} }); } catch (e) { /* already gone */ } showStopped(); });
+}
+
+/* ---------------------------------------------------------------- who is a client */
+// maker: from the MAC address. name: what the device sent in DHCP, or found with Find names. kind: from its DHCP device class.
+const who = { makers: {}, asked: new Set(), names: {}, seen: new Map(), state: '', busy: false, note: '' };
+const macKey = m => String(m || '').replace(/[^0-9a-f]/gi, '').toUpperCase();
+function learnClients(packets) {
+  packets.forEach(p => {
+    const k = macKey(p.mac); if (!k || p.from === 'server') return;
+    const c = who.seen.get(k) || { host: '', cls: '', ip: '' };
+    if (p.hostname) c.host = p.hostname; if (p.vendor) c.cls = p.vendor;
+    const ip = p.requestedIp || p.clientIp; if (ip && ip !== '0.0.0.0') c.ip = ip;
+    who.seen.set(k, c);
+  });
+  if (who.seen.size > 3000) who.seen.delete(who.seen.keys().next().value);
+}
+function deviceKind(cls) {
+  if (!cls) return '';
+  const android = /^android-dhcp-(\d+)/i.exec(cls);
+  if (android) return `Android ${android[1]}`;
+  if (/^MSFT/i.test(cls)) return 'Windows';
+  if (/^dhcpcd/i.test(cls)) return 'Linux or Android';
+  if (/^udhcp/i.test(cls)) return 'Small Linux device';
+  if (/^(ubuntu|debian|redhat|linux)/i.test(cls)) return 'Linux';
+  return `Device class: ${cls}`;
+}
+function makerName(mac) {
+  const k = macKey(mac);
+  if (k.length === 12 && (parseInt(k[1], 16) & 2)) return 'Private (random) address';
+  const m = who.makers[k];
+  return m === 'private' ? 'Private (random) address' : m || '';
+}
+function clientFacts(mac, host) {
+  const k = macKey(mac), c = who.seen.get(k) || {};
+  return { name: host || c.host || '', found: who.names[k] || '', maker: makerName(mac), kind: deviceKind(c.cls) };
+}
+const small = (text, tp) => text ? `<div class="who" ${tp ? tip(tp) : ''}>${esc(text)}</div>` : '';
+function makerLine(mac) { return small(makerName(mac), makerName(mac).startsWith('Private') ? 'The device made up this address to hide its maker. Phones, tablets and laptops do this.' : 'Who made the network card or chip, from the MAC address. It may differ from the maker of the product.'); }
+function nameLines(mac, host) {
+  const f = clientFacts(mac, host);
+  return (f.name ? `<div><b>${esc(f.name)}</b></div>` : f.found ? `<div><b ${tip('Name found with Find names (from the router or the device), not sent in DHCP.')}>${esc(f.found)}</b></div>` : '') +
+    small(f.kind, 'What the device says it is, in its DHCP messages.');
+}
+async function loadMakers(macs) {
+  const wanted = [...new Set(macs.map(macKey))].filter(k => k.length === 12 && !(k in who.makers) && !who.asked.has(k)).slice(0, 300);
+  if (!wanted.length || !data.makers) return;
+  wanted.forEach(k => who.asked.add(k));
+  try {
+    const r = await data.makers(wanted.join(','));
+    who.state = r.state;
+    if (r.state === 'loading') { setTimeout(() => { wanted.forEach(k => who.asked.delete(k)); redrawClients(); }, 4000); return; }
+    wanted.forEach(k => { who.makers[k] = (r.makers || {})[k] || ''; });
+    redrawClients();
+  } catch (e) { wanted.forEach(k => who.asked.delete(k)); }
+}
+function redrawClients() { if (state.page === 'dashboard') drawDashLive(); else if (state.page === 'capture') drawCap(); else if (state.page === 'scopes') loadLeases(); }
+async function findNames() {
+  if (who.busy) return;
+  const want = [...who.seen].filter(([k, c]) => c.ip && !c.host && !who.names[k]).slice(0, 64);
+  // a server's answer also tells the address of a client that sent none
+  buildConvos(state.cap.packets).forEach(c => { const k = macKey(c.mac), s = who.seen.get(k); if (c.ip && s && !s.host && !who.names[k] && !want.some(w => w[0] === k)) want.push([k, { ip: c.ip }]); });
+  if (!want.length) { who.note = 'Every client seen already has a name, or has no address to ask about.'; return redrawClients(); }
+  who.busy = true; who.note = 'Asking for names…'; redrawClients();
+  try {
+    const r = await data.names([...new Set(want.map(([, c]) => c.ip))].slice(0, 64).join(','));
+    let n = 0; want.forEach(([k, c]) => { const name = (r.names || {})[c.ip]; if (name) { who.names[k] = name; n++; } });
+    who.note = n ? `Found ${n} name${n === 1 ? '' : 's'}.` : 'No more names were found. Many small devices have none.';
+  } catch (e) { who.note = 'Could not ask for names: ' + e.message; }
+  who.busy = false; redrawClients();
 }
 
 /* ---------------------------------------------------------------- side panel */

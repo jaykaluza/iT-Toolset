@@ -26,6 +26,22 @@ Assert-Equal 'token: upper case'       (Test-MyDhcpToken 'ABC123' 'abc123') 'Fal
 Assert-Equal 'token: shorter'          (Test-MyDhcpToken 'abc12' 'abc123') 'False'
 Assert-Equal 'token: missing'          (Test-MyDhcpToken $null 'abc123') 'False'
 
+# Who is a client
+$makers = ConvertFrom-MyDhcpMakerList -Lines @("# comment", "00:00:0C`tCisco`tCisco Systems, Inc", "14:33:5C`tEspressif`tEspressif Inc.", "00:1B:C5:00:00:00/36`tSmall`tSmall Block Ltd", "bad line", "ZZ:ZZ:ZZ`tx`ty")
+Assert-Equal 'maker: normal'       (Find-MyDhcpMaker -Mac '14335C0CDDE0' -Table $makers) 'Espressif Inc.'
+Assert-Equal 'maker: with dashes'  (Find-MyDhcpMaker -Mac '00-00-0c-12-34-56' -Table $makers) 'Cisco Systems, Inc'
+Assert-Equal 'maker: long prefix'  (Find-MyDhcpMaker -Mac '001BC5000ABC' -Table $makers) 'Small Block Ltd'
+Assert-Equal 'maker: private'      (Find-MyDhcpMaker -Mac 'C2DB703FB74E' -Table $makers) 'private'
+Assert-Equal 'maker: unknown'      (Find-MyDhcpMaker -Mac '001122334455' -Table $makers) ''
+Assert-Equal 'maker: not a mac'    (Find-MyDhcpMaker -Mac 'hello' -Table $makers) ''
+Assert-Equal 'maker: no list yet'  (Find-MyDhcpMaker -Mac '14335C0CDDE0' -Table $null) ''
+Assert-Equal 'lan: home'           (Test-MyDhcpLanAddress '192.168.1.80') 'True'
+Assert-Equal 'lan: 172 private'    (Test-MyDhcpLanAddress '172.20.0.4') 'True'
+Assert-Equal 'lan: 172 public'     (Test-MyDhcpLanAddress '172.32.0.4') 'False'
+Assert-Equal 'lan: internet'       (Test-MyDhcpLanAddress '8.8.8.8') 'False'
+Assert-Equal 'lan: text'           (Test-MyDhcpLanAddress '192.168.1.1; calc') 'False'
+Assert-Equal 'names: internet is never asked' (Get-MyDhcpClientNames '8.8.8.8,evil.example').asked '0'
+
 # Scope validation
 Assert-Equal 'scope: valid'        (Test-MyDhcpScopeId '192.168.1.0') 'True'
 Assert-Equal 'scope: out of range' (Test-MyDhcpScopeId '192.168.1.256') 'False'

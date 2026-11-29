@@ -19,6 +19,11 @@
 - The page's token is passed to the browser through a short-lived local file, not on its command line.
 - The nesiam.com website may ask whether the app is running and stop it. It cannot read any data.
 
+## Client details
+- To name makers, the app downloads the public manufacturer list from wireshark.org when it starts and the saved copy is missing or a month old (`%LOCALAPPDATA%\MyDHCP\manufacturers.txt`). Only the list is fetched; no addresses or MACs are sent.
+- Find names runs only when pressed, asks only about private (local) addresses, and may use your DNS server.
+- Host names, device classes and names found are untrusted text and are shown as text.
+
 ## Operating advice
 - Run as Administrator only when you need Renew or discovery. Reading works without it if your account has the rights listed in the README.
 - Use a normal admin account that is a member of **DHCP Users** and **Event Log Readers**, not Domain Admins.
