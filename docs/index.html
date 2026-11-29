@@ -92,12 +92,14 @@ input::placeholder{color:#a3a1b6}
 .hero-side .peek:nth-child(3) .n{background:#8a4dff}
 .hero-side .peek:nth-child(4) .n{background:#ff8a1f}
 .hero-side .peek:nth-child(5) .n{background:#a142f4}
+.hero-side .peek:nth-child(6) .n{background:#00a3a3}
 .peek b{display:block;font:500 16px/1.3 Inter,sans-serif;letter-spacing:-.01em}
 .peek span.t{display:block;font-size:13px;color:var(--muted);line-height:1.5}
 
 /* signed in: the tools */
 .section-title{display:none}
-.tool-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.3fr);gap:12px}   /* the last card is wider for its longer name */
+.tool-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.3fr) minmax(0,1fr);gap:12px}   /* the fifth card is wider for its longer name */
+body:has(#signin.hidden) main{max-width:1280px}   /* signed in: room for six cards in a row */
 .tool{display:grid;grid-template-columns:auto 1fr;grid-template-rows:auto 1fr auto;column-gap:9px;background:#fff;border-radius:14px;padding:12px 12px 11px;box-shadow:0 14px 30px -22px rgba(50,40,140,.4),0 1px 3px rgba(20,20,40,.05)}
 .tool .icon{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--lav)}
 .tool .icon svg{width:15px;height:15px;stroke:#111114;stroke-width:1.8}
@@ -107,10 +109,10 @@ input::placeholder{color:#a3a1b6}
 .tool-actions{grid-column:1/-1;display:flex;align-items:center;gap:6px;margin-top:10px}
 .tool-actions .run{flex:1;font-size:12.5px;padding:5px 14px}
 .tool-actions .more-btn{width:28px;height:28px;font-size:13px}
-/* each app's icon in its own bright colour: blue, red, green, yellow, purple */
+/* each app's icon in its own bright colour: blue, red, green, yellow, purple, teal */
 .tool:nth-child(1) .icon{background:#4285f4}.tool:nth-child(2) .icon{background:#ea4335}
 .tool:nth-child(3) .icon{background:#34a853}.tool:nth-child(4) .icon{background:#fbbc05}
-.tool:nth-child(5) .icon{background:#a142f4}
+.tool:nth-child(5) .icon{background:#a142f4}.tool:nth-child(6) .icon{background:#00a3a3}
 .tool .icon svg{stroke:#fff}.tool:nth-child(4) .icon svg{stroke:#202124}
 /* RUN buttons in Stanford red with white text; the cards stay white */
 .tool .run{background:#8c1515;color:#fff;border-color:#8c1515;font-weight:600}
@@ -216,27 +218,28 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
 /* short windows: drop the intro line so the screenshots keep their room */
 @media (max-height:660px){main{padding-top:20px}.display{margin-bottom:8px;font-size:clamp(26px,3vw,36px)}}
 @media (max-height:460px){.lede{display:none}}
-/* narrower windows: smaller titles, so every app name stays on one line */
-@media (min-width:901px) and (max-width:1080px){
-  .tool-grid{grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.4fr);gap:10px}
-  .tool{padding:11px 10px 10px;column-gap:6px}
-  .tool .icon{width:22px;height:22px}
-  .tool .icon svg{width:12px;height:12px}
-  .tool h3{font-size:12px}
+/* narrower windows: the icon sits above a smaller title, so every app name stays on one line */
+@media (min-width:901px) and (max-width:1239px){
+  main,body:has(#signin.hidden) main{padding-left:24px;padding-right:24px}
+  .tool-grid{grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.45fr) minmax(0,1fr);gap:9px}
+  .tool{padding:11px 9px 10px;grid-template-rows:auto auto 1fr auto}
+  .tool .icon{width:24px;height:24px;grid-column:1/-1}
+  .tool .icon svg{width:13px;height:13px}
+  .tool h3{grid-column:1/-1;margin-top:7px;font-size:12px}
 }
 @media (max-width:360px){.tool-grid .tool{gap:8px}.tool-grid .tool-actions .run{padding:7px 11px}}
 /* small windows: compact rows instead of cards */
 @media (max-width:900px){
-  .tool-grid{grid-template-columns:1fr;gap:10px}
-  .tool{display:flex;flex-direction:row;align-items:center;gap:12px;padding:10px 14px;border-radius:16px}
-  .tool .icon{width:34px;height:34px;margin:0;flex:none}
+  .tool-grid{grid-template-columns:1fr;gap:6px}
+  .tool{display:flex;flex-direction:row;align-items:center;gap:12px;padding:6px 14px;border-radius:14px}
+  .tool .icon{width:28px;height:28px;margin:0;flex:none}
   .tool .icon svg{width:17px;height:17px}
   .tool .info{display:block;flex:1;min-width:0}
   .tool h3{font-size:clamp(10px,calc((100vw - 212px) / 12.5),15px);margin:0}   /* the longest name stays on one line */
   .tool .muted{display:none}
   .tool-actions{margin:0}
-  .tool-actions .run{flex:none;padding:7px 16px}
-  .more-btn{width:32px;height:32px}
+  .tool-actions .run{flex:none;padding:5px 16px}
+  .more-btn,.tool-actions .more-btn{width:28px;height:28px}
   .more-menu{bottom:auto;top:calc(100% + 8px)}
   .lede{font-size:15px;margin-bottom:14px}
   .display{font-size:26px;margin-bottom:14px}
@@ -279,6 +282,7 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
       <div class="peek"><span class="n">iii.</span><div><b>My Network</b><span class="t">Every device around you, in three dimensions.</span></div></div>
       <div class="peek"><span class="n">iv.</span><div><b>My Disk</b><span class="t">Every disk, how full and how healthy, and how to fix it.</span></div></div>
       <div class="peek"><span class="n">v.</span><div><b>My Active Directory Traffic</b><span class="t">Every call to your domain and DNS, and what is unsafe.</span></div></div>
+      <div class="peek"><span class="n">vi.</span><div><b>My DHCP</b><span class="t">Your DHCP servers, offers and any that do not belong.</span></div></div>
     </div>
   </section>
 
@@ -396,6 +400,28 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
         </div>
       </div>
     </div>
+    <div class="tool">
+      <div class="icon" aria-hidden="true">
+        <!-- a server handing an address to two devices; outlines only, like the icons above -->
+        <svg width="34" height="34" viewBox="0 0 32 32" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="7" y="4.5" width="18" height="9" rx="2"/>
+          <path d="M11 9h.5M16 13.5V19M8 24v-5h16v5"/>
+          <circle cx="8" cy="26.5" r="2.4"/><circle cx="24" cy="26.5" r="2.4"/></svg>
+      </div>
+      <div class="info">
+        <h3>My DHCP</h3>
+        <div class="muted">See your DHCP servers, the addresses they offer and every DHCP message on your network. Unknown servers are flagged, and you can renew this PC's address.</div>
+      </div>
+      <div class="tool-actions">
+        <button class="run" id="runDhcp">RUN</button>
+        <div class="more">
+          <button class="more-btn" aria-label="More options for My DHCP" aria-haspopup="true" aria-expanded="false" title="More options">⋯</button>
+          <div class="more-menu hidden">
+            <button class="more-item" id="removeDhcpLink">Remove the RUN link</button>
+          </div>
+        </div>
+      </div>
+    </div>
     </div>
   </section>
 </main>
@@ -463,7 +489,9 @@ const TOOLS = [
   {name: 'My Disk', exe: 'MyDisk.exe', scheme: 'mydisk', ports: [8811, 8812, 8813], apps: ['My Disk'], key: 'mydisk-setup', run: '#runDisk', remove: '#removeDiskLink',
    download: `${REPO}/releases/download/disk-v0.5/MyDisk.exe`, release: `${REPO}/releases/tag/disk-v0.5`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/disk-v0.5', events: false},
   {name: 'My Active Directory Traffic', exe: 'MyActiveDirectoryTraffic.exe', scheme: 'myactivedirectorytraffic', ports: [8821, 8822, 8823], apps: ['My Active Directory Traffic'], key: 'myactivedirectorytraffic-setup', run: '#runAdTraffic', remove: '#removeAdTrafficLink',
-   download: `${REPO}/releases/download/adtraffic-v0.1/MyActiveDirectoryTraffic.exe`, release: `${REPO}/releases/tag/adtraffic-v0.1`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/adtraffic-v0.1', events: false}
+   download: `${REPO}/releases/download/adtraffic-v0.1/MyActiveDirectoryTraffic.exe`, release: `${REPO}/releases/tag/adtraffic-v0.1`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/adtraffic-v0.1', events: false},
+  {name: 'My DHCP', exe: 'MyDHCP.exe', scheme: 'mydhcp', ports: [8787, 8788, 8789], apps: ['My DHCP'], key: 'mydhcp-setup', run: '#runDhcp', remove: '#removeDhcpLink',
+   download: `${REPO}/releases/download/mydhcp-v1.4.7/MyDHCP.exe`, release: `${REPO}/releases/tag/mydhcp-v1.4.7`, api: 'https://api.github.com/repos/jaykaluza/iT-Toolset/releases/tags/mydhcp-v1.4.7', events: false}
 ];
 for (const t of TOOLS) Object.assign(t, {appPort: null, stopRequested: false, watching: false, checking: false, siteEvents: null, row: $(t.run).closest('.tool')});
 let current = TOOLS[0];   // the tool the popup is showing

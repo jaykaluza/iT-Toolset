@@ -1,0 +1,11 @@
+{
+  "port": 8787,
+  "defaultServer": "",
+  "servers": [],
+  "npsServer": "",
+  "nmapPath": "C:\\Program Files (x86)\\Nmap\\nmap.exe",
+  "auditLogPath": "C:\\Windows\\System32\\dhcp",
+  "maxActivityRows": 2000,
+  "logoFile": "logo.svg",
+  "autoCapture": true
+}

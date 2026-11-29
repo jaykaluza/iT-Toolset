@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Nesiam.com">
+<defs><radialGradient id="r" cx=".32" cy=".28" r=".85"><stop offset="0" stop-color="#fff"/><stop offset=".1" stop-color="#ff8a80"/><stop offset=".42" stop-color="#ff1400"/><stop offset="1" stop-color="#f00000"/></radialGradient>
+<radialGradient id="b" cx=".32" cy=".28" r=".85"><stop offset="0" stop-color="#fff"/><stop offset=".1" stop-color="#6fc3ff"/><stop offset=".42" stop-color="#0090ff"/><stop offset="1" stop-color="#0060ff"/></radialGradient>
+<radialGradient id="g" cx=".32" cy=".28" r=".85"><stop offset="0" stop-color="#fff"/><stop offset=".1" stop-color="#7dffa8"/><stop offset=".42" stop-color="#00ff55"/><stop offset="1" stop-color="#00d13f"/></radialGradient></defs>
+<rect width="32" height="32" rx="7" fill="#161617"/><circle cx="19.5" cy="24" r="4" fill="url(#r)"/>
+<path d="M7.5 27V12.5M7.5 18c0-4 2.6-6.2 6-6.2s6 2.2 6 6.2V27" fill="none" stroke="#fff" stroke-width="4"/>
+<circle cx="19" cy="6.5" r="4" fill="url(#b)"/><circle cx="27" cy="24" r="3.6" fill="url(#g)"/>
+</svg>

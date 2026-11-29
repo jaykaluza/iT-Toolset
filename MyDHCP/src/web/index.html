@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My DHCP</title>
+<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" aria-label="Main navigation">
+    <div class="brand">
+      <img id="logo" class="brand-logo" src="assets/logo.svg" alt="My DHCP logo" width="36" height="36">
+      <div class="brand-text"><strong>My DHCP</strong><span>DHCP monitor</span></div>
+    </div>
+    <nav id="nav" class="nav">
+      <button class="nav-item" data-page="dashboard" data-tip="Overview of your lease, the DHCP servers, scope usage and recent problems.">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>Dashboard</button>
+      <button class="nav-item" data-page="lease" data-tip="The address this PC got from DHCP. You can renew it here.">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4V1L8 5l4 4V6a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg>My lease</button>
+      <button class="nav-item" data-page="servers" data-tip="Authorized DHCP servers, plus a live check for every server that answers on this network.">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v6H4V3zm0 12h16v6H4v-6zm2-9v2h2V6H6zm0 12v2h2v-2H6z"/></svg>Servers &amp; offers</button>
+      <button class="nav-item" data-page="scopes" data-tip="Address ranges (scopes) and every lease inside them.">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v2H3V5zm0 6h18v2H3v-2zm0 6h18v2H3v-2z"/></svg>Scopes &amp; leases</button>
+      <button class="nav-item" data-page="capture" data-tip="Watch every DHCP packet on this network live: Discover, Offer, Request, Ack and more, from every server and client, authorized or not.">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4" fill="none" stroke="currentColor" stroke-width="2"/></svg>Live capture</button>
+      <button class="nav-item" data-page="activity" data-tip="One timeline of all DHCP activity: audit log, server events, client events, system events and NPS decisions.">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4v-2h-5.2l-1.8 4.6L10.2 2 7.6 10H3v2z"/></svg>Activity</button>
+      <button class="nav-item" data-page="failover" data-tip="Failover relationship between your two servers, plus server counters.">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>Failover &amp; stats</button>
+      <button class="nav-item" data-page="help" data-tip="How DHCP works and what each term in this app means.">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 17h-2v-2h2v2zm2.1-7.8-.9.9c-.7.7-1.2 1.3-1.2 2.9h-2v-.5c0-1.1.5-2.1 1.2-2.8l1.2-1.3c.4-.3.6-.8.6-1.3 0-1.1-.9-2-2-2s-2 .9-2 2H8c0-2.2 1.8-4 4-4s4 1.8 4 4c0 .9-.4 1.7-.9 2.1z"/></svg>Help</button>
+    </nav>
+    <div class="sidebar-foot">
+      <div id="conn" class="conn" data-tip="Live: reading real data from this PC and your DHCP servers. Demo: showing sample data only.">
+        <span class="dot"></span><span id="conn-text">Connecting</span>
+      </div>
+      <div class="ver">Version 1.4.7</div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <h1 id="page-title">Dashboard</h1>
+      <div class="tools">
+        <label class="field" data-tip="Which DHCP server to read scopes, leases, failover and events from.">
+          <span>Server</span><select id="server-select"></select>
+        </label>
+        <label class="field" data-tip="How far back the Activity page and event counts look.">
+          <span>Period</span>
+          <select id="hours-select">
+            <option value="1">Last hour</option>
+            <option value="6">Last 6 hours</option>
+            <option value="24" selected>Last 24 hours</option>
+            <option value="72">Last 3 days</option>
+            <option value="168">Last 7 days</option>
+          </select>
+        </label>
+        <label class="check" data-tip="Refresh the boxes on the page every 15 seconds without reloading the page. Live capture always updates by itself.">
+          <input type="checkbox" id="auto"><span>Auto refresh</span>
+        </label>
+        <button id="refresh" class="btn" data-tip="Reload the data on this page now.">Refresh</button>
+        <button id="theme" class="btn ghost" data-tip="Switch between light and dark appearance." aria-label="Toggle theme">Theme</button>
+        <button id="exit" class="btn exit" hidden data-tip="Stop My DHCP and close this page.">Exit</button>
+      </div>
+    </header>
+    <div id="banner" role="status"></div>
+    <main id="view" tabindex="-1"></main>
+  </div>
+</div>
+
+<div id="tip" role="tooltip" hidden></div>
+
+<dialog id="dlg">
+  <form method="dialog">
+    <h2 id="dlg-title"></h2>
+    <p id="dlg-body"></p>
+    <div class="dlg-actions">
+      <button value="cancel" class="btn ghost">Cancel</button>
+      <button value="ok" class="btn primary" id="dlg-ok">Continue</button>
+    </div>
+  </form>
+</dialog>
+
+<aside id="drawer" class="drawer" hidden aria-label="Event details">
+  <div class="drawer-head"><h2 id="drawer-title">Details</h2><button class="btn ghost" id="drawer-close" aria-label="Close details">Close</button></div>
+  <div id="drawer-body" class="drawer-body"></div>
+</aside>
+
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -27,6 +27,8 @@ AuthWorker/.wrangler/
 
 MyDiskPy/build/
 MyDiskPy/dist/
+MyDHCP/build/
+MyDHCP/dist/
 MyActiveDirectoryTrafficPy/build/
 MyActiveDirectoryTrafficPy/dist/
 ConnectionMonitorPy/store/out/
