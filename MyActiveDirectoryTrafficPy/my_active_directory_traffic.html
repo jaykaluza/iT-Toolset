@@ -81,6 +81,8 @@ td.wrap{overflow-wrap:anywhere;min-width:220px}
 .chip.ok{background:var(--ok-soft);color:var(--ok)}
 .chip.unknown,.chip.neutral{background:var(--unk-soft);color:var(--unk)}
 [data-tip]{cursor:help}
+.chip.plain{cursor:inherit}
+span[data-tip]:not(.chip){text-decoration:underline dotted #9a9aa2;text-underline-offset:3px}
 #tip{position:fixed;z-index:60;width:min(520px,calc(100vw - 20px));max-height:min(70vh,560px);overflow-y:auto;background:#fff;color:var(--ink);border:1px solid #bbbcc4;border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:12px 15px}
 #tip[hidden]{display:none}
 #tip.bad{border-top:5px solid #c4201a}#tip.warn{border-top:5px solid #e0a800}#tip.ok{border-top:5px solid #1f9d4c}
@@ -151,11 +153,11 @@ const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour12: false }) 
 const when = t => new Date(t * 1000).toLocaleTimeString([], { hour12: false });
 const size = n => n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n >= 1e3 ? (n / 1e3).toFixed(1) + ' KB' : n + ' B';
 const chip = (key, text) => h('span', { class: 'chip ' + P(key).rating, 'data-tip': 'p:' + key, tabindex: '0' }, text || P(key).name);
-const rated = rating => h('span', { class: 'chip ' + rating, 'data-tip': 'text:' + ({ bad: 'Red: an old or unsafe protocol. Replace or disable it.', warn: 'Yellow: safe only when set up well. Check it and harden it.', ok: 'Green: safe as normally used.', unknown: 'Grey: not recognised, so not rated.' })[rating] }, RATING[rating]);
+const rated = rating => h('span', { class: 'chip plain ' + rating }, RATING[rating]);
 const rowClass = rating => rating === 'bad' ? 'bad' : rating === 'warn' ? 'warn' : '';
 const nameOf = address => { if (!S) return ''; const d = S.dcs.find(x => x.address === address); if (d && d.names.length) return d.names[0]; const c = S.conversations.find(x => x.peer === address && x.name); return c ? c.name : ''; };
-const peerCell = address => { const name = nameOf(address), dc = S.dcs.some(x => x.address === address); return h('td', { class: 'peer' }, h('span', { class: 'mono' }, address), dc ? h('span', { class: 'chip neutral', 'data-tip': 'text:This address was identified as a domain controller.' }, 'DC') : null, name ? h('div', { class: 'muted' }, name) : null); };
-const arrow = d => h('td', { class: 'nw', 'data-tip': 'text:' + (d === 'out' ? 'Sent by this computer.' : 'Received by this computer.') }, d === 'out' ? '→ sent' : '← received');
+const peerCell = address => { const name = nameOf(address), dc = S.dcs.some(x => x.address === address); return h('td', { class: 'peer' }, h('span', { class: 'mono' }, address), dc ? h('span', { class: 'chip plain neutral' }, 'DC') : null, name ? h('div', { class: 'muted' }, name) : null); };
+const arrow = d => h('td', { class: 'nw' }, d === 'out' ? '→ sent' : '← received');
 
 function opHelp(op) {
   const hit = LIB && LIB.operations.find(([k]) => op.startsWith(k));
@@ -276,7 +278,7 @@ function kindsOf(c) {
 }
 function callsTable(rows, empty) {
   return table([['Time', 'When the call was seen.'], ['Direction'], ['Server / peer', 'The other end of the call.'], ['Protocol', 'Hover for a full explanation.'], ['Call', 'Hover for what this call does.'], ['What was asked or answered'], ['Result'], ['Program', 'The program on this computer that used the connection, when Windows reveals it.']],
-    rows.slice(-SHOW).reverse().map(c => tr(P(c.proto).rating, () => openCall(c), td(clock(c.t), 'nw mono'), arrow(c.dir), peerCell(c.peer), td(chip(c.proto)), td(c.op, '', `o:${c.proto}|${c.op}`), td(c.detail, 'wrap'), td(c.result, 'wrap'), td(c.program, 'muted'))), empty);
+    rows.slice(-SHOW).reverse().map(c => tr(P(c.proto).rating, () => openCall(c), td(clock(c.t), 'nw mono'), arrow(c.dir), peerCell(c.peer), td(chip(c.proto)), td(h('span', { 'data-tip': `o:${c.proto}|${c.op}`, tabindex: '0' }, c.op)), td(c.detail, 'wrap'), td(c.result, 'wrap'), td(c.program, 'muted'))), empty);
 }
 const exportCalls = (name, rows) => csv(name, ['Time', 'Direction', 'Peer', 'Port', 'Protocol', 'Rating', 'Call', 'Detail', 'Result', 'Program'],
   rows.map(c => [new Date(c.t * 1000).toISOString(), c.dir, c.peer, c.port, P(c.proto).name, RATING[P(c.proto).rating], c.op, c.detail, c.result, c.program]));
@@ -333,25 +335,24 @@ const PAGES = {
         .sort(([a], [b]) => ORDER[P(a).rating] - ORDER[P(b).rating] || P(a).name.localeCompare(P(b).name));
       return card('Every protocol this computer sends or receives', `${rows.length} protocols · hover for the full explanation, click for who it talks to`, table([['Protocol'], ['Rating'], ['Port'], ['Talks to'], ['Programs'], ['Sent / received', 'Packets and bytes sent, then received.'], ['Last seen']],
         rows.map(([k, list]) => { const sum = f => list.reduce((t, c) => t + c[f], 0), peers = list.map(c => c.peer), programs = [...new Set(list.flatMap(c => c.programs))], ports = [...new Set(list.flatMap(c => c.ports))];
-          const r = tr(P(k).rating, () => openProtocol(k), td(chip(k), 'nw'), td(rated(P(k).rating), 'nw'), td(ports.slice(0, 5).join(', ') || P(k).ports, 'mono'), td(peers.slice(0, 4).join(', ') + (peers.length > 4 ? ` +${peers.length - 4}` : ''), 'wrap mono'), td(programs.slice(0, 3).join(', '), 'muted'), td(`${sum('out')} (${size(sum('bytes_out'))}) / ${sum('in')} (${size(sum('bytes_in'))})`), td(when(Math.max(...list.map(c => c.last))), 'nw'));
-          r.setAttribute('data-tip', 'p:' + k); return r; }), 'Nothing seen yet.'));
+          const r = tr(P(k).rating, () => openProtocol(k), td(chip(k), 'nw'), td(rated(P(k).rating), 'nw'), td(ports.slice(0, 5).join(', ') || P(k).ports, 'mono'), td(peers.slice(0, 4).join(', ') + (peers.length > 4 ? ` +${peers.length - 4}` : ''), 'wrap mono'), td(programs.slice(0, 3).join(', '), 'muted'), td(`${sum('out')} (${size(sum('bytes_out'))}) / ${sum('in')} (${size(sum('bytes_in'))})`), td(when(Math.max(...list.map(c => c.last))), 'nw')); return r; }), 'Nothing seen yet.'));
     } },
   cast: { name: 'Broadcast & multicast', filters: () => [search('cast', 'Search protocol, address…'), select(F.cast, [['all', 'Broadcast and multicast'], ['broadcast', 'Broadcast only'], ['multicast', 'Multicast only']], v => F.cast = v)],
     body() {
       const rows = S.conversations.filter(c => c.cast && (F.cast === 'all' || c.cast === F.cast) && matches('cast', P(c.proto).name, c.peer, c.name)).sort((a, b) => ORDER[P(a.proto).rating] - ORDER[P(b.proto).rating] || b.last - a.last);
       return card('Messages sent to many devices at once', `${rows.length} rows · "sent" shows the group address, "received" the sender`, table([['Protocol'], ['Rating'], ['Kind', 'Broadcast reaches every device on the local network; multicast reaches those that joined a group.'], ['Direction'], ['Address'], ['Packets'], ['Latest message'], ['Last seen']],
-        rows.map(c => { const r = tr(P(c.proto).rating, () => openConversation(c.proto, c.peer), td(chip(c.proto), 'nw'), td(rated(P(c.proto).rating), 'nw'), td(c.cast), td([c.out ? 'sent' : '', c.in ? 'received' : ''].filter(Boolean).join(' & ')), peerCell(c.peer), td(String(c.out + c.in)), td(c.samples.length ? c.samples[c.samples.length - 1][2] : '', 'wrap muted'), td(when(c.last), 'nw')); r.setAttribute('data-tip', 'p:' + c.proto); return r; }), S.engine ? 'No broadcast or multicast seen yet.' : 'Broadcasts need packet capture: start as Administrator.'));
+        rows.map(c => { const r = tr(P(c.proto).rating, () => openConversation(c.proto, c.peer), td(chip(c.proto), 'nw'), td(rated(P(c.proto).rating), 'nw'), td(c.cast), td([c.out ? 'sent' : '', c.in ? 'received' : ''].filter(Boolean).join(' & ')), peerCell(c.peer), td(String(c.out + c.in)), td(c.samples.length ? c.samples[c.samples.length - 1][2] : '', 'wrap muted'), td(when(c.last), 'nw')); return r; }), S.engine ? 'No broadcast or multicast seen yet.' : 'Broadcasts need packet capture: start as Administrator.'));
     } },
   live: { name: 'Live traffic', filters: () => [search('live', 'Search protocol, address, text…')],
     body() {
       const rows = live.filter(x => matches('live', P(x.proto).name, x.peer, x.summary, x.program));
       return card('Latest messages, every protocol', shownNote(rows.length), table([['Time'], ['Protocol'], ['Direction'], ['Peer'], ['Size'], ['Message'], ['Program']],
-        rows.slice(-SHOW).reverse().map(x => { const r = tr(P(x.proto).rating, () => openConversation(x.proto, x.peer), td(clock(x.t), 'nw mono'), td(chip(x.proto), 'nw'), arrow(x.dir), peerCell(x.peer), td(x.size ? size(x.size) : '', 'nw'), td(x.summary, 'wrap'), td(x.program, 'muted')); r.setAttribute('data-tip', 'p:' + x.proto); return r; }), 'Nothing seen yet.'));
+        rows.slice(-SHOW).reverse().map(x => { const r = tr(P(x.proto).rating, () => openConversation(x.proto, x.peer), td(clock(x.t), 'nw mono'), td(chip(x.proto), 'nw'), arrow(x.dir), peerCell(x.peer), td(x.size ? size(x.size) : '', 'nw'), td(x.summary, 'wrap'), td(x.program, 'muted')); return r; }), 'Nothing seen yet.'));
     } },
   library: { name: 'Protocol library', still: true, filters: () => [search('library', 'Search name, port or text…'), select(F.lib || 'all', [['all', 'All ratings'], ['bad', RATING.bad], ['warn', RATING.warn], ['ok', RATING.ok], ['unknown', RATING.unknown]], v => F.lib = v)],
     body() {
       return LIB.groups.map(g => { const rows = Object.values(LIB.protocols).filter(p => p.group === g && (!F.lib || F.lib === 'all' || p.rating === F.lib) && matches('library', p.name, p.ports, p.what, p.risk)).sort((a, b) => ORDER[a.rating] - ORDER[b.rating]);
-        return rows.length ? card(g, `${rows.length}`, table([['Protocol'], ['Rating'], ['Ports'], ['What it is'], ['Seen here']], rows.map(p => { const r = tr(p.rating, () => openProtocol(p.key), td(chip(p.key), 'nw'), td(rated(p.rating), 'nw'), td(p.ports, 'mono'), td(p.what, 'wrap'), td(S.conversations.some(c => c.proto === p.key) ? 'Yes' : '', 'nw')); r.setAttribute('data-tip', 'p:' + p.key); return r; }), '')) : null; });
+        return rows.length ? card(g, `${rows.length}`, table([['Protocol'], ['Rating'], ['Ports'], ['What it is'], ['Seen here']], rows.map(p => { const r = tr(p.rating, () => openProtocol(p.key), td(chip(p.key), 'nw'), td(rated(p.rating), 'nw'), td(p.ports, 'mono'), td(p.what, 'wrap'), td(S.conversations.some(c => c.proto === p.key) ? 'Yes' : '', 'nw')); return r; }), '')) : null; });
     } },
   help: { name: 'Help', still: true, body() {
     const text = (title, ...lines) => card(title, '', h('div', { class: 'pad' }, lines.map(l => h('p', {}, l))));

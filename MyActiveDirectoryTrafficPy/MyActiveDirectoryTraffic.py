@@ -45,7 +45,7 @@ import protocols as P       # noqa: E402
 import winlogs as W         # noqa: E402
 
 APP_NAME = 'My Active Directory Traffic'
-APP_VERSION = '0.1'
+APP_VERSION = '0.2'
 APP_DIR = os.path.join(os.environ.get('LOCALAPPDATA', HERE), 'MyActiveDirectoryTraffic')
 SITE_ORIGINS = ('https://nesiam.com', 'https://www.nesiam.com', 'https://jaykaluza.github.io')
 LINK_SCHEME = 'myactivedirectorytraffic'
