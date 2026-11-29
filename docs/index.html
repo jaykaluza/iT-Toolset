@@ -98,17 +98,26 @@ input::placeholder{color:#a3a1b6}
 
 /* signed in: the tools */
 .section-title{display:none}
-.tool-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.3fr) minmax(0,1fr);gap:12px}   /* the fifth card is wider for its longer name */
+.tool-grid{display:grid;grid-template-columns:repeat(6,minmax(0,184px));gap:8px}
 body:has(#signin.hidden) main{max-width:1280px}   /* signed in: room for six cards in a row */
-.tool{display:grid;grid-template-columns:auto 1fr;grid-template-rows:auto 1fr auto;column-gap:9px;background:#fff;border-radius:14px;padding:12px 12px 11px;box-shadow:0 14px 30px -22px rgba(50,40,140,.4),0 1px 3px rgba(20,20,40,.05)}
-.tool .icon{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--lav)}
-.tool .icon svg{width:15px;height:15px;stroke:#111114;stroke-width:1.8}
+.tool{display:grid;grid-template-columns:auto 1fr;grid-template-rows:auto auto auto;align-content:start;column-gap:6px;background:#fff;border-radius:11px;padding:8px 9px;box-shadow:0 14px 30px -22px rgba(50,40,140,.4),0 1px 3px rgba(20,20,40,.05)}
+.tool .icon{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--lav)}
+.tool .icon svg{width:11px;height:11px;stroke:#111114;stroke-width:1.8}
 .tool .info{display:contents}
-.tool h3{align-self:center;margin:0;white-space:nowrap;font:500 13.5px/1.2 Inter,sans-serif;letter-spacing:-.015em}
-.tool .muted{grid-column:1/-1;margin-top:7px;font-size:11.5px;line-height:1.45}
-.tool-actions{grid-column:1/-1;display:flex;align-items:center;gap:6px;margin-top:10px}
-.tool-actions .run{flex:1;font-size:12.5px;padding:5px 14px}
-.tool-actions .more-btn{width:28px;height:28px;font-size:13px}
+.tool h3{align-self:center;margin:0;white-space:nowrap;font:500 11px/1.2 Inter,sans-serif;letter-spacing:-.015em}
+/* two lines of the description; "…more" opens the whole text */
+.tool .muted{grid-column:1/-1;margin-top:5px;font-size:10.5px;line-height:1.35;height:2.7em;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.tool-actions{grid-column:1/-1;display:flex;align-items:center;gap:5px;margin-top:6px}
+/* every RUN button is the same small size, also while it says STOP */
+.tool-actions .run{flex:none;width:52px;height:17px;padding:0;font-size:9px;line-height:15px;white-space:nowrap}
+.tool-actions .more-btn{width:17px;height:17px;font-size:9px}
+.about-btn{margin-left:auto;font:500 10px/17px Inter,sans-serif;color:#4a3ad6;background:none;border:0;padding:0 1px;cursor:pointer;white-space:nowrap}
+.about-btn:hover{text-decoration:underline}
+#about{width:min(380px,calc(100vw - 32px));padding:16px 18px 18px;border:0;border-radius:16px;color:#111;background:#fff;box-shadow:0 30px 70px -20px rgba(30,20,90,.55)}
+#about::backdrop{background:rgba(20,16,50,.35)}
+#about .about-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#about h2{margin:0;font:600 15px/1.3 Inter,sans-serif}
+#about p{margin:8px 0 0;font-size:13px;line-height:1.55;color:var(--muted)}
 /* each app's icon in its own bright colour: blue, red, green, yellow, purple, teal */
 .tool:nth-child(1) .icon{background:#4285f4}.tool:nth-child(2) .icon{background:#ea4335}
 .tool:nth-child(3) .icon{background:#34a853}.tool:nth-child(4) .icon{background:#fbbc05}
@@ -118,10 +127,10 @@ body:has(#signin.hidden) main{max-width:1280px}   /* signed in: room for six car
 .tool .run{background:#8c1515;color:#fff;border-color:#8c1515;font-weight:600}
 .tool .run:hover{background:#a51c1c;border-color:#a51c1c}
 .tool .run.stop{background:#ebe9f6;color:#111;border-color:#ebe9f6}
-.more{position:relative}
+.tool{position:relative}   /* the menu opens inside its own card, so it never leaves the window */
 .more-btn{display:grid;place-items:center;width:36px;height:36px;padding:0;font:600 15px/1 Inter,sans-serif;color:#55555f;background:#ebe9f6;border:0;border-radius:50%;cursor:pointer}
 .more-btn:hover,.more-btn[aria-expanded="true"]{background:#dedbf0;color:#111}
-.more-menu{position:absolute;right:0;bottom:calc(100% + 8px);z-index:5;min-width:190px;padding:4px;background:#fff;border-radius:12px;box-shadow:0 20px 44px -10px rgba(30,20,90,.35)}
+.more-menu{position:absolute;left:6px;bottom:29px;z-index:5;min-width:170px;padding:4px;background:#fff;border-radius:12px;box-shadow:0 20px 44px -10px rgba(30,20,90,.35)}
 .more-item{display:block;width:100%;padding:9px 12px;font:inherit;font-size:13px;text-align:left;white-space:nowrap;color:#111;background:none;border:0;border-radius:8px;cursor:pointer}
 .more-item:hover,.more-item:focus-visible{background:var(--lav);outline:none}
 
@@ -218,29 +227,24 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
 /* short windows: drop the intro line so the screenshots keep their room */
 @media (max-height:660px){main{padding-top:20px}.display{margin-bottom:8px;font-size:clamp(26px,3vw,36px)}}
 @media (max-height:460px){.lede{display:none}}
-/* narrower windows: the icon sits above a smaller title, so every app name stays on one line */
-@media (min-width:901px) and (max-width:1239px){
-  main,body:has(#signin.hidden) main{padding-left:24px;padding-right:24px}
-  .tool-grid{grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.45fr) minmax(0,1fr);gap:9px}
-  .tool{padding:11px 9px 10px;grid-template-rows:auto auto 1fr auto}
-  .tool .icon{width:24px;height:24px;grid-column:1/-1}
-  .tool .icon svg{width:13px;height:13px}
-  .tool h3{grid-column:1/-1;margin-top:7px;font-size:12px}
-}
-@media (max-width:360px){.tool-grid .tool{gap:8px}.tool-grid .tool-actions .run{padding:7px 11px}}
+/* narrower windows: two rows of three cards */
+@media (min-width:901px) and (max-width:1239px){.tool-grid{grid-template-columns:repeat(3,minmax(0,230px))}}
+@media (max-width:360px){.tool-grid .tool{gap:8px}.tool-grid .tool-actions .run{width:48px}}
 /* small windows: compact rows instead of cards */
 @media (max-width:900px){
   .tool-grid{grid-template-columns:1fr;gap:6px}
   .tool{display:flex;flex-direction:row;align-items:center;gap:12px;padding:6px 14px;border-radius:14px}
   .tool .icon{width:28px;height:28px;margin:0;flex:none}
-  .tool .icon svg{width:17px;height:17px}
+  .tool .icon svg{width:15px;height:15px}
   .tool .info{display:block;flex:1;min-width:0}
   .tool h3{font-size:clamp(10px,calc((100vw - 212px) / 12.5),15px);margin:0}   /* the longest name stays on one line */
   .tool .muted{display:none}
   .tool-actions{margin:0}
-  .tool-actions .run{flex:none;padding:5px 16px}
-  .more-btn,.tool-actions .more-btn{width:28px;height:28px}
-  .more-menu{bottom:auto;top:calc(100% + 8px)}
+  .tool-actions .run{width:52px;height:21px;font-size:10px;line-height:19px}
+  .more-btn,.tool-actions .more-btn{width:21px;height:21px}
+  .about-btn{display:none}   /* the rows show no description */
+  .more-menu{left:auto;right:8px;bottom:auto;top:calc(100% - 4px)}
+  .tool:has(.more-menu:not(.hidden)){z-index:6}
   .lede{font-size:15px;margin-bottom:14px}
   .display{font-size:26px;margin-bottom:14px}
   main{padding:26px 16px 12px}
@@ -445,6 +449,12 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
   <div class="dots" id="dots"><button type="button" data-d="0" aria-label="Screenshot 1"></button><button type="button" data-d="1" aria-label="Screenshot 2"></button><button type="button" data-d="2" aria-label="Screenshot 3"></button><button type="button" data-d="3" aria-label="Screenshot 4"></button><button type="button" data-d="4" aria-label="Screenshot 5"></button><button type="button" data-d="5" aria-label="Screenshot 6"></button><button type="button" data-d="6" aria-label="Screenshot 7"></button><button type="button" data-d="7" aria-label="Screenshot 8"></button><button type="button" data-d="8" aria-label="Screenshot 9"></button><button type="button" data-d="9" aria-label="Screenshot 10"></button><button type="button" data-d="10" aria-label="Screenshot 11"></button></div>
 </div>
 
+<!-- the full description of a tool, opened by "…more" on its card -->
+<dialog id="about" aria-labelledby="aboutTitle">
+  <div class="about-head"><h2 id="aboutTitle"></h2><button type="button" class="pop-x" id="aboutClose" aria-label="Close">&times;</button></div>
+  <p id="aboutText"></p>
+</dialog>
+
 <dialog id="zoom" aria-label="Enlarged screenshot">
   <img id="zoomImg" alt="">
   <div class="cap"><b id="zoomApp"></b><small id="zoomNote"></small><button type="button" class="zx" id="zoomClose" aria-label="Close">×</button></div>
@@ -648,7 +658,7 @@ function updateRunButton(t) {
   if (!isWindows) return;
   const b = $(t.run);
   b.classList.toggle('stop', !!t.appPort && !t.stopRequested);
-  b.textContent = t.stopRequested ? 'STOPPING…' : t.appPort ? 'STOP' : 'RUN';
+  b.textContent = t.stopRequested ? 'STOP…' : t.appPort ? 'STOP' : 'RUN';
   b.disabled = t.stopRequested;
 }
 
@@ -710,6 +720,19 @@ for (const t of TOOLS) {
 }
 
 // each tool's ⋯ menu: opens and closes on its button, closes on any other click or Esc
+// "…more": the card shows two lines of the description, the popup all of it
+for (const card of document.querySelectorAll('.tool')) {
+  const name = card.querySelector('h3').textContent, b = document.createElement('button');
+  b.type = 'button'; b.className = 'about-btn'; b.textContent = '…more'; b.setAttribute('aria-label', `More about ${name}`);
+  b.onclick = () => { $('#aboutTitle').textContent = name; $('#aboutText').textContent = card.querySelector('.muted').textContent; $('#about').showModal(); };
+  card.querySelector('.tool-actions').append(b);
+}
+$('#aboutClose').onclick = () => $('#about').close();
+$('#about').addEventListener('click', e => {   // a click outside the box closes it
+  const r = $('#about').getBoundingClientRect();
+  if (e.target === $('#about') && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) $('#about').close();
+});
+
 const closeMenus = () => document.querySelectorAll('.more-menu').forEach(m => { m.classList.add('hidden'); m.previousElementSibling.setAttribute('aria-expanded', 'false'); });
 document.addEventListener('click', e => {
   const btn = e.target.closest('.more-btn');
