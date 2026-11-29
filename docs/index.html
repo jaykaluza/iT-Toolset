@@ -97,12 +97,12 @@ input::placeholder{color:#a3a1b6}
 
 /* signed in: the tools */
 .section-title{display:none}
-.tool-grid{display:grid;grid-template-columns:repeat(5,minmax(0,190px));gap:12px}
+.tool-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.3fr);gap:12px}   /* the last card is wider for its longer name */
 .tool{display:grid;grid-template-columns:auto 1fr;grid-template-rows:auto 1fr auto;column-gap:9px;background:#fff;border-radius:14px;padding:12px 12px 11px;box-shadow:0 14px 30px -22px rgba(50,40,140,.4),0 1px 3px rgba(20,20,40,.05)}
 .tool .icon{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--lav)}
 .tool .icon svg{width:15px;height:15px;stroke:#111114;stroke-width:1.8}
 .tool .info{display:contents}
-.tool h3{align-self:center;margin:0;font:500 14.5px/1.2 Inter,sans-serif;letter-spacing:-.015em}
+.tool h3{align-self:center;margin:0;white-space:nowrap;font:500 13.5px/1.2 Inter,sans-serif;letter-spacing:-.015em}
 .tool .muted{grid-column:1/-1;margin-top:7px;font-size:11.5px;line-height:1.45}
 .tool-actions{grid-column:1/-1;display:flex;align-items:center;gap:6px;margin-top:10px}
 .tool-actions .run{flex:1;font-size:12.5px;padding:5px 14px}
@@ -216,6 +216,15 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
 /* short windows: drop the intro line so the screenshots keep their room */
 @media (max-height:660px){main{padding-top:20px}.display{margin-bottom:8px;font-size:clamp(26px,3vw,36px)}}
 @media (max-height:460px){.lede{display:none}}
+/* narrower windows: smaller titles, so every app name stays on one line */
+@media (min-width:901px) and (max-width:1080px){
+  .tool-grid{grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.4fr);gap:10px}
+  .tool{padding:11px 10px 10px;column-gap:6px}
+  .tool .icon{width:22px;height:22px}
+  .tool .icon svg{width:12px;height:12px}
+  .tool h3{font-size:12px}
+}
+@media (max-width:360px){.tool-grid .tool{gap:8px}.tool-grid .tool-actions .run{padding:7px 11px}}
 /* small windows: compact rows instead of cards */
 @media (max-width:900px){
   .tool-grid{grid-template-columns:1fr;gap:10px}
@@ -223,7 +232,7 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
   .tool .icon{width:34px;height:34px;margin:0;flex:none}
   .tool .icon svg{width:17px;height:17px}
   .tool .info{display:block;flex:1;min-width:0}
-  .tool h3{font-size:15px;margin:0}
+  .tool h3{font-size:clamp(10px,calc((100vw - 212px) / 12.5),15px);margin:0}   /* the longest name stays on one line */
   .tool .muted{display:none}
   .tool-actions{margin:0}
   .tool-actions .run{flex:none;padding:7px 16px}
