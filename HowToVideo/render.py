@@ -14,7 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 WORK = os.path.join(HERE, 'work')   # everything generated; not kept in git
 os.makedirs(WORK, exist_ok=True)
-FPS, W, H = 60, 1920, 1080
+FPS, W, H = 30, 1280, 720
 OUT = os.path.join(WORK, 'how-to-run.mp4')
 
 
@@ -58,14 +58,14 @@ def mp4(samples, keys, avcc):
 b = Browser(os.path.join(WORK, 'profile-render'))
 second = Browser(os.path.join(WORK, 'profile-encode'), 9346)   # its own browser: a page in a background tab is photographed very slowly
 try:
-    stage = b.tab(pathlib.Path(HERE, 'anim.html').as_uri(), 1280, 720, 1.5)
+    stage = b.tab(pathlib.Path(HERE, 'anim.html').as_uri(), W, H, 1)
     length = stage.js('LENGTH')
     pathlib.Path(WORK, 'enc.html').write_text('<!doctype html><title>encoder</title>', encoding='utf-8')
     enc = second.tab(pathlib.Path(WORK, 'enc.html').as_uri(), 320, 200)
     setup = '''(async () => {
       window.out = []; window.keys = []; window.err = ''; window.desc = null;
       const b64 = u => { let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); return btoa(s) };
-      const config = { codec: 'avc1.64002a', width: %d, height: %d, framerate: %d, bitrate: 5000000, bitrateMode: 'variable', avc: { format: 'avc' }, latencyMode: 'quality' };
+      const config = { codec: 'avc1.42001f', hardwareAcceleration: 'prefer-software', width: %d, height: %d, framerate: %d, bitrate: 2500000, bitrateMode: 'variable', avc: { format: 'avc' }, latencyMode: 'quality' };
       const ok = await VideoEncoder.isConfigSupported(config);
       if (!ok.supported) return 'not supported';
       let last = -1;
@@ -80,7 +80,7 @@ try:
       window.add = async (jpeg, i) => {
         const bitmap = await createImageBitmap(await (await fetch('data:image/jpeg;base64,' + jpeg)).blob());
         const frame = new VideoFrame(bitmap, { timestamp: Math.round(i * 1e6 / %d), duration: Math.round(1e6 / %d) });
-        encoder.encode(frame, { keyFrame: i %% 120 === 0 }); frame.close(); bitmap.close();
+        encoder.encode(frame, { keyFrame: i %% 60 === 0 }); frame.close(); bitmap.close();
         while (encoder.encodeQueueSize > 4) await new Promise(r => setTimeout(r, 5));
         return window.err };
       return 'ok' })()''' % (W, H, FPS, FPS, FPS)

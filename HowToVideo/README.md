@@ -1,6 +1,9 @@
 # How to run it: the website's video
 
-Sources of `docs/how-to-run.mp4` (1920 x 1080, 60 frames a second, no sound) and its cover `docs/how-to-run.jpg`.
+Sources of `docs/how-to-run.mp4` (1280 x 720, 30 frames a second, no sound) and its cover `docs/how-to-run.jpg`.
+
+Keep it this way: a 1080p, 60 frames a second file from the graphics chip's encoder froze in Chrome and Edge on Intel graphics. The file is made by the
+software encoder (H.264 Baseline, one reference frame), which played in every stress test.
 
 Needs Windows, Python and Microsoft Edge. Nothing else to install.
 
