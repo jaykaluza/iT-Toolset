@@ -49,9 +49,10 @@ main{max-width:1080px;margin:0 auto;padding:46px 40px 12px}
 .howto-btn{display:inline-flex;align-items:center;gap:7px;font:600 12px/1 Inter,sans-serif;color:#111;background:#fff;border:1px solid #d3d0e6;border-radius:999px;padding:7px 14px 7px 11px;cursor:pointer;white-space:nowrap}
 .howto-btn:hover{border-color:#111}
 .howto-btn::before{content:"";width:0;height:0;border-left:9px solid #8c1515;border-top:5.5px solid transparent;border-bottom:5.5px solid transparent}
-/* as wide as the window allows while the whole 16:9 picture still fits its height */
-#howto{border:0;padding:0;width:min(1200px,94vw,calc((94vh - 44px) * 16 / 9));max-width:94vw;max-height:94vh;overflow:hidden;border-radius:14px;background:#161617;color:#f5f5f7;box-shadow:0 40px 100px -20px rgba(0,0,0,.7)}
-#howto::backdrop{background:rgba(14,12,30,.72);backdrop-filter:blur(3px)}
+/* as wide as the window allows while the whole 16:9 picture still fits its height. No blur, rounded corners or shadow here:
+   in Chrome, Edge and Opera they can freeze a playing video half a second in (seen with a blurred backdrop on Intel graphics) */
+#howto{border:0;padding:0;width:min(1200px,94vw,calc((94vh - 44px) * 16 / 9));max-width:94vw;max-height:94vh;overflow:hidden;background:#161617;color:#f5f5f7}
+#howto::backdrop{background:rgba(14,12,30,.85)}
 .howto-head{display:flex;align-items:center;justify-content:space-between;gap:12px;height:44px;padding:0 10px 0 16px;font:600 14px/1 Inter,sans-serif}
 .howto-head button{all:unset;cursor:pointer;font:400 26px/1 Inter,sans-serif;padding:0 6px;opacity:.85}
 .howto-head button:hover{opacity:1}
