@@ -972,7 +972,7 @@ const filterApps = () => {
   $('#noMatch').classList.toggle('hidden', shown > 0);
 };
 $('#appSearch').addEventListener('input', filterApps);
-$('#appReset').onclick = () => { $('#appSearch').value = ''; filterApps(); };
+$('#appReset').onclick = () => { $('#appSearch').value = ''; filterApps(); document.querySelectorAll('#jumps .cat[open]').forEach(d => d.open = false); };   // clears the search and closes the type dropdowns
 // the page colour, Blue or Red, remembered in this browser
 const setColour = c => {
   document.body.classList.toggle('red', c === 'red');
