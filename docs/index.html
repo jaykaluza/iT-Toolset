@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b0c12">
 <meta name="color-scheme" content="only light">
-<title>IT Toolset</title>
+<title>My Tools</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Cdefs%3E%3CradialGradient id=%22r%22 cx=%22.32%22 cy=%22.28%22 r=%22.85%22%3E%3Cstop offset=%220%22 stop-color=%22%23fff%22/%3E%3Cstop offset=%22.1%22 stop-color=%22%23ff8a80%22/%3E%3Cstop offset=%22.42%22 stop-color=%22%23ff1400%22/%3E%3Cstop offset=%221%22 stop-color=%22%23f00000%22/%3E%3C/radialGradient%3E%3CradialGradient id=%22b%22 cx=%22.32%22 cy=%22.28%22 r=%22.85%22%3E%3Cstop offset=%220%22 stop-color=%22%23fff%22/%3E%3Cstop offset=%22.1%22 stop-color=%22%236fc3ff%22/%3E%3Cstop offset=%22.42%22 stop-color=%22%230090ff%22/%3E%3Cstop offset=%221%22 stop-color=%22%230060ff%22/%3E%3C/radialGradient%3E%3CradialGradient id=%22g%22 cx=%22.32%22 cy=%22.28%22 r=%22.85%22%3E%3Cstop offset=%220%22 stop-color=%22%23fff%22/%3E%3Cstop offset=%22.1%22 stop-color=%22%237dffa8%22/%3E%3Cstop offset=%22.42%22 stop-color=%22%2300ff55%22/%3E%3Cstop offset=%221%22 stop-color=%22%2300d13f%22/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23161617%22/%3E%3Ccircle cx=%2219.5%22 cy=%2224%22 r=%224%22 fill=%22url%28%23r%29%22/%3E%3Cpath d=%22M7.5 27V12.5M7.5 18c0-4 2.6-6.2 6-6.2s6 2.2 6 6.2V27%22 fill=%22none%22 stroke=%22%23fff%22 stroke-width=%224%22/%3E%3Ccircle cx=%2219%22 cy=%226.5%22 r=%224%22 fill=%22url%28%23b%29%22/%3E%3Ccircle cx=%2227%22 cy=%2224%22 r=%223.6%22 fill=%22url%28%23g%29%22/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Work+Sans:wght@300;400;500;600;700&display=swap">
 <style>
 /* Light and airy: white fading into soft lavender, a large left-aligned headline, black pill buttons, one clean product panel. */
 :root{color-scheme:only light;--ink:#111114;--muted:#55555f;--faint:#8a8a96;--line:#e4e2f0;--lav:#efedfb;--lav2:#e6e3f7;--panel:#fff;
@@ -53,17 +53,17 @@ main{max-width:1080px;margin:0 auto;padding:46px 40px 12px}
    in Chrome, Edge and Opera they can freeze a playing video half a second in (seen with a blurred backdrop on Intel graphics) */
 #howto{border:0;padding:0;width:min(1200px,94vw,calc((94vh - 44px) * 16 / 9));max-width:94vw;max-height:94vh;overflow:hidden;background:#161617;color:#f5f5f7}
 #howto::backdrop{background:rgba(14,12,30,.85)}
+/* the hidden phrase box (Ctrl+Shift+K) */
+#unlock{width:min(280px,calc(100vw - 32px));padding:12px;border:0;border-radius:12px;background:#fff;box-shadow:0 30px 70px -20px rgba(20,16,50,.55)}
+#unlock::backdrop{background:rgba(20,16,50,.35)}
+#unlock input{max-width:none;border-radius:8px;padding:7px 12px}
+#unlock p{margin:6px 2px 0;font-size:12px;color:#8c1515}
 .howto-head{display:flex;align-items:center;justify-content:space-between;gap:12px;height:44px;padding:0 10px 0 16px;font:600 14px/1 Inter,sans-serif}
 .howto-head button{all:unset;cursor:pointer;font:400 26px/1 Inter,sans-serif;padding:0 6px;opacity:.85}
 .howto-head button:hover{opacity:1}
 .howto-head button:focus-visible{outline:2px solid #fff;outline-offset:2px}
 #howto video{display:block;width:100%;height:auto;aspect-ratio:16/9;background:#161617}
 .lede{font-size:17.3px;line-height:1.5;color:var(--muted);max-width:30em;margin:0 0 24px}
-/* signed in: just the headline and the tools */
-body:has(#signin.hidden) .lede,body:has(#signin.hidden) .hero-side{display:none}
-body:has(#signin.hidden) .hero{display:block}
-body:has(#signin.hidden) .title-row{margin-bottom:26px}
-body:has(#signin.hidden) #tools{margin-top:0!important}
 
 .hero{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:56px;align-items:center}
 /* sign-in: no box, just the field and a black pill */
@@ -116,43 +116,161 @@ input::placeholder{color:#a3a1b6}
 .peek b{display:block;font:500 16px/1.3 Inter,sans-serif;letter-spacing:-.01em}
 .peek span.t{display:block;font-size:13px;color:var(--muted);line-height:1.5}
 
-/* signed in: the tools */
-.section-title{display:none}
-.tool-grid{display:grid;grid-template-columns:repeat(6,minmax(0,184px));gap:8px}
-body:has(#signin.hidden) main{max-width:1280px}   /* signed in: room for six cards in a row */
-.tool{display:grid;grid-template-columns:auto 1fr;grid-template-rows:auto auto auto;align-content:start;column-gap:6px;background:#fff;border-radius:11px;padding:8px 9px;box-shadow:0 14px 30px -22px rgba(50,40,140,.4),0 1px 3px rgba(20,20,40,.05)}
-.tool .icon{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--lav)}
-.tool .icon svg{width:11px;height:11px;stroke:#111114;stroke-width:1.8}
+/* signed in: the apps page, laid out like a data hub: a navy band with the numbers, a light spotlight strip,
+   then the apps as a list of cards beside a sidebar. The screenshot carousel stays on the landing page only. */
+.band,.strip{display:none}
+body.apps{height:auto;min-height:100vh;background:#fff;color:#022539}
+body.apps main{max-width:1180px;padding:0 40px 28px}
+body.apps .title-row,body.apps .hero,body.apps .showcase{display:none!important}
+body.apps .band,body.apps .strip{display:block}
+.band{color:#fff;background:
+  repeating-conic-gradient(from 0deg at 80% 70%,rgba(255,255,255,.09) 0 .35deg,transparent .35deg 10deg),
+  linear-gradient(120deg,#073452,#0b3e60 60%,#0a4a6e)}
+.band-in{max-width:1180px;margin:0 auto;padding:18px 40px 16px;display:flex;align-items:center;justify-content:space-between;gap:32px}
+.band h2{font:700 clamp(22px,2.2vw,27px)/1.1 "Work Sans",Inter,sans-serif;letter-spacing:-.02em;margin:0 0 6px}
+.band p{margin:0;max-width:40em;font-size:13.5px;line-height:1.45;color:#dce9f3}
+/* the privacy card: the padlock and "Private by design"; a click on either opens the full statement */
+.band .private{width:fit-content;max-width:46em;margin-top:8px;font-size:12.5px;color:#fff;background:rgba(255,255,255,.1);border-radius:8px}
+.band .private summary{display:flex;align-items:center;gap:8px;padding:5px 12px;cursor:pointer;list-style:none;border-radius:8px}
+.band .private summary::-webkit-details-marker{display:none}
+.band .private summary:hover{background:rgba(255,255,255,.08)}
+.band .private summary:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.band .private summary::after{content:"";width:6px;height:6px;margin:0 2px 2px 2px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .2s}
+.band .private[open] summary::after{margin-bottom:-2px;transform:rotate(-135deg)}
+.band .private svg{flex:none;width:15px;height:15px;fill:none;stroke:#fff;stroke-width:1.6}
+.band .private b{font-weight:700}
+.band .private p{margin:0;padding:0 12px 7px 35px;font-size:12.5px;color:#fff}
+.band-side{flex:none;text-align:center;font:600 12px/1.35 Inter,sans-serif}
+.band-side p{font-size:12px;color:#fff;margin-bottom:8px;white-space:nowrap}
+.pill{display:inline-flex;align-items:center;justify-content:center;gap:8px;font:700 12px/1 Inter,sans-serif;color:#fff;background:#0096d6;border:0;border-radius:999px;padding:7px 16px;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background .15s}
+.pill:hover{background:#007fb8;color:#fff}
+.pill .play{width:0;height:0;border-left:8px solid currentColor;border-top:5px solid transparent;border-bottom:5px solid transparent}
+.strip{background:#eef3f0 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26'%3E%3Cpath d='M13 9v8M9 13h8' stroke='%23d3e0d8' stroke-width='1.2'/%3E%3C/svg%3E")}
+.strip-in{max-width:1180px;margin:0 auto;padding:12px 40px 14px;}
+.kicker{margin:0 0 5px!important;font:500 11px/1 "Work Sans",Inter,sans-serif!important;letter-spacing:.06em;text-transform:uppercase;color:#408463}
+.strip h3{margin:0 0 6px;font:600 16px/1.25 "Work Sans",Inter,sans-serif;letter-spacing:-.01em}
+.strip .where{margin:0 0 2px;font-weight:700;font-size:12.5px}
+.strip p{margin:0;font-size:13px;line-height:1.5}
+.strip a:not(.pill){color:#0096d6;font-weight:700}
+
+/* the list and the sidebar */
+.hub{display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:24px;align-items:start;padding-top:14px}
+.hub-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid #e6e8ea}
+.count{margin:0;font:400 17px/1.2 "Work Sans",Inter,sans-serif;letter-spacing:-.01em}
+.count b{font-weight:700}
+.side{position:sticky;top:12px;background:#f2f3f4;padding:12px 12px 14px}
+.side h4{margin:0 0 8px;font:700 12.5px/1.3 Inter,sans-serif}
+.side input{max-width:none;border-radius:8px;border:1px solid #c9cdd1;padding:5px 10px;font-size:12.5px}
+.side input:focus{border-color:#0096d6;box-shadow:0 0 0 3px rgba(0,150,214,.18)}
+/* one dropdown per type of app; open, it lists that type's apps */
+.cat{margin-top:6px;background:#fff;border-radius:8px;box-shadow:0 1px 2px rgba(2,37,57,.07)}
+.cat summary{display:flex;align-items:center;gap:8px;padding:6px 10px;font:700 12px/1.25 Inter,sans-serif;color:#022539;cursor:pointer;list-style:none;border-radius:8px}
+.cat summary::-webkit-details-marker{display:none}
+.cat summary:hover{background:#e9f6fc}
+.cat summary:focus-visible{outline:2px solid #0096d6;outline-offset:1px}
+.cat summary > span:first-child{flex:1}
+.cat summary .n{min-width:18px;padding:2px 5px;font-size:10.5px;text-align:center;color:#022539;background:#eef0f2;border-radius:999px}
+.cat summary .n:empty{display:none}
+.cat summary::after{content:"";flex:none;width:7px;height:7px;margin:0 4px 3px 0;border:solid #022539;border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .2s}
+.cat[open] summary::after{margin:3px 4px 0 0;transform:rotate(-135deg)}
+.cat.empty summary{color:#7a8790}
+.cat.empty summary::after{border-color:#9aa5ad}
+.cat-list{padding:0 6px 6px}
+.cat .soon{margin:2px 6px 4px;font-size:11.5px;color:#7a8790}
+.jump{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;margin-top:2px;padding:5px 8px;font:500 12px/1.25 Inter,sans-serif;text-align:left;color:#022539;background:none;border:0;border-radius:6px;cursor:pointer}
+.jump:hover{background:#e9f6fc}
+.jump::after{content:"";flex:none;width:6px;height:6px;margin-right:4px;border:solid #0096d6;border-width:2px 2px 0 0;transform:rotate(45deg)}
+.side-foot{display:flex;justify-content:flex-end;margin-top:10px}
+.pill-o{font:700 11px/1 Inter,sans-serif;color:#0096d6;background:#fff;border:1.5px solid #0096d6;border-radius:999px;padding:6px 14px;cursor:pointer}
+.pill-o:hover{background:#e9f6fc}
+.none{margin:8px 0 0;font-size:14px;color:#55606a}
+
+/* each app: a coloured bar on the left, a grey title strip with RUN, then the description */
+.tool-grid{display:flex;flex-direction:column;gap:12px}
+.tool{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;background:#fff;border-left:5px solid var(--c);scroll-margin-top:12px;
+  box-shadow:0 8px 22px -10px rgba(2,37,57,.35),0 1px 3px rgba(2,37,57,.08)}
+.tool::before{content:"";grid-row:1;grid-column:1/-1;background:#f3f4f5}
+.tool:nth-child(1){--c:#4285f4}.tool:nth-child(2){--c:#ea4335}.tool:nth-child(3){--c:#34a853}
+.tool:nth-child(4){--c:#fbbc05}.tool:nth-child(5){--c:#a142f4}.tool:nth-child(6){--c:#00a3a3}
+.tool .icon{grid-row:1;grid-column:1;align-self:center;display:grid;place-items:center;width:24px;height:24px;margin:7px 0 7px 14px;border-radius:50%;background:var(--c)}
+.tool .icon svg{width:13px;height:13px;stroke:#fff;stroke-width:2}
+.tool:nth-child(4) .icon svg{stroke:#202124}
 .tool .info{display:contents}
-.tool h3{align-self:center;margin:0;white-space:nowrap;font:500 11px/1.2 Inter,sans-serif;letter-spacing:-.015em}
-/* two lines of the description; "…more" opens the whole text */
-.tool .muted{grid-column:1/-1;margin-top:5px;font-size:10.5px;line-height:1.35;height:2.7em;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
-.tool-actions{grid-column:1/-1;display:flex;align-items:center;gap:5px;margin-top:6px}
-/* every RUN button is the same small size, also while it says STOP */
-.tool-actions .run{flex:none;width:52px;height:17px;padding:0;font-size:9px;line-height:15px;white-space:nowrap}
-.tool-actions .more-btn{width:17px;height:17px;font-size:9px}
-.about-btn{margin-left:auto;font:500 10px/17px Inter,sans-serif;color:#4a3ad6;background:none;border:0;padding:0 1px;cursor:pointer;white-space:nowrap}
-.about-btn:hover{text-decoration:underline}
-#about{width:min(380px,calc(100vw - 32px));padding:16px 18px 18px;border:0;border-radius:16px;color:#111;background:#fff;box-shadow:0 30px 70px -20px rgba(30,20,90,.55)}
-#about::backdrop{background:rgba(20,16,50,.35)}
-#about .about-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
-#about h2{margin:0;font:600 15px/1.3 Inter,sans-serif}
-#about p{margin:8px 0 0;font-size:13px;line-height:1.55;color:var(--muted)}
-/* each app's icon in its own bright colour: blue, red, green, yellow, purple, teal */
-.tool:nth-child(1) .icon{background:#4285f4}.tool:nth-child(2) .icon{background:#ea4335}
-.tool:nth-child(3) .icon{background:#34a853}.tool:nth-child(4) .icon{background:#fbbc05}
-.tool:nth-child(5) .icon{background:#a142f4}.tool:nth-child(6) .icon{background:#00a3a3}
-.tool .icon svg{stroke:#fff}.tool:nth-child(4) .icon svg{stroke:#202124}
-/* RUN buttons in Stanford red with white text; the cards stay white */
-.tool .run{background:#8c1515;color:#fff;border-color:#8c1515;font-weight:600}
+.tool h3{grid-row:1;grid-column:2;align-self:center;margin:0 10px;font:600 15px/1.2 "Work Sans",Inter,sans-serif;letter-spacing:-.015em;color:#022539}
+.tool-actions{grid-row:1;grid-column:3;align-self:center;display:flex;align-items:center;gap:6px;margin-right:12px}
+.tool .meta{grid-row:2;grid-column:1/-1;margin:8px 16px 0;font-weight:700;font-size:12px}
+.tool .muted{grid-row:3;grid-column:1/-1;margin:1px 16px 10px;font-size:13px;line-height:1.45;color:#2c3d49}
+/* RUN buttons in Stanford red with white text, the same size also while they say STOP */
+.tool .run{width:60px;padding:5px 0;font:700 10.5px/1 Inter,sans-serif;letter-spacing:.04em;background:#8c1515;color:#fff;border-color:#8c1515}
 .tool .run:hover{background:#a51c1c;border-color:#a51c1c}
-.tool .run.stop{background:#ebe9f6;color:#111;border-color:#ebe9f6}
-.tool{position:relative}   /* the menu opens inside its own card, so it never leaves the window */
-.more-btn{display:grid;place-items:center;width:36px;height:36px;padding:0;font:600 15px/1 Inter,sans-serif;color:#55555f;background:#ebe9f6;border:0;border-radius:50%;cursor:pointer}
-.more-btn:hover,.more-btn[aria-expanded="true"]{background:#dedbf0;color:#111}
-.more-menu{position:absolute;left:6px;bottom:29px;z-index:5;min-width:170px;padding:4px;background:#fff;border-radius:12px;box-shadow:0 20px 44px -10px rgba(30,20,90,.35)}
+.tool .run.stop{background:#e6e8ea;color:#022539;border-color:#e6e8ea}
+.more{position:relative}
+.more-btn{display:grid;place-items:center;width:22px;height:22px;padding:0;font:700 11px/1 Inter,sans-serif;color:#0096d6;background:#fff;border:1.5px solid #0096d6;border-radius:50%;cursor:pointer}
+.more-btn:hover,.more-btn[aria-expanded="true"]{background:#e9f6fc}
+.more-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:5;min-width:190px;padding:4px;background:#fff;border-radius:12px;box-shadow:0 20px 44px -10px rgba(2,37,57,.4)}
+.tool:has(.more-menu:not(.hidden)){z-index:6}
 .more-item{display:block;width:100%;padding:9px 12px;font:inherit;font-size:13px;text-align:left;white-space:nowrap;color:#111;background:none;border:0;border-radius:8px;cursor:pointer}
-.more-item:hover,.more-item:focus-visible{background:var(--lav);outline:none}
+.more-item:hover,.more-item:focus-visible{background:#e9f6fc;outline:none}
+.tool.flash{animation:flash 1.2s ease}
+@keyframes flash{0%,40%{box-shadow:0 0 0 3px #0096d6,0 8px 22px -10px rgba(2,37,57,.35)}}
+/* the cards slide up into place as they scroll into view */
+.reveal .tool{opacity:0;transform:translateY(48px);transition:opacity .6s ease,transform .7s cubic-bezier(.2,.8,.2,1)}
+.reveal .tool.in{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){.reveal .tool{opacity:1;transform:none;transition:none}.tool.flash{animation:none}}
+
+body.apps footer{display:flex;justify-content:space-between;gap:16px;max-width:none;margin:0;padding:12px max(40px,calc((100% - 1100px) / 2));font-size:12px;color:#b9cfdf;background:#073452}
+body.apps footer a{color:#fff;margin-left:20px}
+
+/* the colour choice in the band: two dots, Blue (above) or Red (below); remembered in this browser */
+.colours{display:flex;align-items:center;justify-content:center;gap:7px;margin-top:10px;font:500 11px/1 Inter,sans-serif;color:rgba(255,255,255,.75)}
+.colours button{width:16px;height:16px;padding:0;border:2px solid rgba(255,255,255,.55);border-radius:50%;cursor:pointer}
+.colours button[data-colour=blue]{background:#0096d6}
+.colours button[data-colour=red]{background:#b3261e}
+.colours button[aria-pressed=true]{border-color:#fff;box-shadow:0 0 0 2px rgba(255,255,255,.35)}
+.colours button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+/* Red: Stanford red band and buttons, warm greys instead of blue-greens */
+body.apps.red{color:#2a1515}
+.red .band{background:
+  repeating-conic-gradient(from 0deg at 80% 70%,rgba(255,255,255,.08) 0 .35deg,transparent .35deg 10deg),
+  linear-gradient(120deg,#5c0c0c,#7a1212 60%,#8c1515)}
+.red .band p{color:#f3dcdc}
+.red .band .pill{background:#fff;color:#8c1515}
+.red .band .pill:hover{background:#fbeceb;color:#8c1515}
+.red .pill{background:#b3261e}
+.red .pill:hover{background:#8c1515}
+.red .strip{background:#f6f1ef url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26'%3E%3Cpath d='M13 9v8M9 13h8' stroke='%23e6d9d5' stroke-width='1.2'/%3E%3C/svg%3E")}
+.red .kicker{color:#8c1515}
+.red .strip a:not(.pill){color:#b3261e}
+.red .side{background:#f5f2f1}
+.red .side input:focus{border-color:#b3261e;box-shadow:0 0 0 3px rgba(179,38,30,.18)}
+.red .jump,.red .cat summary,.red .cat summary .n{color:#2a1515}
+.red .cat summary::after{border-color:#2a1515}
+.red .jump::after{border-color:#b3261e}
+.red .cat summary:hover{background:#fbeceb}
+.red .cat summary .n{background:#f3ecea}
+.red .cat summary:focus-visible{outline-color:#b3261e}
+.red .jump:hover,.red .pill-o:hover,.red .more-btn:hover,.red .more-btn[aria-expanded="true"],.red .more-item:hover,.red .more-item:focus-visible{background:#fbeceb}
+.red .pill-o,.red .more-btn{color:#b3261e;border-color:#b3261e}
+.red .tool h3{color:#2a1515}
+.red .tool .muted{color:#4a3535}
+.red .tool .run.stop{color:#2a1515}
+.red .tool.flash{animation-name:flash-red}
+@keyframes flash-red{0%,40%{box-shadow:0 0 0 3px #b3261e,0 8px 22px -10px rgba(60,10,10,.35)}}
+body.apps.red footer{background:#4a0b0b;color:#e3c3c3}
+
+
+@media (max-width:900px){
+  body.apps main{padding:0 16px 32px}
+  .band-in{display:block;padding:14px 16px 14px}
+  .band-side{width:auto;text-align:left;margin-top:10px}
+  .band-side p{display:none}
+  .colours{justify-content:flex-start}
+  .strip-in{padding:10px 16px 12px}
+  .hub{grid-template-columns:1fr;gap:0;padding-top:18px}
+  .side{position:static;order:-1;margin-bottom:18px;padding:12px}
+  .side h4,.side #jumps,.side-foot{display:none}
+  body.apps footer{padding:18px 16px}
+}
 
 footer{max-width:1080px;margin:0 auto;padding:0 40px 10px;font-size:12px;color:var(--faint)}
 
@@ -247,24 +365,7 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
 /* short windows: drop the intro line so the screenshots keep their room */
 @media (max-height:660px){main{padding-top:20px}.title-row{margin-bottom:8px}.display{font-size:clamp(26px,3vw,36px)}}
 @media (max-height:460px){.lede{display:none}}
-/* narrower windows: two rows of three cards */
-@media (min-width:901px) and (max-width:1239px){.tool-grid{grid-template-columns:repeat(3,minmax(0,230px))}}
-@media (max-width:360px){.tool-grid .tool{gap:8px}.tool-grid .tool-actions .run{width:48px}}
-/* small windows: compact rows instead of cards */
 @media (max-width:900px){
-  .tool-grid{grid-template-columns:1fr;gap:6px}
-  .tool{display:flex;flex-direction:row;align-items:center;gap:12px;padding:6px 14px;border-radius:14px}
-  .tool .icon{width:28px;height:28px;margin:0;flex:none}
-  .tool .icon svg{width:15px;height:15px}
-  .tool .info{display:block;flex:1;min-width:0}
-  .tool h3{font-size:clamp(10px,calc((100vw - 212px) / 12.5),15px);margin:0}   /* the longest name stays on one line */
-  .tool .muted{display:none}
-  .tool-actions{margin:0}
-  .tool-actions .run{width:52px;height:21px;font-size:10px;line-height:19px}
-  .more-btn,.tool-actions .more-btn{width:21px;height:21px}
-  .about-btn{display:none}   /* the rows show no description */
-  .more-menu{left:auto;right:8px;bottom:auto;top:calc(100% - 4px)}
-  .tool:has(.more-menu:not(.hidden)){z-index:6}
   .lede{font-size:15px;margin-bottom:14px}
   .title-row{margin-bottom:14px}
   .display{font-size:26px}
@@ -282,9 +383,37 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
   <button class="hidden" id="signout">Sign out</button>
 </header>
 
+<!-- signed in: the apps page's navy band and its spotlight strip -->
+<section class="band" aria-labelledby="bandTitle">
+  <div class="band-in">
+    <div>
+      <h2 id="bandTitle">My Tools</h2>
+      <p>A collection of tools to keep your computer healthy and secure. Everything runs on your PC, and your scan results stay there.</p>
+      <!-- wording rule: say results stay on the PC, never "nothing leaves it" (some tools look up the public IP or download threat lists) -->
+      <details class="private"><summary><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg><b>Private by design</b></summary>
+        <p>Every tool runs locally on your computer. Scan results, logs and settings are stored only on your PC and are never uploaded to Nesiam.com or shared with anyone.</p></details>
+    </div>
+    <div class="band-side">
+      <p>New here? See how to start an app.</p>
+      <button type="button" class="pill" data-howto aria-haspopup="dialog">How to run it <span class="play" aria-hidden="true"></span></button>
+      <div class="colours" role="group" aria-label="Page color">Color <button type="button" data-colour="blue" aria-label="Blue" title="Blue"></button><button type="button" data-colour="red" aria-label="Red" title="Red"></button></div>
+    </div>
+  </div>
+</section>
+<section class="strip" aria-label="App spotlight">
+  <div class="strip-in">
+    <div>
+      <p class="kicker">App spotlight</p>
+      <h3>My Security: what to fix first, in plain words</h3>
+      <p class="where">MySecurity.exe · Windows</p>
+      <p>Checks this PC for open ports, malware signs, missing patches and live threats. Autopilot gives it a security score and puts the fixes in order. <a href="#" data-jump="1">Go to My Security</a></p>
+    </div>
+  </div>
+</section>
+
 <main>
   <div class="title-row">
-    <h2 class="display">IT Toolset</h2>
+    <h2 class="display">My Tools</h2>
     <button type="button" class="howto-btn" id="howtoBtn" aria-haspopup="dialog">How to run it</button>
   </div>
   <div class="rule" aria-hidden="true"></div>
@@ -315,8 +444,10 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
   </section>
 
   <!-- tools (shown after sign-in) -->
-  <section id="tools" class="hidden" style="margin-top:0">
-    <h2 class="section-title">Your tools</h2>
+  <section id="tools" class="hidden">
+    <div class="hub">
+    <div class="list">
+    <div class="hub-head"><h2 class="count" id="count" aria-live="polite">Displaying <b>6</b> apps</h2></div>
     <div class="tool-grid">
     <div class="tool">
       <div class="icon" aria-hidden="true">
@@ -451,6 +582,16 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
       </div>
     </div>
     </div>
+    <p class="none hidden" id="noMatch">No app matches your search.</p>
+    </div>
+    <!-- the sidebar: search the apps, or jump to one -->
+    <aside class="side" aria-label="Find an app">
+      <h4>Find an app</h4>
+      <input type="search" id="appSearch" placeholder="Search" aria-label="Search the apps" autocomplete="off">
+      <div id="jumps"></div>
+      <div class="side-foot"><button type="button" class="pill-o" id="appReset">Reset</button></div>
+    </aside>
+    </div>
   </section>
 </main>
 
@@ -473,26 +614,28 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
   <div class="dots" id="dots"><button type="button" data-d="0" aria-label="Screenshot 1"></button><button type="button" data-d="1" aria-label="Screenshot 2"></button><button type="button" data-d="2" aria-label="Screenshot 3"></button><button type="button" data-d="3" aria-label="Screenshot 4"></button><button type="button" data-d="4" aria-label="Screenshot 5"></button><button type="button" data-d="5" aria-label="Screenshot 6"></button><button type="button" data-d="6" aria-label="Screenshot 7"></button><button type="button" data-d="7" aria-label="Screenshot 8"></button><button type="button" data-d="8" aria-label="Screenshot 9"></button><button type="button" data-d="9" aria-label="Screenshot 10"></button><button type="button" data-d="10" aria-label="Screenshot 11"></button></div>
 </div>
 
-<!-- the full description of a tool, opened by "…more" on its card -->
-<dialog id="about" aria-labelledby="aboutTitle">
-  <div class="about-head"><h2 id="aboutTitle"></h2><button type="button" class="pop-x" id="aboutClose" aria-label="Close">&times;</button></div>
-  <p id="aboutText"></p>
-</dialog>
-
 <dialog id="zoom" aria-label="Enlarged screenshot">
   <img id="zoomImg" alt="">
   <div class="cap"><b id="zoomApp"></b><small id="zoomNote"></small><button type="button" class="zx" id="zoomClose" aria-label="Close">×</button></div>
 </dialog>
 
+<!-- hidden: Ctrl+Shift+K opens this box; the right phrase opens the apps page without the email code -->
+<dialog id="unlock" aria-label="Enter phrase">
+  <form method="dialog" id="unlockForm">
+    <input type="password" id="unlockPhrase" autocomplete="off" spellcheck="false" aria-label="Phrase" placeholder="Phrase">
+    <p id="unlockErr" class="hidden">That's not it.</p>
+  </form>
+</dialog>
+
 <!-- the how-to video: nothing of it is downloaded until the button is clicked -->
 <dialog id="howto" aria-labelledby="howtoTitle">
   <div class="howto-head"><span id="howtoTitle">How to run it</span><button type="button" id="howtoClose" aria-label="Close">&times;</button></div>
-  <video id="howtoVideo" src="how-to-run.mp4?v=2" poster="how-to-run.jpg" width="1280" height="720" controls muted playsinline preload="none"
+  <video id="howtoVideo" src="how-to-run.mp4?v=4" poster="how-to-run.jpg" width="1280" height="720" controls muted playsinline preload="none"
     aria-label="How to run a tool: click RUN, download the app, open it, allow it, and it opens in your browser. The next time, click RUN and Open.">
     Your browser can't play this video. <a href="how-to-run.mp4">Download it</a>.</video>
 </dialog>
 
-<footer>Nesiam.com</footer>
+<footer><span>Nesiam.com</span><span><a href="privacy.html">Privacy</a><a href="issues.html">Report a problem</a></span></footer>
 
 <!-- shown while the browser asks to open the app; closes by itself once the app is seen running -->
 <dialog id="launch" aria-labelledby="launchTitle">
@@ -574,6 +717,7 @@ const store = {
 function show(user) {
   $('#signin').classList.toggle('hidden', !!user);
   $('#tools').classList.toggle('hidden', !user);
+  document.body.classList.toggle('apps', !!user);   // signed in: the apps page layout, without the screenshot carousel
   $('#who').classList.toggle('hidden', !user);
   $('#signout').classList.toggle('hidden', !user);
   $('#who').textContent = user ? `Signed in as ${user}` : '';
@@ -755,18 +899,81 @@ for (const t of TOOLS) {
 // the logo refreshes the page (also when the address ends in #something, where a plain link would only scroll)
 $('#logoHome').addEventListener('click', e => { e.preventDefault(); location.reload(); });
 
-// "…more": the card shows two lines of the description, the popup all of it
-for (const card of document.querySelectorAll('.tool')) {
-  const name = card.querySelector('h3').textContent, b = document.createElement('button');
-  b.type = 'button'; b.className = 'about-btn'; b.textContent = '…more'; b.setAttribute('aria-label', `More about ${name}`);
-  b.onclick = () => { $('#aboutTitle').textContent = name; $('#aboutText').textContent = card.querySelector('.muted').textContent; $('#about').showModal(); };
-  card.querySelector('.tool-actions').append(b);
+// The apps page: each card gets a line naming its file, the sidebar one dropdown per type of app listing the apps of that type
+// (click one to jump to its card), and the search box filters them.
+// The types, in sidebar order, and each app's types (an app can have several). A new type or app: add it here.
+const TYPES = ['Security', 'Hardware', 'Active Directory', 'Azure + O365', 'Linux', 'Virtualization'];
+const APP_TYPES = {
+  'My Connections': ['Security'],
+  'My Security': ['Security'],
+  'My Network': ['Security', 'Hardware'],
+  'My Disk': ['Hardware'],
+  'My Active Directory Traffic': ['Active Directory', 'Security'],
+  'My DHCP': ['Active Directory', 'Security']
+};
+const jumpTo = t => {
+  t.row.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth', block: 'start'});
+  t.row.classList.remove('flash'); void t.row.offsetWidth; t.row.classList.add('flash');
+};
+for (const t of TOOLS) {
+  const meta = document.createElement('div');
+  meta.className = 'meta'; meta.textContent = `${t.exe} · Windows`;
+  t.row.querySelector('.info').append(meta);
+  t.types = APP_TYPES[t.name] || [];
+  t.jumps = [];
 }
-$('#aboutClose').onclick = () => $('#about').close();
-$('#about').addEventListener('click', e => {   // a click outside the box closes it
-  const r = $('#about').getBoundingClientRect();
-  if (e.target === $('#about') && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) $('#about').close();
-});
+for (const type of TYPES) {
+  const apps = TOOLS.filter(t => t.types.includes(type));
+  const box = document.createElement('details'), head = document.createElement('summary'), list = document.createElement('div');
+  box.className = 'cat'; list.className = 'cat-list';
+  head.innerHTML = '<span></span><span class="n"></span>';
+  head.firstChild.textContent = type;
+  head.lastChild.textContent = apps.length || '';
+  if (!apps.length) { box.classList.add('empty'); list.innerHTML = '<p class="soon">Coming soon</p>'; }
+  for (const t of apps) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'jump'; b.textContent = t.name;
+    b.onclick = () => jumpTo(t);
+    t.jumps.push(b); list.append(b);
+  }
+  box.append(head, list);
+  $('#jumps').append(box);
+}
+document.addEventListener('click', e => { const a = e.target.closest('[data-jump]'); if (a) { e.preventDefault(); jumpTo(TOOLS[+a.dataset.jump]); } });
+const filterApps = () => {
+  const q = $('#appSearch').value.trim().toLowerCase();
+  let shown = 0;
+  for (const t of TOOLS) {
+    const hit = !q || t.row.querySelector('.info').textContent.toLowerCase().includes(q);
+    t.row.classList.toggle('hidden', !hit); for (const b of t.jumps) b.classList.toggle('hidden', !hit);
+    if (hit) shown++;
+  }
+  $('#count').innerHTML = shown === TOOLS.length ? `Displaying <b>${shown}</b> apps` : `Displaying <b>${shown}</b> ${shown === 1 ? 'app' : 'apps'} out of <b>${TOOLS.length}</b>`;
+  $('#noMatch').classList.toggle('hidden', shown > 0);
+};
+$('#appSearch').addEventListener('input', filterApps);
+$('#appReset').onclick = () => { $('#appSearch').value = ''; filterApps(); };
+// the page colour, Blue or Red, remembered in this browser
+const setColour = c => {
+  document.body.classList.toggle('red', c === 'red');
+  for (const b of document.querySelectorAll('[data-colour]')) b.setAttribute('aria-pressed', String(b.dataset.colour === c));
+};
+for (const b of document.querySelectorAll('[data-colour]')) b.onclick = () => { setColour(b.dataset.colour); try { localStorage.setItem('page-colour', b.dataset.colour); } catch (e) {} };
+setColour((() => { try { return localStorage.getItem('page-colour') || 'blue'; } catch (e) { return 'blue'; } })());
+// the cards slide up into place as they scroll into view, a few at a time
+if ('IntersectionObserver' in window) {
+  $('.tool-grid').classList.add('reveal');
+  const seen = new IntersectionObserver(entries => {
+    let k = 0;
+    for (const e of entries) if (e.isIntersecting) {
+      e.target.style.transitionDelay = `${k++ * 90}ms`;
+      e.target.classList.add('in');
+      seen.unobserve(e.target);
+      setTimeout(() => { e.target.style.transitionDelay = ''; }, 1500);   // so RUN and hover don't wait later
+    }
+  }, {rootMargin: '0px 0px -8% 0px'});
+  for (const t of TOOLS) seen.observe(t.row);
+}
 
 const closeMenus = () => document.querySelectorAll('.more-menu').forEach(m => { m.classList.add('hidden'); m.previousElementSibling.setAttribute('aria-expanded', 'false'); });
 document.addEventListener('click', e => {
@@ -778,14 +985,40 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenus(); });
 
 // "How to run it": the video, from the start, in a popup; closing it (button, Escape or a click outside) stops it
-$('#howtoBtn').onclick = () => { const film = $('#howtoVideo'); $('#howto').showModal(); film.currentTime = 0; film.play().catch(() => {}); };
+const playHowto = () => { const film = $('#howtoVideo'); $('#howto').showModal(); film.currentTime = 0; film.play().catch(() => {}); };
+for (const b of document.querySelectorAll('#howtoBtn,[data-howto]')) b.onclick = playHowto;
 $('#howtoClose').onclick = () => $('#howto').close();
 $('#howto').addEventListener('click', e => { if (e.target === $('#howto')) $('#howto').close(); });
 $('#howto').addEventListener('close', () => $('#howtoVideo').pause());
 
 const watchKnown = () => { if (isWindows) for (const t of TOOLS) if (setup.done(t)) watchApp(t); };
+// Previewing on this PC (localhost): the sign-in server only answers nesiam.com, so open the apps page straight away
+// as the made-up user "you". Add ?landing to see the landing page instead. Never happens on nesiam.com.
+if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && !store.get() && !new URLSearchParams(location.search).has('landing')) store.set('you');
 show(store.get());
 if (store.get()) watchKnown();
+
+// Hidden way in when the email code doesn't arrive: Ctrl+Shift+K, then the phrase. The page keeps only the phrase's SHA-256
+// fingerprint, never the phrase. Like the email sign-in it only changes what the page shows: the tools are public downloads.
+// To change the phrase, make its fingerprint in PowerShell with this line and put it below:
+//   $p = Read-Host 'Phrase'; -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($p)) | % { $_.ToString('x2') })
+const UNLOCK_SHA256 = '6059555c27588c54e992c88eda655d05e86bf315c6b21951997d9d702ed9cbcb';
+const sha256 = async text => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map(b => b.toString(16).padStart(2, '0')).join('');
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') || store.get() || document.querySelector('dialog[open]')) return;
+  e.preventDefault();
+  $('#unlockPhrase').value = ''; $('#unlockErr').classList.add('hidden');
+  $('#unlock').showModal();
+});
+$('#unlockForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const ok = window.crypto && crypto.subtle && await sha256($('#unlockPhrase').value) === UNLOCK_SHA256;
+  $('#unlockPhrase').value = '';
+  if (!ok) { $('#unlockErr').classList.remove('hidden'); return; }
+  $('#unlock').close();
+  store.set('you'); show('you'); watchKnown();
+});
+$('#unlock').addEventListener('click', e => { if (e.target === $('#unlock')) $('#unlock').close(); });   // a click outside closes it
 </script>
 <script>
 // The ring: click a side screenshot (or an arrow, a dot, or the left/right keys) to rotate it to the front.

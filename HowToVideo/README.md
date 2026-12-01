@@ -26,6 +26,7 @@ py build.py --publish
 | `stills.py` | Single moments as pictures, to check a change quickly |
 | `cdp.py` | Drives headless Edge |
 
+- The video opens on the apps page: Hardware is opened in the sidebar and My Network clicked (`INTRO_*` in `anim.html`, pictures `home`, `home-cat`, `site-flash`), then the run-it steps follow, timed as if the opening weren't there (`IN`, `D`).
 - After the website's layout changes, check with `stills.py` that the pointer and red rings still sit on the buttons. Their positions are in `AT` and `SIZE` in `anim.html`; `sitepics.py` prints where the website's buttons are.
 - The download box, folder window, Windows warnings and browser question are drawn in `anim.html`.
 - Only made-up data may appear: user "you", demo devices.

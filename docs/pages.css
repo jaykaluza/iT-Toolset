@@ -1,0 +1,52 @@
+/* The small text pages (Privacy, Report a problem): the same look as the apps page, in Blue or Red as chosen there.
+   Compact type and spacing so they need little scrolling. */
+*{box-sizing:border-box}
+body{margin:0;color:#022539;background:#fff;font:400 13.5px/1.5 Inter,-apple-system,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased;display:flex;flex-direction:column;min-height:100vh}
+a{color:#0096d6;font-weight:600;text-underline-offset:2px}
+
+/* the nesiam.com header, exactly as on the main page */
+header{background:#0b0c12;color:#f4f4f8;padding:7px 16px;display:flex;align-items:center}
+header h1{font:600 17.3px/1.2 -apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;letter-spacing:-.025em;margin:0;color:#fff;isolation:isolate}
+header h1 .lt{display:inline-block;position:relative}
+header h1 .gap{color:transparent;margin:0 .02em}
+header h1 i{position:absolute;left:50%;width:.26em;height:.26em;margin-left:-.13em;border-radius:50%;box-shadow:0 1px 2px rgba(0,0,0,.6)}
+header h1 .blue{top:.16em;background:radial-gradient(circle at 32% 28%,#fff 0,#6fc3ff 10%,#0090ff 42%,#0060ff 100%)}
+header h1 .green{top:.77em;background:radial-gradient(circle at 32% 28%,#fff 0,#7dffa8 10%,#00ff55 42%,#00d13f 100%)}
+header h1 .red{top:.75em;left:-.037em;z-index:-1;background:radial-gradient(circle at 32% 28%,#fff 0,#ff8a80 10%,#ff1400 42%,#f00000 100%)}
+header h1 a{color:inherit;font:inherit;text-decoration:none}
+header .back{margin-left:auto;font:500 11px/1 Inter,sans-serif;color:#111;background:#fff;border-radius:999px;padding:4px 12px;text-decoration:none}
+
+/* the title band */
+.band{color:#fff;background:repeating-conic-gradient(from 0deg at 80% 70%,rgba(255,255,255,.09) 0 .35deg,transparent .35deg 10deg),linear-gradient(120deg,#073452,#0b3e60 60%,#0a4a6e)}
+.band div{max-width:980px;margin:0 auto;padding:14px 32px 12px}
+.band h2{margin:0;font:700 24px/1.15 "Work Sans",Inter,sans-serif;letter-spacing:-.02em}
+.band p{margin:3px 0 0;font-size:12.5px;color:#dce9f3}
+
+main{flex:1;width:100%;max-width:980px;margin:0 auto;padding:14px 32px 20px}
+main p{margin:0 0 8px}
+.intro{font-size:14px;margin-bottom:12px}
+/* wide windows: the sections side by side in two columns */
+.sections{columns:2 380px;column-gap:36px}
+section{break-inside:avoid;margin-bottom:12px}
+section h3{margin:0 0 3px;font:600 15px/1.3 "Work Sans",Inter,sans-serif;letter-spacing:-.01em}
+section ul{margin:0 0 6px;padding-left:18px}
+section li{margin:0 0 3px}
+.btn{display:inline-block;margin:4px 0 10px;padding:7px 18px;font:700 12.5px/1 Inter,sans-serif;color:#fff;background:#0096d6;border-radius:999px;text-decoration:none}
+.btn:hover{background:#007fb8}
+.note{font-size:12.5px;color:#4a5a66}
+
+footer{padding:10px 32px;font-size:12px;color:#b9cfdf;background:#073452}
+footer a{color:#fff;margin-left:16px}
+
+/* Red, when chosen on the apps page */
+.red body{color:#2a1515}
+.red a{color:#b3261e}
+.red .band{background:repeating-conic-gradient(from 0deg at 80% 70%,rgba(255,255,255,.08) 0 .35deg,transparent .35deg 10deg),linear-gradient(120deg,#5c0c0c,#7a1212 60%,#8c1515)}
+.red .band p{color:#f3dcdc}
+.red .btn{background:#b3261e;color:#fff}
+.red .btn:hover{background:#8c1515}
+.red .note{color:#5a4444}
+.red footer{background:#4a0b0b;color:#e3c3c3}
+.red footer a{color:#fff}
+
+@media (max-width:700px){.band div,main{padding-left:16px;padding-right:16px}footer{padding:10px 16px}}

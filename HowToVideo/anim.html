@@ -103,7 +103,7 @@ body{width:1280px;height:720px;overflow:hidden;font-family:"Segoe UI",system-ui,
   <div class="abtn" id="open">Open</div><div class="abtn" id="cancel">Cancel</div></div>
 
 <div class="layer full" id="title"><span class="logo"><span aria-hidden="true"><span class="lt">n<i class="red"></i></span>es<span class="lt">ı<i class="blue"></i></span>am<span class="lt gap">.<i class="green"></i></span>com</span></span>
-  <h2>How to run a tool</h2><p>The first time takes about a minute. After that, one click.</p></div>
+  <h2>How to find and run a tool</h2><p>The first time takes about a minute. After that, one click.</p></div>
 
 <div class="layer full" id="end"><span class="logo"><span aria-hidden="true"><span class="lt">n<i class="red"></i></span>es<span class="lt">ı<i class="blue"></i></span>am<span class="lt gap">.<i class="green"></i></span>com</span></span>
   <h2>That's it</h2><p>Click RUN on nesiam.com to start.<br>Close a tool with Exit in the app, or STOP on the website.</p></div>
@@ -118,24 +118,33 @@ const $ = id => document.getElementById(id);
 const clamp = v => Math.max(0, Math.min(1, v));
 const ease = v => v < .5 ? 4 * v * v * v : 1 - Math.pow(-2 * v + 2, 3) / 2;
 // where things are (video pixels)
-const AT = { run: [641, 254], download: [553, 248], file: [730, 231], more: [431, 264], anyway: [645, 490], yes: [530, 475], open: [688, 199] };
-const SIZE = { run: [72, 33], download: [186, 32], file: [492, 74], more: [96, 36], anyway: [164, 54], yes: [214, 56], open: [114, 48] };
-const LENGTH = 50.5;
+// (the website's are sitepics.py's boxes, centred, plus the browser's page corner at 90, 62)
+const AT = { cat: [1035, 484], jump: [1035, 513], run: [826, 93], download: [553, 248], file: [730, 231], more: [431, 264], anyway: [645, 490], yes: [530, 475], open: [688, 199] };
+const SIZE = { cat: [216, 38], jump: [204, 33], run: [72, 33], download: [186, 32], file: [492, 74], more: [96, 36], anyway: [164, 54], yes: [214, 56], open: [114, 48] };
+// The opening: find the tool in the sidebar (Hardware, then My Network). It runs from IN for D seconds; everything after it is
+// the run-it part below, whose times are counted as if the opening weren't there.
+const IN = 2.8, D = 6.6;
+const LENGTH = 50.5 + D;
+const INTRO_CAPS = [
+  [0, 3.4, '1', 'On <b>nesiam.com</b>, open a type of tool on the right, such as <b>Hardware</b>, or search by name'],
+  [3.4, 6.6, '2', 'Click a tool to jump to it']];
+const INTRO_PATH = [[0, [1000, 560]], [.8, [1000, 560]], [2, AT.cat], [3.6, AT.cat], [4.6, AT.jump], [6.6, AT.jump]];
+const INTRO_CLICKS = [[2.4, 'cat'], [5, 'jump']];
 // [from, to, step, caption]
 const CAPTIONS = [
-  [2.8, 6.4, '1', 'On <b>nesiam.com</b>, click <b>RUN</b> on the tool you want'],
-  [6.4, 12, '2', 'First time only: click <b>Download</b>. If the browser warns you, choose <b>Keep</b>'],
-  [12, 17, '3', 'Save it somewhere you\'ll keep, such as <b>Documents</b>, and <b>double-click</b> it there'],
-  [17, 22.8, '4', 'If Windows warns you, click <b>More info</b>, then <b>Run anyway</b>'],
-  [22.8, 26.4, '5', 'Click <b>Yes</b> to let the app start'],
-  [26.4, 31.4, '6', 'It opens in your browser. Asked to connect to apps on this device? Choose <b>Allow</b>'],
+  [2.8, 6.4, '3', 'Click <b>RUN</b> on the tool you want'],
+  [6.4, 12, '4', 'First time only: click <b>Download</b>. If the browser warns you, choose <b>Keep</b>'],
+  [12, 17, '5', 'Save it somewhere you\'ll keep, such as <b>Documents</b>, and <b>double-click</b> it there'],
+  [17, 22.8, '6', 'If Windows warns you, click <b>More info</b>, then <b>Run anyway</b>'],
+  [22.8, 26.4, '7', 'Click <b>Yes</b> to let the app start'],
+  [26.4, 31.4, '8', 'It opens in your browser. Asked to connect to apps on this device? Choose <b>Allow</b>'],
   [31.4, 34.6, '✓', 'Done. The website now shows <b>STOP</b> while the tool is running'],
   [34.6, 37.6, 'Next time', 'Just click <b>RUN</b>. No download needed'],
   [37.6, 41, 'Next time', 'When your browser asks, click <b>Open</b>'],
   [41, 43.6, 'Next time', 'Click <b>Yes</b>'],
   [43.6, 47, '✓', 'Your tool is open in the browser']];
 // pointer path: [time, place]; a click at each time in CLICKS
-const PATH = [[2.8, [1000, 560]], [3.6, [1000, 560]], [5.2, AT.run], [6.9, AT.run], [8.4, AT.download], [12.3, AT.download], [13.9, AT.file], [17.4, AT.file],
+const PATH = [[2.8, AT.jump], [3.6, AT.jump], [5.2, AT.run], [6.9, AT.run], [8.4, AT.download], [12.3, AT.download], [13.9, AT.file], [17.4, AT.file],
   [18.5, AT.more], [19.8, AT.more], [20.9, AT.anyway], [23, AT.anyway], [24.3, AT.yes], [27, AT.yes], [28.6, [1010, 520]], [34.6, [1000, 560]], [36, AT.run],
   [37.8, AT.run], [39.2, AT.open], [41.2, AT.open], [42.1, AT.yes], [44, AT.yes], [45.5, [1010, 520]]];
 const CLICKS = [[5.7, 'run'], [9.2, 'download'], [14.8, 'file'], [15.15, 'file'], [19.2, 'more'], [21.7, 'anyway'], [25.2, 'yes'], [36.5, 'run'], [39.8, 'open'], [42.6, 'yes']];
@@ -151,7 +160,9 @@ function show(id, on, t, from, pop) {
 }
 const between = (t, a, b) => t >= a && t < b;
 
-function seek(t) {
+function seek(T) {
+  if (T >= IN && T < IN + D) return intro(T - IN);
+  const t = T >= IN + D ? T - D : T;   // the run-it part, in its own times
   // the browser window and what is on its page
   show('browser', true);
   const appOn = between(t, 26.4, 31.4) || between(t, 43.6, 47);
@@ -178,7 +189,22 @@ function seek(t) {
   show('title', t < 2.8);
   if (t < 2.8) $('title').style.opacity = 1 - ease(clamp((t - 2.45) / .35));
   show('end', t >= 47, t, 47);
+  guide(t, CAPTIONS, PATH, CLICKS, t >= 2.8 && t < 47);
+}
 
+// the opening: the apps page, Hardware opened in the sidebar, then My Network clicked (its card flashes)
+function intro(u) {
+  show('browser', true);
+  const page = u < 2.55 ? 'home' : u < 5.15 ? 'home-cat' : 'site-flash';
+  if (!$('page').src.endsWith('/' + page + '.png')) $('page').src = 'work/' + page + '.png';
+  $('app').style.display = 'none';
+  $('addr').textContent = 'nesiam.com';
+  for (const id of ['flyout', 'dim', 'explorer', 'smart', 'uac', 'ask', 'title', 'end']) show(id, false);
+  guide(u, INTRO_CAPS, INTRO_PATH, INTRO_CLICKS, true);
+}
+
+// the caption, the pointer, its click ripples and the ring around what is about to be clicked
+function guide(t, CAPTIONS, PATH, CLICKS, pointer) {
   const c = CAPTIONS.find(x => between(t, x[0], x[1]));
   show('cap', !!c, t, c && c[0]);
   if (c) { $('num').textContent = c[2]; $('text').innerHTML = c[3]; }
@@ -187,7 +213,6 @@ function seek(t) {
   let i = 0; while (i < PATH.length - 1 && t >= PATH[i + 1][0]) i++;
   const [t0, a] = PATH[i], [t1, b] = PATH[Math.min(i + 1, PATH.length - 1)];
   const k = t1 > t0 ? ease(clamp((t - t0) / (t1 - t0))) : 1, x = a[0] + (b[0] - a[0]) * k, y = a[1] + (b[1] - a[1]) * k;
-  const pointer = t >= 2.8 && t < 47;
   show('cursor', pointer);
   const click = CLICKS.find(([ct]) => between(t, ct, ct + .45));
   const press = click && t - click[0] < .15 ? .86 : 1;
@@ -200,7 +225,7 @@ function seek(t) {
   if (next) {
     const [w, h] = SIZE[next[1]], [cx, cy] = AT[next[1]], beat = 1 + .05 * Math.sin(t * 9);
     Object.assign($('ring').style, { left: cx - w * beat / 2 + 'px', top: cy - h * beat / 2 + 'px', width: w * beat + 'px', height: h * beat + 'px', opacity: ease(clamp((t - next[0] + 1.25) / .3)),
-      borderRadius: next[1] === 'file' || next[1] === 'anyway' || next[1] === 'yes' ? '12px' : '999px' });
+      borderRadius: ['file', 'anyway', 'yes', 'cat', 'jump'].includes(next[1]) ? '12px' : '999px' });
   }
 }
 // every picture decoded before a frame is taken

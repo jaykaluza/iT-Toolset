@@ -27,9 +27,28 @@ try:
         time.sleep(.6)
         open(os.path.join(WORK, name + '.png'), 'wb').write(t.shot(format='png'))
 
-    t.js("show('you@example.com'); 1")
+    for _ in range(60):   # the page's script has run (a slow load once beat the fixed wait)
+        if t.js("typeof show === 'function' && document.readyState === 'complete'"):
+            break
+        time.sleep(.5)
+    # the web fonts (Inter, Work Sans) too, or the pictures show the system font and the buttons sit elsewhere
+    fonts = t.js("document.fonts.ready.then(() => Promise.all(['600 12px Inter', '700 20px \"Work Sans\"'].map(f => document.fonts.load(f)))).then(() => document.fonts.check('12px Inter') && document.fonts.check('700 20px \"Work Sans\"'))")
+    assert fonts, 'the web fonts did not load (no internet?)'
+    t.js("show('you@example.com'); document.querySelectorAll('.tool').forEach(x => x.classList.add('in')); 1")   # cards already slid in
+    # the apps page from the top, then with the Hardware type open in the sidebar
+    box('cat', '#jumps .cat:nth-child(2) summary')
+    pic('home')
+    t.js("document.querySelectorAll('#jumps .cat')[1].open = true; 1")
+    box('jump', '#jumps .cat:nth-child(2) .jump')   # My Network
+    pic('home-cat')
+    # clicking My Network scrolls to its card (the sidebar stays put), which flashes
+    t.js("document.querySelector('#runNetwork').closest('.tool').scrollIntoView({block: 'start'}); 1")
     box('run', '#runNetwork')
     pic('site')
+    t.js("document.querySelector('#runNetwork').closest('.tool').classList.add('flash'); 1")
+    time.sleep(.15)
+    open(os.path.join(WORK, 'site-flash.png'), 'wb').write(t.shot(format='png'))
+    t.js("document.querySelector('#runNetwork').closest('.tool').classList.remove('flash'); 1")
     t.js("showSetup(TOOLS[2]); 1")
     box('download', '#dlLink')
     box('dialog', '#launch')

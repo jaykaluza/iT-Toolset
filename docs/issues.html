@@ -5,21 +5,26 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="only light">
 <title>Report a problem - Nesiam.com</title>
-<style>
-body{font:16px/1.6 Inter,system-ui,Segoe UI,sans-serif;color:#111114;background:#fff;margin:0}
-main{max-width:720px;margin:0 auto;padding:48px 20px}
-h1{font-size:2rem;margin:0 0 4px}.muted{color:#55555f}a{color:#111114}
-.btn{display:inline-block;background:#111114;color:#fff;padding:10px 20px;border-radius:999px;text-decoration:none;margin:8px 0}
-</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Work+Sans:wght@600;700&display=swap">
+<link rel="stylesheet" href="pages.css">
+<script>try { if (localStorage.getItem('page-colour') === 'red') document.documentElement.classList.add('red'); } catch (e) {}</script>
 </head>
 <body>
+<header>
+  <h1><a href="./" aria-label="nesiam.com"><span aria-hidden="true"><span class="lt">n<i class="red"></i></span>es<span class="lt">ı<i class="blue"></i></span>am<span class="lt gap">.<i class="green"></i></span>com</span></a></h1>
+  <a class="back" href="./">Back to My Tools</a>
+</header>
+<div class="band"><div>
+  <h2>Report a problem</h2>
+  <p>My Connections and the other My X tools, by Nesiam.com.</p>
+</div></div>
 <main>
-<h1>Report a problem</h1>
-<p class="muted">My Connections and the other My X tools, by Nesiam.com.</p>
 <p>Found a bug, or have a question or an idea? Tell us by opening an issue. It needs a free GitHub account.</p>
 <p><a class="btn" href="https://github.com/jaykaluza/iT-Toolset/issues/new">Open an issue</a></p>
-<p>Please say which tool and version you use (shown in the app) and what you expected to happen. Don't include passwords or private details, because issues are public.</p>
-<p><a href="https://nesiam.com">Back to nesiam.com</a></p>
+<p class="note">Please say which tool and version you use (shown in the app) and what you expected to happen. Don't include passwords or private details, because issues are public.</p>
 </main>
+<footer>Nesiam.com<a href="privacy.html">Privacy</a></footer>
 </body>
 </html>
