@@ -404,9 +404,9 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
   <div class="strip-in">
     <div>
       <p class="kicker">App spotlight</p>
-      <h3>My Security: what to fix first, in plain words</h3>
-      <p class="where">MySecurity.exe · Windows</p>
-      <p>Checks this PC for open ports, malware signs, missing patches and live threats. Autopilot gives it a security score and puts the fixes in order. <a href="#" data-jump="1">Go to My Security</a></p>
+      <h3 id="spotTitle">My Security: what to fix first, in plain words</h3>
+      <p class="where" id="spotWhere">MySecurity.exe · Windows</p>
+      <p><span id="spotText">Checks this PC for open ports, malware signs, missing patches and live threats. Autopilot gives it a security score and puts the fixes in order.</span> <a href="#" data-jump="1" id="spotLink">Go to My Security</a></p>
     </div>
   </div>
 </section>
@@ -714,6 +714,25 @@ const store = {
   set: v => { try { v ? sessionStorage.setItem('demo-user', v) : sessionStorage.removeItem('demo-user'); } catch (e) {} }
 };
 
+// App spotlight: a different app each time the apps page opens (sign-in or a visit while signed in), in turn
+const SPOTLIGHTS = [
+  [0, 'My Connections: who is your PC talking to?', 'Lists every connection this PC makes, names the app behind it and marks the risky ones. End or block any of them with one click.'],
+  [1, 'My Security: what to fix first, in plain words', 'Checks this PC for open ports, malware signs, missing patches and live threats. Autopilot gives it a security score and puts the fixes in order.'],
+  [2, 'My Network: your network in 3D', 'Finds every device around you and shows the traffic moving between them. Hover a connection to see what it is and whether it looks risky.'],
+  [3, 'My Disk: every drive, how full and how healthy', 'Shows what is on each disk and how healthy it is. Resize a drive, check it for errors, ransomware and viruses, or repair Windows.'],
+  [4, 'My Active Directory Traffic: every call to your domain', 'Shows each call this PC makes to domain controllers and DNS, plus every other protocol and broadcast. Unsafe ones are marked, with how to fix them and what may break.'],
+  [5, 'My DHCP: who hands out your addresses?', 'Shows your DHCP servers, the addresses they offer and every DHCP message on the network. Unknown servers are flagged, and you can renew this PC’s address.']
+];
+function spotlight() {
+  let i = 0;
+  try { i = (+localStorage.getItem('spotlight-next') || 0) % SPOTLIGHTS.length; localStorage.setItem('spotlight-next', i + 1); } catch (e) { i = Math.floor(Math.random() * SPOTLIGHTS.length); }
+  const [n, title, text] = SPOTLIGHTS[i], t = TOOLS[n];
+  $('#spotTitle').textContent = title;
+  $('#spotWhere').textContent = `${t.exe} · Windows`;
+  $('#spotText').textContent = text;
+  $('#spotLink').dataset.jump = n;
+  $('#spotLink').textContent = `Go to ${t.name}`;
+}
 function show(user) {
   $('#signin').classList.toggle('hidden', !!user);
   $('#tools').classList.toggle('hidden', !user);
@@ -721,6 +740,7 @@ function show(user) {
   $('#who').classList.toggle('hidden', !user);
   $('#signout').classList.toggle('hidden', !user);
   $('#who').textContent = user ? `Signed in as ${user}` : '';
+  if (user) spotlight();
   if (user && !isWindows) for (const t of TOOLS) { $(t.run).disabled = true; $(t.run).title = 'This tool runs on Windows PCs only'; }
 }
 

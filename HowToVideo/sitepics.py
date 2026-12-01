@@ -34,7 +34,7 @@ try:
     # the web fonts (Inter, Work Sans) too, or the pictures show the system font and the buttons sit elsewhere
     fonts = t.js("document.fonts.ready.then(() => Promise.all(['600 12px Inter', '700 20px \"Work Sans\"'].map(f => document.fonts.load(f)))).then(() => document.fonts.check('12px Inter') && document.fonts.check('700 20px \"Work Sans\"'))")
     assert fonts, 'the web fonts did not load (no internet?)'
-    t.js("show('you@example.com'); document.querySelectorAll('.tool').forEach(x => x.classList.add('in')); 1")   # cards already slid in
+    t.js("localStorage.setItem('spotlight-next', '1'); show('you@example.com'); document.querySelectorAll('.tool').forEach(x => x.classList.add('in')); 1")   # cards already slid in; the My Security spotlight, as in the video
     # the apps page from the top, then with the Hardware type open in the sidebar
     box('cat', '#jumps .cat:nth-child(2) summary')
     pic('home')
