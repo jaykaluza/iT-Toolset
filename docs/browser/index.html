@@ -8,6 +8,7 @@
 main{max-width:720px;margin:0 auto;padding:28px 18px 60px}h1{font-size:28px;margin:0 0 6px}h2{font-size:18px;margin:28px 0 8px}
 p{margin:8px 0}.mut{color:var(--mut)}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
 a.dl{display:inline-block;background:var(--acc);color:#fff;text-decoration:none;padding:11px 18px;border-radius:10px;font-weight:600}
+a.dl2{display:inline-block;margin-left:8px;color:var(--acc);text-decoration:none;padding:9px 16px;border-radius:10px;font-weight:600;border:2px solid var(--acc)}a.dl2[hidden]{display:none}
 a.alt{display:inline-block;margin:4px 12px 4px 0;color:var(--acc)}
 code,pre{font:13px/1.5 ui-monospace,monospace;background:var(--bg);border-radius:6px}code{padding:1px 5px}pre{padding:10px;overflow:auto}
 li{margin:5px 0}.warn{border-left:4px solid #d9a400}
@@ -15,7 +16,7 @@ li{margin:5px 0}.warn{border-left:4px solid #d9a400}
 <h1>Silos Browser</h1>
 <p class="mut">A privacy and safety browser where every tab is its own sealed silo. Tabs can't see each other, your computer or your local network, so a malicious site can't reach the sign-in session open beside it. Free, for Windows, Mac and Linux.</p>
 
-<div class="card" id="main"><p id="detect" class="mut"></p><p><a class="dl" id="big" href="#">Download</a></p><p class="mut" id="ver"></p></div>
+<div class="card" id="main"><p id="detect" class="mut"></p><p><a class="dl" id="big" href="#">Download</a> <a class="dl2" id="port" href="#" hidden>Portable: run, no install</a></p><p class="mut" id="ver"></p></div>
 
 <h2>See it</h2>
 <div class="shots">
@@ -91,7 +92,7 @@ const ua = navigator.userAgent, plat = (navigator.userAgentData && navigator.use
 let pick = /win/i.test(plat + ua) ? 'win' : /mac/i.test(plat + ua) ? 'macarm' : /linux|x11/i.test(plat + ua) && !/android/i.test(ua) ? 'linux' : null;
 const big = document.getElementById('big'), det = document.getElementById('detect');
 if (false) { det.textContent = 'This page is not configured yet. Set REPO in the page source to your GitHub owner/repo.'; big.hidden = true; }
-else if (pick) { det.textContent = 'Looks like you are on ' + (pick === 'win' ? 'Windows' : F[pick][0]) + '.'; big.textContent = 'Download ' + F[pick][0]; big.href = base + F[pick][1]; if (pick === 'macarm') det.textContent += ' On an older Intel Mac, use the Intel download below.'; }
+else if (pick) { det.textContent = 'Looks like you are on ' + (pick === 'win' ? 'Windows' : F[pick][0]) + '.'; big.textContent = 'Download ' + F[pick][0]; big.href = base + F[pick][1]; if (pick === 'win') { port.href = base + F.winportable[1]; port.hidden = false; } if (pick === 'macarm') det.textContent += ' On an older Intel Mac, use the Intel download below.'; }
 else { det.textContent = 'Pick your system below. Silos Browser is a desktop app, so it is not available on phones.'; big.hidden = true; }
 const all = document.getElementById('all');
 for (const k in F) { const a = document.createElement('a'); a.className = 'alt'; a.textContent = F[k][0]; a.href = base + F[k][1]; all.append(a); }
