@@ -11,11 +11,19 @@ a.dl{display:inline-block;background:var(--acc);color:#fff;text-decoration:none;
 a.alt{display:inline-block;margin:4px 12px 4px 0;color:var(--acc)}
 code,pre{font:13px/1.5 ui-monospace,monospace;background:var(--bg);border-radius:6px}code{padding:1px 5px}pre{padding:10px;overflow:auto}
 li{margin:5px 0}.warn{border-left:4px solid #d9a400}
-</style></head><body><main>
+.shots{display:grid;gap:16px}.shots figure{margin:0}.shots img{width:100%;height:auto;border:1px solid var(--bd,#ddd);border-radius:10px;display:block}.shots figcaption{font-size:13px;opacity:.75;margin-top:6px}</style></head><body><main>
 <h1>Silos Browser</h1>
 <p class="mut">A simple browser where every tab is its own sealed silo. Tabs can't see each other, your computer or your local network, so a malicious site can't reach the sign-in session open beside it.</p>
 
 <div class="card" id="main"><p id="detect" class="mut"></p><p><a class="dl" id="big" href="#">Download</a></p><p class="mut" id="ver"></p></div>
+
+<h2>See it</h2>
+<div class="shots">
+<figure><img src="shots/speed-dial.jpg" alt="Silos Browser new tab page with a grid of site tiles" loading="lazy"><figcaption>Speed dial: your pinned and most visited sites.</figcaption></figure>
+<figure><img src="shots/fake-login-warning.jpg" alt="Silos Browser warning that a page is a fake Microsoft sign-in" loading="lazy"><figcaption>A fake Microsoft sign-in is caught, with the reasons in plain language.</figcaption></figure>
+<figure><img src="shots/privacy-report.jpg" alt="Silos Browser privacy report listing the sites a page talked to" loading="lazy"><figcaption>Privacy report: every site a page sent data to, with Block and Redirect.</figcaption></figure>
+</div>
+<p class="mut">Screenshots use made-up demo pages.</p>
 
 <h2>All downloads</h2>
 <p id="all"></p>
