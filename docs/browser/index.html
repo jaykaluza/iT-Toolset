@@ -13,7 +13,7 @@ code,pre{font:13px/1.5 ui-monospace,monospace;background:var(--bg);border-radius
 li{margin:5px 0}.warn{border-left:4px solid #d9a400}
 .shots{display:grid;gap:16px}.shots figure{margin:0}.shots img{width:100%;height:auto;border:1px solid var(--bd,#ddd);border-radius:10px;display:block}.shots figcaption{font-size:13px;opacity:.75;margin-top:6px}</style></head><body><main>
 <h1>Silos Browser</h1>
-<p class="mut">A simple browser where every tab is its own sealed silo. Tabs can't see each other, your computer or your local network, so a malicious site can't reach the sign-in session open beside it.</p>
+<p class="mut">A privacy and safety browser where every tab is its own sealed silo. Tabs can't see each other, your computer or your local network, so a malicious site can't reach the sign-in session open beside it. Free, for Windows, Mac and Linux.</p>
 
 <div class="card" id="main"><p id="detect" class="mut"></p><p><a class="dl" id="big" href="#">Download</a></p><p class="mut" id="ver"></p></div>
 
@@ -46,14 +46,31 @@ Tip: put the downloaded checksums file in the same folder and run <code>shasum -
 </ul></li>
 </ol>
 
-<h2>What it does, and doesn't</h2>
+<h2>Features</h2>
 <ul>
-<li>Isolated tabs forget everything when closed. Optional containers (Work, Personal) keep sign-ins, shared only by tabs in the same container. You choose in Settings.</li>
-<li>Cookies: allow all, block third-party or block all, with per-site rules. HTTPS-only, tracker blocking, risky-link warnings.</li>
-<li>Privacy report: a live list of every host a page sent data to, and how much.</li>
-<li>VPN option: sends the browser's traffic through a SOCKS5/HTTPS proxy you provide. It is not a device-wide VPN.</li>
-<li>Audio and video saving: direct files work as is. Streams and whole pages need <code>ffmpeg</code> and <code>yt-dlp</code> installed. Save only media you have the right to keep.</li>
-<li>No account, no telemetry, no sync. Not independently security-audited.</li>
+<li><b>Every tab sealed.</b> Tabs forget cookies and storage when closed and can't see each other. Optional <i>containers</i> (Work, Personal, Microsoft 365) keep sign-ins, shared only by tabs in the same container.</li>
+<li><b>Know what a page sends.</b> The privacy report lists every site a page talked to, how much it sent, and whether it is third-party or a known tracker. Block a site or redirect it to nothing with one click.</li>
+<li><b>Fake sign-in detection.</b> Pages pretending to be Microsoft 365, Google, DocuSign and similar are flagged in plain language, with the reasons and what to do. Links and QR codes are checked before you open them, and certificates are verified.</li>
+<li><b>Microsoft 365 token protection.</b> Sign-in cookies and tokens are explained, kept in their own container and watched for theft.</li>
+<li><b>Speed dial and pins.</b> The new-tab page shows your pinned and most visited sites as tiles.</li>
+<li><b>Quieter pages.</b> Hides empty ad boxes, shows hidden frames, HTTPS-only, tracker blocking, per-site cookie rules.</li>
+<li><b>Save media.</b> Direct audio and video files work as is; streams need <code>ffmpeg</code> and <code>yt-dlp</code> installed. Save only media you have the right to keep.</li>
+<li><b>Optional VPN setting.</b> Sends the browser's traffic through a SOCKS5 or HTTPS proxy you provide. It is not a device-wide VPN.</li>
+</ul>
+
+<h2>How to use it</h2>
+<ol>
+<li><b>Browse as usual.</b> Type an address or a search in the top bar, or click a tile on the new-tab page.</li>
+<li><b>Pin your sites.</b> Press the pin button next to the star. Hover a tile and press × to remove it.</li>
+<li><b>Choose a container.</b> Right-click a tab and choose <i>Move to container</i>, or open a new tab for a specific container from the ▾ button next to +.</li>
+<li><b>See what a page sends.</b> Open the privacy report (the ◎ button). Use <i>Block</i> or <i>Redirect to empty</i> on any site you don't want.</li>
+<li><b>Heed warnings.</b> If a red panel appears, don't type anything. Close the tab and open the real site by typing its address yourself.</li>
+</ol>
+
+<h2>What it does not do</h2>
+<ul>
+<li>No account, no telemetry, no sync. Not independently security-audited, and not code-signed.</li>
+<li>Warnings are guidance, not a guarantee. A page can be dangerous without being flagged.</li>
 </ul>
 <p class="mut"><a href="/">Back to Nesiam</a></p>
 
