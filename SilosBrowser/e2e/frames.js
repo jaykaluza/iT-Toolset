@@ -1,0 +1,25 @@
+const { _electron: electron } = require('playwright'); const http = require('http'), path = require('path'), os = require('os'), fs = require('fs');
+(async () => {
+  let port = 0;
+  const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); const u = q.url.split('?')[0];
+    if (u === '/') r.end('<title>News</title><h1>Headline</h1><iframe src="http://adhost.test:' + port + '/a" width="0" height="0"></iframe><iframe src="http://adhost.test:' + port + '/b" style="display:none"></iframe><iframe src="http://adhost.test:' + port + '/c" style="visibility:hidden"></iframe><iframe src="http://pixel.test:' + port + '/d" style="opacity:0"></iframe><iframe src="/own" width="0" height="0"></iframe><iframe id="vis" src="/own" width="300" height="100"></iframe>');
+    else r.end('<p>frame</p>'); });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r)); port = srv.address().port; const base = 'http://127.0.0.1:' + port;
+  const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'ud-'));
+  const app = await electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron'), args: ['.', '--no-sandbox', '--user-data-dir=' + ud, '--no-proxy-server', '--host-resolver-rules=MAP adhost.test 127.0.0.1, MAP pixel.test 127.0.0.1'], env: { ...process.env, SILO_TEST: '1' } });
+  const win = await app.firstWindow(); await win.waitForSelector('#addr'); let fails = 0; const wait = ms => new Promise(r => setTimeout(r, ms));
+  const chk = (n, ok, e) => { console.log((ok ? 'PASS ' : 'FAIL ') + n + (e ? ' ' + e : '')); if (!ok) fails++; };
+  const inv = (ch, ...a) => win.evaluate(([ch, a]) => window.silo.invoke(ch, ...a), [ch, a]);
+  const aid = () => app.evaluate(() => global.__silo.stateForUi().activeId);
+  const js = (id, code) => app.evaluate((x, [id, code]) => global.__silo.tabs.get(id).wc.executeJavaScript(code), [id, code]);
+  await inv('settings:set', { httpsOnly: false }); await inv('nav:go', await aid(), base + '/'); await wait(2500); const id = await aid();
+  let t = await inv('threat:get'); const fr = t.page.frames;
+  chk('page is NOT labelled suspicious just for ad frames', t.page.verdict === 'ok', t.page.verdict);
+  chk('hidden frames are listed by host with counts (own site excluded, visible one excluded)', fr.length === 2 && fr.find(f => f.host === 'adhost.test').count === 3 && fr.find(f => f.host === 'pixel.test').count === 1, JSON.stringify(fr));
+  await win.click('#thrbtn'); await wait(1500); const txt = await win.textContent('#pbody'); chk('panel lists them with Block / Redirect', /Invisible frames on this page \(4\)/.test(txt) && /adhost\.test/.test(txt) && /Show them on the page/.test(txt), txt.slice(0, 120));
+  const n = await inv('frames:highlight', true); const vis = await js(id, '[...document.querySelectorAll("iframe")].filter(f=>f.style.outline.includes("dashed")).length'); chk('highlight outlines every hidden frame', n >= 4 && vis >= 4, n + '/' + vis);
+  await inv('frames:highlight', false); chk('outlines can be removed again', await js(id, '[...document.querySelectorAll("iframe")].filter(f=>f.style.outline.includes("dashed")).length') === 0);
+  const nb = await inv('frames:blockAll', 'block'); chk('block all adds a rule for each host', nb === 2 && await app.evaluate(() => global.__silo.hostRuleOf('adhost.test')) === 'block');
+  const rm = await inv('frames:remove'); chk('remove deletes hidden frames but not the visible one', rm >= 4 && await js(id, 'document.querySelectorAll("iframe").length') === 1 && await js(id, '!!document.getElementById("vis")'), String(rm));
+  await app.close(); srv.close(); process.exit(fails ? 1 : 0);
+})().catch(e => { console.error('ERR', e); process.exit(2); });

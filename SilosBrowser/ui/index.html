@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:">
+<title>Silos Browser</title>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body>
+<div id="tabstrip" role="tablist" aria-label="Tabs"><div id="tabs"></div>
+  <button id="newtab" class="ibtn" title="New isolated tab (Ctrl+T)" aria-label="New isolated tab">+</button>
+  <button id="newtabIn" class="ibtn" title="Choose where the new tab opens: isolated or a container" aria-label="New tab in a container" style="min-width:22px;padding:0 3px">&#9662;</button>
+</div>
+<div id="toolbar">
+  <button id="back" class="ibtn" title="Back" aria-label="Back">&#8592;</button>
+  <button id="fwd" class="ibtn" title="Forward" aria-label="Forward">&#8594;</button>
+  <button id="reload" class="ibtn" title="Reload" aria-label="Reload">&#8635;</button>
+  <div id="addrwrap"><span id="lock" class="lock" title=""></span><span id="chip"></span><input id="addr" type="text" spellcheck="false" autocomplete="off" placeholder="Search or enter address" aria-label="Address bar"><button id="go" type="button" class="ibtn" title="Go (Enter)" aria-label="Go">&#10140;</button></div>
+  <button id="star" class="ibtn" title="Bookmark this page (Ctrl+D)" aria-label="Bookmark">&#9734;</button>
+  <button id="pinbtn" class="ibtn" title="Pin this site to the new-tab page" aria-label="Pin site"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 1.5l5 5-2 .8-2.4 2.4.3 3.3-1 1L6.3 10 2 14.3 1.7 14 6 9.7 2.7 6.5l1-1 3.3.3 2.4-2.4z"/></svg></button>
+  <button id="shield" class="ibtn" title="Site protections" aria-label="Site protections">&#9921;<span id="shieldn"></span></button>
+  <button id="vpn" class="ibtn" title="VPN / proxy" aria-label="VPN or proxy">VPN</button>
+  <button id="mediabtn" class="ibtn" title="Download audio or video" aria-label="Download audio or video">&#8681;<span id="median"></span></button>
+  <button id="privbtn" class="ibtn" title="Privacy report: what this page sends out" aria-label="Privacy report">&#9678;</button>
+  <button id="histbtn" class="ibtn" title="History (Ctrl+H)" aria-label="History"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg></button>
+  <button id="thrbtn" class="ibtn" title="Link, QR and page safety" aria-label="Link and page safety"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><path d="M9 9h2v2M14 9v1M9 14h1M12 12h2v2h-2z"/></svg><span id="thrn"></span></button>
+  <button id="cirbtn" class="ibtn" title="Containers, labels and guard" aria-label="Containers and guard"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2l6 3-6 3-6-3 6-3z"/><path d="M2 8l6 3 6-3M2 11l6 3 6-3"/></svg><span id="cirn"></span></button>
+  <button id="tokbtn" class="ibtn" hidden title="Microsoft 365 tokens" aria-label="Microsoft 365 tokens"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="8" r="3"/><path d="M8.5 8H14M12 8v3M10 8v2"/></svg><span id="tokn"></span></button>
+  <button id="inspbtn" class="ibtn" title="What am I sending? (Ctrl+Shift+E)" aria-label="Inspect what is sent"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><span id="inspn"></span></button>
+  <button id="fsbtn" class="ibtn" title="Full screen (F11)" aria-label="Full screen"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg></button>
+  <button id="dlbtn" class="ibtn" title="Downloads (Ctrl+J)" aria-label="Downloads">&#9776;<span id="dln"></span></button>
+  <button id="setbtn" class="ibtn" title="Settings" aria-label="Settings">&#9881;</button>
+</div>
+<div id="bm" aria-label="Bookmarks"></div>
+<aside id="panel" hidden><div id="phead"><h2 id="ptitle"></h2><button id="pclose" class="ibtn" aria-label="Close panel">&times;</button></div><div id="pbody"></div></aside>
+<div id="toast" role="status" hidden></div>
+<script src="ui.js"></script>
+</body>
+</html>

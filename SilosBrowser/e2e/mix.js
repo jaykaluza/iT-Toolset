@@ -1,0 +1,22 @@
+const { _electron: electron } = require('playwright'); const path = require('path'), os = require('os'), fs = require('fs'), { spawnSync } = require('child_process');
+(async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'home-'));
+  const app = await electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron'), args: ['.', '--no-sandbox', '--user-data-dir=' + path.join(home, 'ud')], env: { ...process.env, SILO_TEST: '1', HOME: home } });
+  const win = await app.firstWindow(); await win.waitForSelector('#addr'); let fails = 0; const chk = (n, ok, e) => { console.log((ok ? 'PASS ' : 'FAIL ') + n + (e ? ' ' + e : '')); if (!ok) fails++; };
+  await app.evaluate((_, files) => { const s = global.__silo.store.data.settings; s.ffmpegPath = '/tmp/toolsT/ffmpeg'; files.forEach((p, i) => global.__silo.downloads.push({ id: 900 + i, name: p.split('/').pop(), kind: 'file', state: 'completed', path: p, received: 1, total: 1, error: '' })); }, ['/tmp/test.mp4', '/tmp/music.m4a', '/tmp/silent.mp4', '/tmp/notvideo.txt']);
+  const info = f => { const t = spawnSync('/tmp/toolsT/ffmpeg', ['-hide_banner', '-i', f], { encoding: 'utf8' }).stderr; return { v: (t.match(/Video:/g) || []).length, a: (t.match(/Audio:/g) || []).length, dur: (t.match(/Duration: (\S+),/) || [])[1] }; };
+  const run = async (video, mode, vol) => { const before = await app.evaluate(() => global.__silo.downloads.length);
+    const r = await win.evaluate(async a => { try { return await window.silo.invoke('media:mix', a); } catch (e) { return { err: String(e.message).replace(/^.*Error: /, '') }; } }, { video: { id: video }, audio: { id: 901 }, mode, volume: vol });
+    if (r.err) return { err: r.err }; let rec; for (let i = 0; i < 40; i++) { await new Promise(x => setTimeout(x, 500)); rec = await app.evaluate(() => { const d = global.__silo.downloads[0]; return { state: d.state, path: d.path, error: d.error, name: d.name }; }); if (rec.state !== 'progressing') break; } return rec; };
+  let r = await run(900, 'replace', 100); chk('replace: mixed file created', r.state === 'completed' && fs.existsSync(r.path), JSON.stringify(r)); let i = info(r.path); chk('replace: one picture + one sound', i.v === 1 && i.a === 1, JSON.stringify(i));
+  r = await run(900, 'blend', 60); chk('blend: mixed file created', r.state === 'completed' && fs.existsSync(r.path), JSON.stringify(r)); i = info(r.path); chk('blend: one picture + one sound', i.v === 1 && i.a === 1, JSON.stringify(i));
+  r = await run(902, 'blend', 100); chk('blend on silent video falls back to adding the audio', r.state === 'completed' && info(r.path).a === 1, JSON.stringify(r));
+  r = await run(903, 'replace', 100); chk('non-video file is refused with a clear message', !!r.err, r.err);
+  const errs = []; win.on('pageerror', x => errs.push(x.message)); await win.click('#dlbtn'); await new Promise(x => setTimeout(x, 600));
+  const txt = await win.textContent('#pbody'); const opts = await win.locator('#pbody select').first().locator('option').allTextContents();
+  chk('downloads panel shows the mix section with files to pick', /Mix audio and video/.test(txt) && opts.some(o => /test\.mp4/.test(o)) && opts.includes('Browse for a file…'), opts.join(' | ').slice(0, 120));
+  await win.selectOption('#pbody select >> nth=0', { index: 1 }); await win.selectOption('#pbody select >> nth=1', { index: 2 }); await new Promise(x => setTimeout(x, 300));
+  chk('Mix button enables once both files are chosen', await win.locator('#pbody button:has-text("Mix into one file")').isEnabled(), '');
+  chk('no script errors in the toolbar', errs.length === 0, errs.join(';'));
+  await app.close(); process.exit(fails ? 1 : 0);
+})().catch(e => { console.error('ERR', e); process.exit(2); });

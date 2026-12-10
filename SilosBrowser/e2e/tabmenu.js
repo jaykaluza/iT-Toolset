@@ -1,0 +1,22 @@
+const { _electron: electron } = require('playwright'); const path = require('path'), os = require('os'), fs = require('fs');
+(async () => {
+  const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'ud-'));
+  const app = await electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron'), args: ['.', '--no-sandbox', '--user-data-dir=' + ud], env: { ...process.env, SILO_TEST: '1' } });
+  const win = await app.firstWindow(); await win.waitForSelector('#addr'); let fails = 0; const wait = ms => new Promise(r => setTimeout(r, ms));
+  const chk = (n, ok, e) => { console.log((ok ? 'PASS ' : 'FAIL ') + n + (e ? ' ' + e : '')); if (!ok) fails++; };
+  const st = () => app.evaluate(() => global.__silo.stateForUi());
+  await wait(800); const s0 = await st(); const id = s0.activeId;
+  chk('app starts in strict mode', s0.settings.strictIsolation === true);
+  const labels = await app.evaluate((x, id) => { const t = global.__silo.tabMenuTemplate(id); return t[0].submenu.map(i => i.label); }, id);
+  chk('right-click menu offers Isolated and each container', labels[0].startsWith('Isolated') && labels.some(l => /^Work/.test(l)) && labels.some(l => /^Personal/.test(l)), JSON.stringify(labels));
+  await win.locator('.tab').first().dispatchEvent('contextmenu'); chk('right-clicking a tab does not break the toolbar', await win.isVisible('#addr'));
+  await app.evaluate((x, id) => { const sub = global.__silo.tabMenuTemplate(id)[0].submenu; sub.find(i => /^Work/.test(i.label || '')).click(); }, id); await wait(900);
+  const s1 = await st(); chk('choosing Work moves the tab there (and turns containers on)', s1.tabs.length === 1 && s1.tabs[0].container === 'Work' && s1.settings.strictIsolation === false, JSON.stringify(s1.tabs.map(t => t.container)));
+  const checked = await app.evaluate((x, id) => global.__silo.tabMenuTemplate(id)[0].submenu.filter(i => i.checked).map(i => i.label), s1.tabs[0].id); chk('current container is ticked', checked.length === 1 && /^Work/.test(checked[0]));
+  await app.evaluate((x, id) => { global.__silo.tabMenuTemplate(id)[0].submenu[0].click(); }, s1.tabs[0].id); await wait(900); chk('and back to Isolated', (await st()).tabs[0].container === 'iso');
+  const items = await app.evaluate(() => global.__silo.newTabMenuTemplate().map(i => i.label || '-')); chk('"+" menu lists Isolated, containers, and Add container', /^Isolated/.test(items[2]) && items.some(l => /^Work/.test(l)) && /Add container/.test(items[items.length - 1]), JSON.stringify(items));
+  const n0 = (await st()).tabs.length; await app.evaluate(() => global.__silo.newTabMenuTemplate().find(i => /^Personal/.test(i.label || '')).click()); await wait(800); const s3 = await st();
+  chk('picking a container opens a NEW tab in it', s3.tabs.length === n0 + 1 && s3.tabs.some(t => t.container === 'Personal'));
+  chk('the arrow button is visible and labelled', await win.isVisible('#newtabIn'));
+  await app.close(); process.exit(fails ? 1 : 0);
+})().catch(e => { console.error('ERR', e); process.exit(2); });

@@ -1,0 +1,50 @@
+# Push a tag like browser-v0.1.0 and this builds Windows, macOS (Intel + Apple silicon) and Linux downloads,
+# then attaches them and a SHA256SUMS.txt file to a GitHub Release.
+name: silos-browser-release
+on:
+  push:
+    tags: ['browser-v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: SilosBrowser } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install
+      - run: npm test
+      - name: Package all platforms
+        run: |
+          npx electron-packager . "Silos Browser" --platform=win32,linux,darwin --arch=x64,arm64 --out=dist --overwrite --prune=true --ignore="^/(e2e|test|\.github|dist)"
+          rm -rf "dist/Silos Browser-win32-arm64" "dist/Silos Browser-linux-arm64"
+          mkdir -p out
+          for d in dist/*/; do n=$(basename "$d"); (cd "$d" && zip -qry9 "$GITHUB_WORKSPACE/SilosBrowser/out/${n// /-}.zip" .); done
+          (cd out && sha256sum *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - name: Publish release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          TAG="${GITHUB_REF_NAME:-manual-$(date +%s)}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Silos Browser $TAG" --notes "Unsigned builds. Check SHA256SUMS.txt against your download. See nesiam.com/browser for first-run steps."
+          gh release upload "$TAG" out/* --clobber
+  windows-exe:
+    needs: build
+    runs-on: windows-latest
+    defaults: { run: { working-directory: SilosBrowser } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install
+      - run: npm run dist:win
+      - name: Checksums and upload
+        shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          $tag = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { 'manual' }
+          Get-ChildItem out\*.exe | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Out-File -Encoding ascii out\SHA256SUMS-windows.txt
+          Get-Content out\SHA256SUMS-windows.txt
+          gh release upload $tag out\Silos-Browser-Setup.exe out\Silos-Browser-Portable.exe out\SHA256SUMS-windows.txt --clobber

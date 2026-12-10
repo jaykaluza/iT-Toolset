@@ -1,0 +1,22 @@
+const { _electron: electron } = require('playwright'); const path = require('path'), os = require('os'), fs = require('fs');
+(async () => {
+  const app = await electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron'), args: ['.', '--no-sandbox', '--user-data-dir=' + fs.mkdtempSync(path.join(os.tmpdir(), 'ud-'))], env: { ...process.env, SILO_TEST: '1' } });
+  const win = await app.firstWindow(); await win.waitForSelector('#addr'); let fails = 0; const chk = (n, ok, e) => { console.log((ok ? 'PASS ' : 'FAIL ') + n + (e ? ' ' + e : '')); if (!ok) fails++; }; const errs = []; win.on('pageerror', e => errs.push(e.message));
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  await win.click('#mediabtn'); await wait(700);
+  chk('no progress strip before any download', (await win.locator('.dlstrip').count()) === 0);
+  await app.evaluate(() => { global.__silo.downloads.unshift({ id: 777, name: 'Video from example.com', kind: 'media', state: 'progressing', received: 40, total: 100, path: '', error: '' }); global.__silo.stateForUi && 0; });
+  await app.evaluate(() => { const t = [...global.__silo.tabs.values()][0]; t.wc.emit('did-start-loading'); }); await wait(1200);
+  chk('strip appears in the media panel with the percentage', (await win.locator('.dlstrip').count()) === 1 && /40%/.test(await win.locator('.dlstrip').innerText()), (await win.locator('.dlstrip').allInnerTexts()).join('|').slice(0, 100));
+  const btn = await win.evaluate(() => { const b = document.getElementById('dlbtn'); return { cls: b.className, p: b.style.getPropertyValue('--p'), title: b.title, n: document.getElementById('dln').textContent }; });
+  chk('download button shows progress ring state', /dl/.test(btn.cls) && btn.p === '40' && /40%/.test(btn.title) && btn.n === '1', JSON.stringify(btn));
+  chk('panel stayed on audio/video (no jump to Downloads)', /Audio and video/.test(await win.textContent('#ptitle')));
+  await app.evaluate(() => { const d = global.__silo.downloads[0]; d.received = 100; d.state = 'completed'; d.path = '/tmp/x.mp4'; });
+  await app.evaluate(() => { [...global.__silo.tabs.values()][0].wc.emit('did-start-loading'); }); await wait(1200);
+  const done = await win.evaluate(() => ({ cls: document.getElementById('dlbtn').className, n: document.getElementById('dln').textContent }));
+  chk('button pulses when finished, badge cleared', /dldone/.test(done.cls) && done.n === '', JSON.stringify(done));
+  chk('strip now offers Show in folder', /Show in folder/.test(await win.locator('.dlstrip').innerText()));
+  await win.click('.dlstrip >> text=All downloads'); await wait(500); chk('All downloads opens the Downloads panel', /Downloads/.test(await win.textContent('#ptitle')));
+  chk('no script errors', errs.length === 0, errs.join(';'));
+  await app.close(); process.exit(fails ? 1 : 0);
+})().catch(e => { console.error('ERR', e); process.exit(2); });

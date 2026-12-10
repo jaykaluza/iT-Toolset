@@ -1,0 +1,65 @@
+{
+  "name": "silo-browser",
+  "version": "0.1.0",
+  "description": "Browser where every tab is an isolated silo",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/unit.test.js",
+    "dist": "electron-packager . \"Silos Browser\" --out=dist --overwrite --prune=true --ignore=\"^/(e2e|test|dist)\"",
+    "dist:win": "electron-builder --win nsis portable --x64 --publish never"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.6.1",
+    "electron-builder": "^25.1.8",
+    "qrcode": "^1.5.4"
+  },
+  "productName": "Silos Browser",
+  "build": {
+    "appId": "com.nesiam.silobrowser",
+    "productName": "Silos Browser",
+    "directories": {
+      "output": "out"
+    },
+    "files": [
+      "main.js",
+      "preload-ui.js",
+      "guard-preload.js",
+      "src/**",
+      "ui/**",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Silos-Browser-Setup.exe"
+    },
+    "portable": {
+      "artifactName": "Silos-Browser-Portable.exe"
+    }
+  },
+  "dependencies": {
+    "jsqr": "^1.4.0"
+  }
+}

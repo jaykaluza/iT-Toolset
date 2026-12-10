@@ -1,0 +1,79 @@
+# Silos Browser
+
+A simple desktop browser (Electron) where every tab is its own sealed silo.
+
+## Run
+    npm install
+    npm start          # Linux may need: npm start -- --no-sandbox   (only if the OS blocks the sandbox)
+    npm test           # unit tests
+    NODE_PATH=$(npm root -g) xvfb-run -a node e2e/smoke.js   # end-to-end (needs playwright)
+
+## What it does
+- **Isolation (your choice in Settings):** *Strict* (default) makes every tab sealed, with no sharing at all. *Allow containers* adds optional Work/Personal containers that keep sign-ins. Details: each new tab is *Isolated* (in-memory storage, erased when the tab closes). Optional named containers (Work, Personal, your own) share sign-ins only among tabs you open in them. A hostile tab cannot read the cookies, storage or tokens of another tab, e.g. your Office 365 tab in Work.
+- **Walled off from your machine and network:** a page from the internet cannot make requests to your computer (localhost) or local network (192.168.x, 10.x, router, printers, cloud-metadata addresses). Popups open as their own new silo. Clipboard reading, USB/serial/Bluetooth and similar device access are denied.
+- **Cookies:** allow all / block third-party / block all, plus per-site Allow or Block.
+- **Security:** HTTPS-only upgrade, tracker blocking, risky-link warning page, denied camera/mic/location/notifications, no certificate-error bypass, trimmed Referer, Global Privacy Control, blocked file:/data: navigation, confirmation before risky downloads.
+- **Privacy report (◎ button):** a live, measured list of every host a page sent data to, how much was sent, which requests carried cookies or told the site where you came from, what was blocked, and what is not encrypted. Save it as a text file. Only host names and sizes are kept, never page addresses or cookie values. It also states what the browser itself does (no account, telemetry or sync; Chromium background services disabled) and what it cannot see (DNS, your proxy/VPN operator, other programs).
+- **Video with sound in one click:** "Save video with sound" (whole page, via yt-dlp) joins the best picture and sound automatically. When a page serves picture and sound as separate files, the panel offers one button that downloads both and joins them for you. No manual mixing needed.
+- **Mix audio and video (manual):** in the Downloads panel, pick a video file and an audio file (from your downloads or any file on your computer) and combine them into one new file, either replacing the sound or blending it with the original. The picture is copied without re-encoding. Needs ffmpeg (the Install video tools button).
+- **Download progress:** shown where you pressed Save (a strip at the top of the audio/video panel), and on the toolbar download button (progress bar, count badge, pulse when finished).
+- **Address bar:** Enter or the Go arrow opens it; right-click gives Cut / Copy / Paste / **Paste and go**. Pasted links are tidied (wrapping <>, quotes, trailing punctuation, defanged hxxps:// and [.]).
+- **Cancel:** stops a download at once, including everything it started, and deletes the partial files (page saves work in a private temp folder that is removed).
+- **History:** basic history (address, title, time) grouped by day, each day collapsible, with search, per-entry remove, clear a day, clear all, a Keep-history switch and a 7 day / 30 day / 90 day / 1 year retention. Stored only in a private file on this computer.
+- **Privacy report by day:** the privacy report also keeps a per-day record (host names and sizes only), collapsible by day, clearable per day or entirely.
+- **Full screen:** the ⤢ button or F11 (Esc to leave). Video players' own full-screen button also works and hides the toolbar until you leave.
+- **Bookmarks, search engine choice, downloads list.**
+- **VPN option:** a SOCKS5/HTTPS proxy for browser traffic, with kill switch, WebRTC leak restriction and encrypted DNS. It is NOT a device-wide VPN; use your VPN app for that.
+- **Audio/video:** detects media on the page and saves direct files. For streams and whole pages (most video sites) press **Install video tools** in the audio/video panel: it downloads yt-dlp and ffmpeg from their official GitHub releases into the app's own folder and verifies their checksums. Save only media you have the right to keep; DRM streams are not supported.
+
+## Known limits
+Not security-audited; Electron must be kept updated. Isolation is per-tab storage and process, not a hardware VM.
+
+## What am I sending? (inspector)
+Toolbar magnifier (Ctrl+Shift+E). Turn it on, then click links and buttons. Every click becomes a group listing the requests it caused:
+destination, server IP (optional location lookup, which sends only that IP to ipwho.is), cookies, headers, values in the address and uploaded fields.
+Passwords, tokens and cookie values are masked unless you tick "Show hidden values". Recorded in memory only; erased when turned off or on quit.
+
+It also warns about: cross-site requests that change data with your cookies (acting on your behalf), data sent without a click,
+secrets in addresses/Referer, unencrypted sends, pages reaching your local network, and pages containing hidden text aimed at AI assistants
+(prompt injection) or fake "press Win+R and paste this" prompts. Warnings are heuristics, not proof.
+
+## Link, QR and page safety (toolbar QR-style button)
+- Reads QR codes on the page (screenshot scan), in an image file, or on the clipboard, and shows exactly what is inside, including links hidden in `?url=`/base64 values. "Follow redirects" reveals the final destination.
+- Right-click an image: "Analyze image" (format, tracking pixels, GPS/EXIF, data hidden after the picture, scripts in SVG, QR codes). Right-click a link: "Check this link's safety".
+- Checks addresses for look-alike brands, `@` tricks, punycode, shorteners, free-hosting abuse, and the published OpenPhish and URLhaus lists (downloaded and checked locally).
+- Detects fake Microsoft 365, Google, DocuSign, Apple, PayPal etc. sign-ins from the page title, metadata, hot-linked logos, where the password form posts, hidden frames and scrambled scripts. A suspicious page opens the panel by itself.
+- "Hide empty ad boxes" (Settings) removes the blank Advertisement spaces left by blocked ads.
+Heuristics, not a guarantee. The threat lists could not be downloaded in the build sandbox, so that part is untested against live data.
+
+## Containers, labels, vault and guard (layers button)
+- Sensitivity labels per container: Public, Internal, Confidential, Restricted. They set how long shared items live, whether they are wiped when the last tab closes, and (Restricted) force third-party cookies off and forbid page-opened tabs.
+- Encrypted vault per container (AES-256-GCM, memory only). Right-click: "Send selection to <container> vault" / "Paste from vault". Only tabs in the same container can read items; isolated silos and other containers cannot. It protects against other tabs and pages, not against malware already on your computer.
+- Only you can put a tab in a container (Containers panel). A page-opened tab without your click is blocked and logged; BroadcastChannel, SharedWorker, clipboard reads and screen capture attempts are logged as suspicious.
+
+## Microsoft 365 protection (key button, appears when relevant)
+- Any Office 365 / Outlook / SharePoint / Entra sign-in is moved into a "Microsoft 365" container before you sign in. Tabs get a 365 chip.
+- Session cookies (ESTSAUTH etc.), access/ID tokens and sign-in codes are recognised, decoded (user, service, app, scopes, expiry, MFA) and explained. Token values are never stored or shown, only a fingerprint.
+- Any request carrying one of those tokens to a non-Microsoft address is cancelled and logged. A password typed into a fake Microsoft page is blocked. Consent-phishing permission requests and device-code pages are flagged.
+
+## Speed dial
+The new-tab page is a speed dial: a search box and a grid of large tiles (about six per row) with your pinned sites first, then your most visited sites from local history (only when history is kept; switch off in Settings → Speed dial). Site icons are fetched once per site, stored locally as small images, and fall back to a coloured letter. Hover a tile and press × to unpin it or hide it from the page.
+
+## Pins
+Pin button next to the star: pinned sites appear as gently animated tiles on the new-tab page (respects reduced-motion).
+
+## Site notes
+Hover a host in the privacy report for a plain-English note on who it is and the risk. Unknown hosts are labelled as unknown rather than guessed.
+
+## Tabs
+Right-click any tab: Move to container (Isolated or any container, current one ticked), Reload, Close, Close other tabs.
+
+## New tab button
+The small arrow next to + opens a menu: new tab in Isolated or in any container (right-click + does the same).
+
+## Blocking and redirecting hosts, invisible frames
+Privacy report: each third-party host has Block (cancel future requests from every tab) and Redirect to empty (a harmless empty reply, so the page keeps working), with Allow again. Rules never affect pages you navigate to yourself.
+Link & page safety panel: lists the page's invisible frames by host, can outline them in red on the page, remove them now, or block all of those hosts.
+
+## Certificates
+The page-safety panel shows the site's TLS certificate: who it was issued to, by whom, validity, fingerprint. For known brands (DocuSign, Microsoft, PayPal, ...) it checks that the certificate names the same company ("Identity verified"), flags a brand address whose certificate names someone else, and notes brand-new or free domain-only certificates on look-alike pages. A padlock alone proves nothing about the company; many real sites (Google) use domain-only certificates, which is shown as normal for them.

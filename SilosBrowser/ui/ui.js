@@ -1,0 +1,513 @@
+'use strict';
+/* Toolbar UI. It only talks to the main process through the narrow `silo` bridge, and draws everything with textContent. */
+const $ = s => document.querySelector(s);
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === false || v == null) continue;
+    if (k === 'class') e.className = v; else if (k === 'text') e.textContent = v; else if (k === 'style') e.style.cssText = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'checked' || k === 'disabled' || k === 'selected') { if (v) e[k] = true; }
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat(Infinity)) { if (c == null || c === false) continue; e.append(c.nodeType ? c : document.createTextNode(String(c))); }
+  return e;
+}
+let S = null, panel = null;
+const call = (ch, ...a) => window.silo.invoke(ch, ...a).catch(err => toast(String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '')));
+let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 4000); }
+const active = () => S && S.tabs.find(t => t.id === S.activeId);
+const fmt = n => n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n > 1e3 ? (n / 1e3).toFixed(0) + ' KB' : n + ' B';
+
+/* ---------- main render ---------- */
+function render() {
+  if (!S) return;
+  const strip = $('#tabs'); strip.textContent = '';
+  for (const t of S.tabs) {
+    strip.append(h('div', { class: 'tab', role: 'tab', 'aria-selected': String(t.id === S.activeId), title: t.title + ' · ' + t.containerLabel, onclick: () => call('tab:activate', t.id), onauxclick: e => { if (e.button === 1) call('tab:close', t.id); }, oncontextmenu: e => { e.preventDefault(); e.stopPropagation(); call('tab:menu', t.id); } },
+      h('span', { class: 'bar', style: 'background:' + t.color }), t.m365 ? h('span', { class: 'chip m', title: 'Microsoft 365 session' + (t.tokenCount ? ': ' + t.tokenCount + ' token' + (t.tokenCount > 1 ? 's' : '') + ' protected' : ''), text: '365' }) : null, t.sens ? h('span', { class: 'chip s ' + t.sens, title: 'Label: ' + t.sens, text: t.sens === 'restricted' ? 'R' : t.sens === 'confidential' ? 'C' : t.sens === 'public' ? 'P' : 'I' }) : null, t.loading ? h('span', { class: 'spin' }) : null,
+      h('span', { class: 't', text: t.title }), h('button', { class: 'x', 'aria-label': 'Close tab', text: '×', onclick: e => { e.stopPropagation(); call('tab:close', t.id); } })));
+  }
+  const t = active(); if (!t) return;
+  $('#back').disabled = !t.canBack; $('#fwd').disabled = !t.canForward;
+  $('#reload').textContent = t.loading ? '×' : '↻';
+  if (document.activeElement !== $('#addr')) $('#addr').value = t.url;
+  $('#lock').className = 'lock ' + (t.secure === 'secure' ? 'secure' : t.secure === 'insecure' ? 'insecure' : '');
+  $('#lock').title = t.secure === 'secure' ? 'Encrypted connection' : t.secure === 'insecure' ? 'Not encrypted' : 'Built-in page';
+  const chip = $('#chip'); chip.textContent = t.containerLabel; chip.style.background = t.color;
+  const starred = S.bookmarks.some(b => b.url === t.url); $('#star').textContent = starred ? '★' : '☆'; $('#star').classList.toggle('on', starred);
+  const bl = t.blocked.requests + t.blocked.cookies; $('#shieldn').textContent = bl ? String(Math.min(bl, 99)) : '';
+  $('#median').textContent = t.mediaCount ? String(t.mediaCount) : '';
+  $('#vpn').classList.toggle('on', t.proxied);
+  const bm = $('#bm'); bm.textContent = '';
+  if (!S.bookmarks.length) bm.append(h('span', { class: 'none', text: 'Bookmarks you add with ☆ appear here.' }));
+  for (const b of S.bookmarks) bm.append(h('a', { title: b.url, text: b.title || b.url, onclick: () => call('nav:go', S.activeId, b.url) }));
+  const act = S.downloads.filter(d => d.state === 'progressing'), btn = $('#dlbtn');
+  const known = act.filter(d => d.total > 0), avg = known.length ? Math.round(known.reduce((s, d) => s + dlPct(d), 0) / known.length) : 0;
+  btn.classList.toggle('dl', act.length > 0); btn.classList.toggle('indet', act.length > 0 && !known.length); btn.style.setProperty('--p', String(avg));
+  $('#dln').textContent = act.length ? String(act.length) : '';
+  btn.title = act.length ? 'Downloading ' + act.length + (known.length ? ' · ' + avg + '%' : '') + ' (Ctrl+J)' : 'Downloads (Ctrl+J)';
+  const finished = S.downloads.filter(d => d.state === 'completed').length;
+  if (lastFinished !== null && finished > lastFinished) { btn.classList.add('dldone'); setTimeout(() => btn.classList.remove('dldone'), 3200); }
+  lastFinished = finished;
+  { const v = S.threat && !S.threat.trusted ? S.threat.verdict : 'ok'; const b = $('#thrbtn'); b.classList.toggle('tbad', v === 'danger'); b.classList.toggle('twarn', v === 'suspicious'); $('#thrn').textContent = v === 'danger' ? '!' : v === 'suspicious' ? '?' : ''; $('#thrn').classList.toggle('bad', v !== 'ok'); }
+  $('#pinbtn').classList.toggle('on', !!S.pinned); $('#pinbtn').title = S.pinned ? 'Unpin this site' : 'Pin this site to the new-tab page';
+  $('#cirn').textContent = S.guardNew ? String(S.guardNew) : ''; $('#cirn').classList.toggle('bad', !!S.guardNew);
+  { const show = !!(S.m365Tabs || S.m365Alerts); $('#tokbtn').hidden = !show; $('#tokn').textContent = S.m365Alerts ? String(S.m365Alerts) : ''; $('#tokn').classList.toggle('bad', !!S.m365Alerts); $('#tokbtn').classList.toggle('tbad', !!S.m365Alerts); }
+  $('#inspbtn').classList.toggle('on', !!S.inspecting); $('#inspbtn').classList.toggle('rec', !!S.inspecting); $('#inspn').textContent = S.inspecting && S.inspectWarn ? String(S.inspectWarn) : ''; $('#inspn').classList.toggle('bad', !!S.inspectWarn);
+  $('#fsbtn').classList.toggle('on', !!S.fullscreen); $('#fsbtn').title = S.fullscreen ? 'Exit full screen (F11 or Esc)' : 'Full screen (F11)';
+  $('#panel').hidden = !S.panelOpen;
+  if (S.panelOpen && panel) schedulePanel();
+}
+let drawT = null, pressed = false;
+function schedulePanel() { if (drawT) return; drawT = setTimeout(function again() { if (pressed) { drawT = setTimeout(again, 120); return; } drawT = null; if (S && S.panelOpen && panel) drawPanel(); }, 250); }
+addEventListener('pointerdown', () => { pressed = true; }, true); addEventListener('pointerup', () => { pressed = false; }, true); addEventListener('pointercancel', () => { pressed = false; }, true);
+
+/* ---------- side panels ---------- */
+/* ---- Inspector ("what am I sending?") ---- */
+let inspData = null, inspReveal = false, inspOnly = true;
+function loadInspect(f) { if (pressed && f !== true) return; call('inspect:get', { reveal: inspReveal, onlyClicks: inspOnly }).then(r => { if (r && panel === 'inspect') { const j = JSON.stringify(r); if (j !== (inspData && inspData._j)) { r._j = j; inspData = r; schedulePanel(); } } }); }
+const LV = { high: 'Serious', warn: 'Suspicious', info: 'Note' };
+function kv(rows) { return h('div', { class: 'kv' }, rows.map(r => h('div', { class: 'kvr' }, h('span', { class: 'k', text: r[0] }), h('span', { class: 'v' + (r[2] ? ' mask' : ''), text: r[1] })))); }
+function geoLine(e) {
+  if (e.local) return h('div', { class: 'hint', text: 'Destination ' + e.host + (e.ip ? ' (' + e.ip + ')' : '') + ' is on your own network.' });
+  if (!e.ip) return h('div', { class: 'hint', text: 'Server address (IP): not known yet.' });
+  const g = e.geo; return h('div', { class: 'ipline' }, h('span', { text: 'Server IP ' + e.ip + (g ? ' · ' + g.place + (g.org ? ' · ' + g.org : '') : '') }),
+    g ? null : h('button', { class: 'btn sm', text: 'Look up location', title: 'Sends only this server IP to ipwho.is', onclick: () => call('inspect:geo', e.ip).then(loadInspect) }));
+}
+function reqRow(e) {
+  const key = 'rq:' + e.id, open = openKeys.get(key) || false, tog = () => { openKeys.set(key, !open); drawPanel(); };
+  const sev = e.warnings.some(w => w.level === 'high') ? 'high' : e.warnings.some(w => w.level === 'warn') ? 'warn' : '';
+  const head = h('div', { class: 'rq ' + sev + (e.blocked ? ' blk' : ''), role: 'button', tabindex: '0', 'aria-expanded': String(open), onclick: tog, onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); tog(); } } },
+    h('span', { class: 'chev', text: open ? '▾' : '▸' }), h('span', { class: 'm', text: e.method }), h('span', { class: 'hp', text: e.host + e.path, title: e.url }),
+    h('span', { class: 'badges' }, e.blocked ? h('i', { class: 'bg ok', text: 'blocked' }) : null, e.party === 'third' && !e.blocked ? h('i', { class: 'bg', text: 'other company' }) : null, e.tracker ? h('i', { class: 'bg warn', text: 'tracker' }) : null,
+      e.sensitive.filter(x => x.conf !== 'low').length ? h('i', { class: 'bg bad', text: e.sensitive.filter(x => x.conf !== 'low').length + ' sensitive' }) : null, e.warnings.some(w => w.level !== 'info') ? h('i', { class: 'bg bad', text: '⚠' }) : null));
+  if (!open) return head;
+  const d = h('div', { class: 'rqd' }, h('div', { class: 'sum', text: e.summary }));
+  for (const w of e.warnings) d.append(h('div', { class: 'warn ' + w.level }, h('b', { text: LV[w.level] + ': ' }), w.text, w.todo ? h('div', { class: 'todo', text: 'What to do: ' + w.todo }) : null));
+  if (!e.blocked) d.append(geoLine(e));
+  if (e.sensitive.length) {
+    const hi = e.sensitive.filter(x => x.conf !== 'low'), lo = e.sensitive.filter(x => x.conf === 'low');
+    const item = x => h('div', { class: 'sitem' }, h('b', { text: x.kind + ' \u2014 \u201c' + x.name + '\u201d (' + x.where + ')' }), h('div', { text: x.means }), h('div', { class: 'whose', text: 'Whose / where to: ' + x.whose }), h('div', { class: 'todo', text: 'What to do: ' + x.todo }));
+    if (hi.length) d.append(h('div', { class: 'sens' }, h('b', { text: 'Sensitive data in this request' }), hi.map(item)));
+    if (lo.length) d.append(h('div', { class: 'sens low' }, h('b', { text: 'Long random values (probably IDs, not passwords)' }), lo.map(item)));
+  }
+  d.append(h('div', { class: 'full', text: e.url }));
+  if (e.query.length) d.append(h('div', { class: 'sh', text: 'Values in the address' }), kv(e.query.map(q => [q.key, q.text, q.hidden])));
+  if (e.cookies.length) d.append(h('div', { class: 'sh', text: 'Cookies sent' }), kv(e.cookies.map(c => [c.name, c.text, c.hidden])));
+  if (e.body.size) { d.append(h('div', { class: 'sh', text: 'Uploaded data (' + e.body.size + ' bytes, ' + e.body.kind + ')' })); if (e.body.fields.length) d.append(kv(e.body.fields.map(f => [f.key, f.text, f.hidden]))); else if (e.body.preview) d.append(h('pre', { class: 'pv', text: e.body.preview })); }
+  if (e.headers.length) d.append(h('div', { class: 'sh', text: 'Headers' }), kv(e.headers.map(x => [x.name, x.text, x.hidden])));
+  return h('div', {}, head, d);
+}
+function drawInspect(body, title) {
+  title.textContent = 'What am I sending?';
+  const on = !!S.inspecting;
+  body.append(sw('Inspect while I click', 'Turn on, then click links and buttons. Each click lists every request it caused: where it went (name, IP, location), cookies, and what you uploaded. Kept in memory only; erased when turned off or when you quit.', on, v => call('inspect:set', v).then(() => { inspData = null; loadInspect(); })));
+  if (!on) { body.append(h('div', { class: 'hint', text: 'Off. Nothing is being recorded.' })); return; }
+  body.append(sw('Only requests after my clicks', 'Off also shows what pages send on their own.', inspOnly, v => { inspOnly = v; inspData = null; loadInspect(); }),
+    sw('Show hidden values', 'Reveals passwords, tokens and cookie values on this screen. Careful if someone can see your screen.', inspReveal, v => { inspReveal = v; inspData = null; loadInspect(); }));
+  body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear list', onclick: () => call('inspect:clear').then(loadInspect) })));
+  if (!inspData) { body.append(h('div', { class: 'hint', text: 'Loading…' })); return; }
+  if (inspData.alerts.length) {
+    body.append(h('div', { class: 'sh big', text: 'Page warnings' }));
+    for (const a of inspData.alerts) body.append(h('div', { class: 'warn ' + a.level }, h('b', { text: a.level === 'high' ? 'Serious: ' : 'Suspicious: ' }), (() => { let host = a.url; try { host = new URL(a.url).hostname; } catch (e) { /* keep */ } return host; })() + ' ' + a.items.map(i => (i.hidden ? 'has HIDDEN text that ' : 'shows text that ') + i.what + ' (“' + i.quote + '”)').join('; ') + '. ' + (a.items.some(i => i.kind === 'clickfix') ? 'Never paste commands from a web page into a terminal.' : 'If you use an AI assistant on this page, it may be manipulated.')));
+  }
+  if (!inspData.groups.length) { body.append(h('div', { class: 'hint', style: 'margin-top:12px', text: 'Now click something on the page.' })); return; }
+  inspData.groups.forEach((g, i) => {
+    const w = g.what || {}; const label = (w.tag === 'a' ? 'Link: ' : w.tag === 'button' || w.type === 'submit' ? 'Button: ' : w.tag === 'input' || w.tag === 'textarea' ? 'Field: ' : '') + (w.text || w.href || 'Click');
+    const sum = g.count + (g.count === 1 ? ' request' : ' requests') + (g.thirdParty ? ' · ' + g.thirdParty + ' other compan' + (g.thirdParty === 1 ? 'y' : 'ies') : '') + (g.sens && g.sens.length ? ' · sensitive: ' + g.sens.join(', ') : '') + (g.high ? ' · ⚠ ' + g.high + ' serious' : g.warn ? ' · ⚠ ' + g.warn : '') + (g.sent ? ' · ' + (g.sent > 1024 ? Math.round(g.sent / 1024) + ' KB' : g.sent + ' B') + ' sent' : '');
+    body.append(dayGroup('ig:' + g.id, label, sum, i === 0, g.events.length ? g.events.map(reqRow) : [h('div', { class: 'hint', text: 'This click sent nothing.' })]));
+  });
+}
+
+/* ---- Link, QR, image and fake-login safety ---- */
+let thrData = null, thrFollow = {}, thrCheck = '';
+function loadThreat(f) { if (pressed && f !== true) return; call('threat:get').then(r => { if (r && panel === 'threat') { const j = JSON.stringify(r); if (j !== (thrData && thrData._j)) { r._j = j; thrData = r; schedulePanel(); } } }); }
+const VT = { danger: ['Dangerous', 'Likely fake or harmful. Do not enter anything here.'], suspicious: ['Be careful', 'Some warning signs. Do not sign in until you have checked.'], ok: ['No warning signs found', 'This is not a guarantee. Check the address before you sign in.'] };
+function addrView(a) {
+  if (!a || !a.host) return null; const reg = a.reg || a.host; const sub = a.sub ? a.sub + '.' : '';
+  return h('div', { class: 'addr' }, h('span', { class: 'sc', text: (a.scheme || 'https') + '://' }), h('span', { class: 'sb', text: sub }), h('b', { class: 'rg', text: reg }), h('span', { class: 'sb', text: ' (the real site)' }));
+}
+function reasonList(rs) { return rs.map(r => h('div', { class: 'warn ' + r.level }, h('b', { text: LV[r.level] + ': ' }), r.text)); }
+function verdictCard(a, opts) {
+  const v = a.verdict || 'ok'; const c = h('div', { class: 'vcard ' + v }, h('div', { class: 'vh', text: VT[v][0] }), h('div', { class: 'hint', text: VT[v][1] }));
+  if (a.claimed && a.claimed.length) c.append(h('div', { class: 'claim', text: 'Pretends to be: ' + a.claimed.join(', ') }));
+  const av = addrView(a); if (av) c.append(av);
+  if (a.reasons && a.reasons.length) c.append(...reasonList(a.reasons)); else c.append(h('div', { class: 'hint', text: 'No lookalike names, no password form pointing elsewhere, no known threat list match.' }));
+  return c;
+}
+function resultCard(r) {
+  const body = h('div', { class: 'rescard' });
+  if (r.image) {
+    const im = r.image; body.append(h('div', { class: 'sh big', text: 'Image: ' + r.source }), h('div', { class: 'hint', text: im.format + (im.width ? ' · ' + im.width + '×' + im.height : '') + ' · ' + (im.size > 1024 ? Math.round(im.size / 1024) + ' KB' : im.size + ' B') }));
+    for (const n of im.notes) body.append(h('div', { class: 'warn ' + n.level }, h('b', { text: LV[n.level] + ': ' }), n.text));
+    if (!im.notes.length) body.append(h('div', { class: 'hint', text: 'No hidden data, scripts or location information found.' }));
+    if (r.qr.length) { body.append(h('div', { class: 'sh', text: r.qr.length + ' QR code' + (r.qr.length > 1 ? 's' : '') + ' inside this image' })); for (const id of r.qr) { const q = (thrData.results || []).find(x => x.id === id); if (q) body.append(resultCard(q)); } }
+    else if (im.format !== 'SVG') body.append(h('div', { class: 'hint', text: 'No QR code found in this image.' }));
+    return body;
+  }
+  const kinds = { url: 'Web address', code: 'Code (not a web address)', otp: 'Two-step login secret', wifi: 'Wi-Fi network', payment: 'Payment request', sms: 'Text message', smsto: 'Text message', tel: 'Phone call', mailto: 'Email', contact: 'Contact card', geo: 'Map location', event: 'Calendar event', text: 'Plain text' };
+  body.append(h('div', { class: 'sh big', text: (r.source.startsWith('what') || /image|clipboard|\./.test(r.source) ? 'QR code' : 'Link') + ' → ' + (kinds[r.kind] || r.kind) }), h('div', { class: 'sh', text: 'Exactly what it contains:' }), h('pre', { class: 'pv', text: r.text }));
+  if (r.assess) { body.append(verdictCard(r.assess)); if (r.assess.targets && r.assess.targets.length) body.append(h('div', { class: 'warn warn' }, h('b', { text: 'It really leads to: ' }), r.assess.targets.join('  →  '))); }
+  for (const n of r.notes || []) body.append(h('div', { class: 'warn ' + n.level }, h('b', { text: LV[n.level] + ': ' }), n.text));
+  if (r.kind === 'wifi') body.append(kv([['Network', r.detail.ssid], ['Security', r.detail.security || 'unknown']]));
+  if (r.url) {
+    const f = thrFollow[r.id];
+    body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: f === 'busy' ? 'Following…' : 'Follow redirects (contacts the site)', onclick: () => { thrFollow[r.id] = 'busy'; drawPanel(); call('threat:follow', r.url).then(x => { thrFollow[r.id] = x; drawPanel(); }); } }),
+      r.verdict === 'danger' ? confirmBtn('Open anyway', 'open' + r.id, () => call('tab:new', { url: r.url }), 'btn dng') : h('button', { class: 'btn', text: 'Open in new silo', onclick: () => call('tab:new', { url: r.url }) })));
+    if (f && f !== 'busy') { body.append(h('div', { class: 'sh', text: 'Path it takes' }), f.hops.map((p, i) => h('div', { class: 'hop' }, h('span', { text: (i + 1) + '. ' + (p.status || '–') + '  ' }), h('span', { class: 'fu', text: p.url }), p.note ? h('i', { text: ' ' + p.note }) : null))); if (f.hops.length > 1) body.append(h('div', { class: 'sh', text: 'Final destination' }), verdictCard(f.assess)); else body.append(h('div', { class: 'hint', text: 'It did not redirect anywhere.' })); }
+  }
+  return body;
+}
+function drawThreat(body, title) {
+  title.textContent = 'Link, QR & page safety';
+  if (!thrData) { body.append(h('div', { class: 'hint', text: 'Loading…' })); return; }
+  const set = S.settings || {}; const pg = thrData.page;
+  body.append(h('div', { class: 'sh big', text: 'This page' }));
+  if (pg && !pg.trusted) {
+    body.append(verdictCard(pg));
+    if (pg.verdict !== 'ok') body.append(h('div', { class: 'hint', text: 'Safest: close this tab and open the real site by typing its address yourself. If you already typed a password here, change it on the real site now.' }), h('div', { class: 'row' }, h('button', { class: 'btn dng', text: 'Close this tab', onclick: () => call('threat:leave') }), confirmBtn('I trust this site', 'trust', () => call('threat:trust', pg.host), 'btn')));
+  } else body.append(h('div', { class: 'hint', text: pg ? 'You marked this site as trusted.' : 'Nothing to check on this page.' }));
+  if (pg && pg.cert) {
+    const c = pg.cert; const cls = c.status === 'verified' ? 'ok' : c.status === 'mismatch' || c.status === 'invalid' ? 'danger' : 'ok';
+    body.append(h('div', { class: 'sh big', text: 'Connection and certificate' }), h('div', { class: 'vcard ' + (c.status === 'verified' ? 'ok' : cls === 'danger' ? 'danger' : '') }, h('div', { class: 'vh', text: (c.status === 'verified' ? '\u2714 ' : '') + (c.title || 'Certificate') }), c.lines.map(l => h('div', { class: 'hint', text: l })), c.reasons.map(r => h('div', { class: 'warn ' + r.level }, h('b', { text: LV[r.level] + ': ' }), r.text)), c.fingerprint ? h('div', { class: 'hint', style: 'word-break:break-all', text: 'Fingerprint: ' + c.fingerprint.replace(/^sha256\//, '').slice(0, 48) + '\u2026' }) : null));
+  }
+  if (pg && pg.frames && pg.frames.length) {
+    const total = pg.frames.reduce((n, f) => n + f.count, 0);
+    body.append(h('div', { class: 'sh big', text: 'Invisible frames on this page (' + total + ')' }), h('div', { class: 'hint', text: 'Frames are web pages shown inside this page. These are 0-size or hidden, so you never see them. They belong to the companies below, and load every time you open the page.' }));
+    body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: thrHl ? 'Hide the outlines again' : 'Show them on the page', title: 'Draws a red dashed box where each hidden frame sits', onclick: () => { thrHl = !thrHl; call('frames:highlight', thrHl).then(n => { toast(thrHl ? (n || 0) + ' hidden frame(s) outlined in red on the page.' : 'Outlines removed.'); drawPanel(); }); } }), h('button', { class: 'btn', text: 'Remove them from this page now', onclick: () => call('frames:remove').then(n => { toast('Removed ' + n + ' hidden frame(s).'); loadThreat(true); }) })));
+    for (const f of pg.frames) body.append(h('div', { class: 'item' }, h('div', { class: 'hline' }, h('b', { class: 'hn', text: f.host }), h('span', { class: 'pill', text: f.count + ' frame' + (f.count > 1 ? 's' : '') })),
+      f.rule ? h('div', { class: 'hacts' }, h('span', { class: 'pill', style: 'background:#30a46c;color:#fff', text: f.rule === 'block' ? 'blocked from now on' : 'neutralized from now on' }), h('button', { class: 'btn sm', text: 'Allow again', onclick: () => call('host:rule', f.host, 'allow').then(() => loadThreat(true)) }))
+        : h('div', { class: 'hacts' }, h('button', { class: 'btn sm', text: 'Block', onclick: () => call('host:rule', f.host, 'block').then(() => loadThreat(true)) }), h('button', { class: 'btn sm', text: 'Redirect to empty', onclick: () => call('host:rule', f.host, 'redirect').then(() => loadThreat(true)) }))));
+    body.append(h('div', { class: 'row' }, confirmBtn('Block all of these hosts', 'blkframes', () => call('frames:blockAll', 'block').then(n => { toast('Blocked ' + n + ' host(s) for all future visits. Reload the page.'); loadThreat(true); }))));
+  }
+  body.append(h('div', { class: 'sh big', text: 'Check a link or QR text' }), h('div', { class: 'field' }, h('input', { type: 'text', id: 'thrin', placeholder: 'Paste a link or what a QR code says', value: thrCheck, autocomplete: 'off', oninput: e => { thrCheck = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') $('#thrgo').click(); } })),
+    h('div', { class: 'row' }, h('button', { class: 'btn', id: 'thrgo', text: 'Check', onclick: () => { if (thrCheck.trim()) call('threat:check', thrCheck).then(() => { thrCheck = ''; loadThreat(); }); } })));
+  body.append(h('div', { class: 'sh big', text: 'Read a QR code or analyze an image' }), h('div', { class: 'hint', text: 'Shows exactly what is hidden inside and where it leads, and checks it. Right-click any image on a page for “Analyze image”.' }),
+    h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Scan this page', onclick: () => call('qr:page').then(loadThreat) }), h('button', { class: 'btn', text: 'Open image file…', onclick: () => call('qr:file').then(loadThreat) }), h('button', { class: 'btn', text: 'Clipboard image', onclick: () => call('qr:clipboard').then(loadThreat) })));
+  const res = (thrData.results || []).filter(r => !(thrData.results || []).some(i => i.qr && i.qr.includes(r.id)));
+  for (const r of res.slice(0, 8)) body.append(resultCard(r));
+  if (res.length) body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear results', onclick: () => { call('threat:clear').then(loadThreat); } })));
+  body.append(h('div', { class: 'sh big', text: 'Settings and threat lists' }), sw('Check pages automatically', 'Looks for fake sign-in pages, look-alike addresses and hidden tricks, and opens this panel when something looks wrong.', set.threatCheck !== false, v => call('settings:set', { threatCheck: v })),
+    sw('Download public threat lists', 'Fetches the OpenPhish and URLhaus lists (about once a day). Pages are checked on your computer; the sites you visit are never sent anywhere.', set.threatFeeds !== false, v => call('settings:set', { threatFeeds: v })));
+  const fs_ = thrData.feeds; body.append(h('div', { class: 'hint', text: fs_.updated ? 'Lists updated ' + new Date(fs_.updated).toLocaleString() + ': ' + fs_.lists.map(l => l.id + ' (' + l.count + ')').join(', ') : 'Lists not downloaded yet.' }), h('div', { class: 'row' }, h('button', { class: 'btn', text: thrBusy ? 'Updating…' : 'Update lists now', onclick: () => { thrBusy = true; drawPanel(); call('threat:feeds:update').then(r => { thrBusy = false; if (r && r.error) toast('Could not update: ' + r.error); loadThreat(); }); } })));
+}
+let thrBusy = false, thrHl = false;
+
+/* ---- Containers, labels, vault, guard ---- */
+let cirData = null, vaultData = null, vaultText = '';
+function loadCircles(f) { if (pressed && f !== true) return; Promise.all([call('guard:get'), call('vault:get')]).then(([g, v]) => { if (panel === 'circles') { const j = JSON.stringify([g, v]); if (j !== (cirData && cirData._j)) { g._j = j; cirData = g; vaultData = v; schedulePanel(); } } }); }
+const LABCOL = { public: '#7c8798', internal: '#2f6fed', confidential: '#f5a524', restricted: '#e5484d' };
+function drawCircles(body, title) {
+  title.textContent = 'Containers, labels & guard';
+  if (!cirData) { body.append(h('div', { class: 'hint', text: 'Loading…' })); return; }
+  const g = cirData, v = vaultData;
+  body.append(h('div', { class: 'hint', text: 'Every tab is a sealed silo. Tabs in the same container share sign-ins and can pass things to each other through an encrypted vault. No page can add itself to a container: only you can, here. Anything that tries is logged below.' }));
+  if (g.strict) body.append(h('div', { class: 'warn warn' }, 'Containers are off (strict mode). Microsoft 365 sign-in is still protected automatically.'), h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Allow containers', onclick: () => call('settings:set', { strictIsolation: false }).then(loadCircles) })));
+  body.append(h('div', { class: 'sh big', text: 'Containers and sensitivity labels' }));
+  for (const c of g.containers) body.append(h('div', { class: 'rescard' }, h('div', { class: 'row' }, h('span', { class: 'cdot', style: 'background:' + c.color }), h('b', { text: c.name }), h('span', { class: 'hint', text: c.tabs + (c.tabs === 1 ? ' tab' : ' tabs') })),
+    h('select', { class: 'field', 'aria-label': 'Label for ' + c.name, onchange: e => call('container:label', c.name, e.target.value).then(loadCircles) }, Object.entries(g.labels).map(([k, l]) => h('option', { value: k, selected: k === c.label, text: l.name }))), h('div', { class: 'hint', text: g.labels[c.label].rule })));
+  body.append(h('div', { class: 'sh big', text: 'Which tab is in which container' }), h('div', { class: 'hint', text: 'Moving a tab reopens its page in the chosen container (a new session). Pick "Isolated" to seal it on its own.' }));
+  for (const t of g.tabs) body.append(h('div', { class: 'item' }, h('div', { class: 'hrow' }, h('b', { text: (t.title || t.url || 'New tab').slice(0, 34) })), h('select', { class: 'field', 'aria-label': 'Container for ' + t.title, onchange: e => call('tab:join', t.id, e.target.value).then(() => setTimeout(loadCircles, 400)).catch(err => toast(String(err.message || err).replace(/^Error invoking.*Error: /, ''))) }, [h('option', { value: 'iso', selected: t.container === 'iso', text: 'Isolated (own silo)' }), ...g.containers.map(c => h('option', { value: c.name, selected: t.container === c.name, text: c.name }))])));
+  body.append(h('div', { class: 'sh big', text: 'Encrypted vault' }));
+  if (!v || !v.container) body.append(h('div', { class: 'hint', text: 'This tab is an isolated silo, so it has no vault. Move it into a container above, or open a container tab, to share text with other tabs in the same container.' }));
+  else {
+    body.append(h('div', { class: 'hint', text: 'Container: ' + v.container + ' · ' + v.rule + ' Stored encrypted (AES-256-GCM) in memory. Only tabs in this container can read it back. Tabs in other containers or isolated silos cannot see it exists.' }),
+      h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Send page selection here', onclick: () => call('vault:putSelection').then(r => { if (r && r.error) toast(r.error); loadCircles(); }) })),
+      h('div', { class: 'field' }, h('input', { type: 'text', id: 'vtxt', placeholder: 'Or type something to share with this container', value: vaultText, autocomplete: 'off', oninput: e => { vaultText = e.target.value; } })), h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Store', onclick: () => { call('vault:putText', vaultText).then(r => { if (r && r.error) toast(r.error); else vaultText = ''; loadCircles(); }); } })));
+    if (!v.items.length) body.append(h('div', { class: 'hint', text: 'Nothing stored.' }));
+    for (const i of v.items) body.append(h('div', { class: 'item' }, h('div', { class: 'hrow' }, h('span', { class: 'chip s ' + i.label, text: i.label[0].toUpperCase() }), h('span', { text: ' ' + i.preview })), h('div', { class: 'hint', text: (i.from ? 'from ' + i.from + ' · ' : '') + 'expires ' + new Date(i.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }), h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Paste into this page', onclick: () => call('vault:paste', i.id) }), h('button', { class: 'btn', text: 'Delete', onclick: () => call('vault:remove', i.id).then(loadCircles) }))));
+  }
+  body.append(h('div', { class: 'sh big', text: 'Pages trying to reach other tabs (suspicious)' }));
+  if (!g.log.length) body.append(h('div', { class: 'hint', text: 'Nothing so far.' }));
+  for (const e of g.log) body.append(h('div', { class: 'warn ' + (/popup|clipboard|screen/.test(e.kind) ? 'high' : 'warn') }, h('b', { text: (e.host || 'A page') + ': ' }), e.text, e.detail ? h('div', { class: 'hint', text: e.detail }) : null, e.canOpen ? h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Open it in its own isolated silo', onclick: () => call('guard:open', e.id) })) : null));
+  if (g.log.length) body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear log', onclick: () => call('guard:clear').then(loadCircles) })));
+  body.append(sw('Protect Microsoft 365 sign-ins automatically', 'Moves any Office 365 / Outlook / SharePoint / Entra sign-in into its own "Microsoft 365" container the moment it starts.', g.protectM365, v2 => call('settings:set', { protectM365: v2 })));
+}
+/* ---- Microsoft 365 tokens ---- */
+let tokData = null;
+function loadTok(f) { if (pressed && f !== true) return; call('m365:get').then(r => { if (r && panel === 'm365') { const j = JSON.stringify(r); if (j !== (tokData && tokData._j)) { r._j = j; tokData = r; schedulePanel(); } } }); }
+const normalCookie = t => t.kind === 'cookie' && /^set by (login\.(microsoftonline|live|microsoft)\.com|login\.windows\.net)$/i.test(t.via || '');
+const PWR = { critical: 'Can open your account', high: 'Powerful', medium: 'Moderate', low: 'Minor' };
+function tokenCard(t) {
+  const c = h('div', { class: 'rescard' }, h('div', { class: 'row' }, h('b', { text: t.title }), t.power ? (normalCookie(t) ? h('span', { class: 'pill rk ok', text: 'Normal sign in cookie' }) : h('span', { class: 'pill rk ' + (t.power === 'critical' || t.power === 'high' ? 'high' : 'med'), text: PWR[t.power] })) : null), h('div', { class: 'hint', text: t.via + ' · ' + new Date(t.t).toLocaleTimeString() + (t.masked ? ' · ' + t.masked : '') }));
+  for (const l of t.lines || []) c.append(h('div', { text: l }));
+  const s = t.summary; if (s) {
+    const rows = [['Signed in as', s.user || '–'], ['Service it opens', s.audienceName || s.audience || '–'], ['App it was issued to', s.appName || s.app || '–'], ['Tenant (company)', s.tenant || '–'], ['Expires', s.expires ? new Date(s.expires).toLocaleTimeString() + (s.minutesLeft > 0 ? ' (in ' + s.minutesLeft + ' min)' : ' (expired)') : '–'], ['Two-step used', s.mfa ? 'Yes' : 'No / not shown']];
+    c.append(kv(rows)); if (s.scopes.length) { c.append(h('div', { class: 'sh', text: 'What it allows' })); for (const sc of s.scopes) c.append(h('div', { class: 'warn ' + (sc.risk === 'high' ? 'high' : sc.risk === 'med' ? 'warn' : ''), }, h('b', { text: sc.name + ': ' }), sc.text)); }
+  }
+  if (t.flags) c.append(kv([['HttpOnly', t.flags.httpOnly ? 'Yes (page scripts cannot read it)' : 'No'], ['Secure', t.flags.secure ? 'Yes' : 'No'], ['SameSite', t.flags.sameSite || 'not set'], ['Expires', t.flags.expires ? new Date(t.flags.expires).toLocaleString() : 'end of session']]));
+  return c;
+}
+function drawM365(body, title) {
+  title.textContent = 'Microsoft 365 protection';
+  if (!tokData) { body.append(h('div', { class: 'hint', text: 'Loading…' })); return; }
+  body.append(h('div', { class: 'hint', text: 'Sign-ins to Microsoft 365 are moved into the "' + tokData.container + '" container before you type anything, so no other tab can see them. Below is what Silos has seen, explained. The token values themselves are never stored or shown, only a short fingerprint.' }));
+  const bad = tokData.log.filter(x => x.level !== 'info');
+  body.append(h('div', { class: 'sh big', text: 'Warnings and blocked theft attempts' }));
+  if (!bad.length) body.append(h('div', { class: 'hint', text: 'None. Nothing has tried to take or misuse your tokens.' }));
+  for (const e of bad) {
+    const d = e.detail || {}; const card = h('div', { class: 'warn ' + (e.level === 'high' ? 'high' : 'warn') }, h('b', { text: (e.level === 'high' ? 'Serious: ' : 'Warning: ') }), e.text, h('div', { class: 'hint', text: new Date(e.t).toLocaleTimeString() + (e.host ? ' · on ' + e.host : '') }));
+    if (d.scopes && d.scopes.length) for (const sc of d.scopes) card.append(h('div', { class: 'hint', text: '• ' + sc.name + ': ' + sc.text }));
+    if (d.redirectHost) card.append(h('div', { class: 'hint', text: 'Would send the result to: ' + d.redirectHost }));
+    body.append(card);
+  }
+  const info = tokData.log.filter(x => x.level === 'info'); for (const e of info.slice(0, 3)) body.append(h('div', { class: 'hint', text: '• ' + e.text }));
+  body.append(h('div', { class: 'sh big', text: 'Tokens seen' }));
+  if (!tokData.tokens.length) body.append(h('div', { class: 'hint', text: 'None yet. Sign in to Microsoft 365 in this browser and they will appear here.' }));
+  for (const t of tokData.tokens) body.append(tokenCard(t));
+  body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear this list', onclick: () => call('m365:clear').then(loadTok) })));
+}
+
+let toolsInfo = null, lastFinished = null;
+const dlPct = d => d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0;
+function dlItem(d) {
+  const pct = dlPct(d);
+  return h('div', { class: 'item' }, h('b', { text: d.name }),
+    h('div', { class: 'hint', text: d.state === 'completed' ? 'Done' + (d.total > 100 ? ' · ' + fmt(d.total) : '') : d.state === 'cancelled' ? 'Cancelled. Partial data was removed.' : d.state === 'progressing' ? (d.kind === 'media' ? (d.total > 0 ? pct + '%' : 'Working…') : fmt(d.received) + (d.total > 0 ? ' of ' + fmt(d.total) + ' (' + pct + '%)' : '')) : d.state }),
+    d.error ? h('div', { class: 'warn', text: d.error }) : null,
+    d.state === 'progressing' ? h('div', { class: 'bar' }, h('i', { style: 'width:' + pct + '%' })) : null,
+    h('div', { class: 'row' }, d.state === 'completed' ? h('button', { class: 'btn', text: 'Show in folder', onclick: () => call('download:show', d.id).then(r => r === 'folder' && toast('Opened the Downloads folder')) }) : null,
+      d.state === 'progressing' ? h('button', { class: 'btn dng', text: 'Cancel', onclick: () => call('download:cancel', d.id) }) : null));
+}
+/* Sticky strip at the top of the audio/video panel: progress stays next to the Save buttons. */
+function dlStrip() {
+  if (!S.downloads.length) return null;
+  const busy = S.downloads.filter(d => d.state === 'progressing'), rest = S.downloads.filter(d => d.state !== 'progressing').slice(0, busy.length ? 1 : 2);
+  return h('div', { class: 'dlstrip' }, h('h3', { text: busy.length ? 'Saving…' : 'Recent' }), [...busy, ...rest].map(dlItem),
+    h('button', { class: 'btn', text: 'All downloads', onclick: () => openPanel('downloads') }));
+}
+function started() { toast('Download started. Progress is shown here and on the download button.'); }
+/* ---- mix audio and video ---- */
+const mix = { video: null, audio: null, mode: 'replace', volume: 100, extra: { video: [], audio: [] } };
+function mixSection() {
+  const done = S.downloads.filter(d => d.state === 'completed' && d.path);
+  const pickSel = kind => {
+    const cur = mix[kind]; const sel = h('select', { class: 'field', 'aria-label': kind === 'video' ? 'Video file' : 'Audio file' });
+    sel.append(h('option', { value: '', text: kind === 'video' ? 'Video: choose…' : 'Audio: choose…' }));
+    for (const d of done) sel.append(h('option', { value: 'id:' + d.id, text: d.name, selected: cur && cur.id === d.id }));
+    for (const x of mix.extra[kind]) sel.append(h('option', { value: 'tk:' + x.token, text: x.name, selected: cur && cur.token === x.token }));
+    sel.append(h('option', { value: 'pick', text: 'Browse for a file…' }));
+    sel.onchange = async () => {
+      const v = sel.value;
+      if (v === 'pick') { const r = await call('media:pick', kind); if (r) { mix.extra[kind].push(r); mix[kind] = { token: r.token }; } else sel.value = cur ? (cur.id ? 'id:' + cur.id : 'tk:' + cur.token) : ''; }
+      else if (v.startsWith('id:')) mix[kind] = { id: +v.slice(3) }; else if (v.startsWith('tk:')) mix[kind] = { token: v.slice(3) }; else mix[kind] = null;
+      drawPanel();
+    };
+    return sel;
+  };
+  const ready = mix.video && mix.audio;
+  return h('div', { class: 'sec' }, h('h3', { text: 'Mix audio and video' }),
+    h('div', { class: 'hint', text: 'Combine a video file and an audio file into one new file. The originals are not changed.' }),
+    pickSel('video'), pickSel('audio'),
+    seg([['replace', 'Replace the sound'], ['blend', 'Blend with original sound']], mix.mode, v => { mix.mode = v; drawPanel(); }),
+    h('div', { class: 'hint', text: mix.mode === 'replace' ? 'The new audio plays instead of the video’s own sound.' : 'The video’s own sound and the new audio play together.' }),
+    h('div', { class: 'field' }, h('label', { for: 'mixvol', text: 'New audio volume: ' + mix.volume + '%' }), h('input', { type: 'range', id: 'mixvol', min: '10', max: '200', step: '10', value: String(mix.volume), oninput: e => { mix.volume = +e.target.value; e.target.previousSibling.textContent = 'New audio volume: ' + mix.volume + '%'; } })),
+    h('button', { class: 'btn pri', disabled: !ready, text: 'Mix into one file', onclick: () => call('media:mix', { video: mix.video, audio: mix.audio, mode: mix.mode, volume: mix.volume }).then(r => r && r.ok && toast('Mixing started')) }),
+    h('div', { class: 'hint', text: 'The result is saved in your Downloads folder as mixed-….mp4. The video picture is copied without re-encoding; the sound is saved as AAC.' }));
+}
+function loadTools() { call('tools:status').then(s => { toolsInfo = s; if (panel === 'media') drawPanel(); }); }
+/* ---- shared helpers for the day-grouped panels ---- */
+let histData = null, histQuery = '', hqT = null, repDays = null, armedKey = null, armedT = null; const openKeys = new Map();
+const hostOfUrl = u => { try { return new URL(u).hostname; } catch (e) { return u; } };
+const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+function dayLabel(day) { const now = new Date(); if (day === ymd(now)) return 'Today'; if (day === ymd(new Date(now.getTime() - 864e5))) return 'Yesterday'; return new Date(day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }); }
+function dayGroup(key, label, summary, defOpen, body) {
+  const open = openKeys.has(key) ? openKeys.get(key) : defOpen;
+  const toggle = () => { openKeys.set(key, !open); drawPanel(); };
+  return h('div', { class: 'dayg' }, h('div', { class: 'dayhead', role: 'button', tabindex: '0', 'aria-expanded': String(open), onclick: toggle, onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } } },
+    h('span', { class: 'chev', text: open ? '▾' : '▸' }), h('span', { class: 'dl', text: label }), h('span', { class: 'ds', text: summary })), open ? h('div', { class: 'daybody' }, body) : null);
+}
+/* Destructive buttons ask twice: first tap arms it, second tap within 4 seconds does it. */
+function confirmBtn(label, key, action, cls) {
+  return h('button', { class: (cls || 'btn') + (armedKey === key ? ' armed' : ''), text: armedKey === key ? 'Tap again to confirm' : label, onclick: () => {
+    if (armedKey === key) { clearTimeout(armedT); armedKey = null; action(); }
+    else { armedKey = key; clearTimeout(armedT); armedT = setTimeout(() => { armedKey = null; if (S && S.panelOpen) drawPanel(); }, 4000); drawPanel(); } } });
+}
+function hostRow(x) {
+  const i = x.info; const RK = { low: 'Low risk', med: 'Worth a look', high: 'Higher risk' };
+  const tip = i ? h('div', { class: 'tipbox ' + i.risk, role: 'tooltip' }, h('div', { class: 'th', text: i.name + ' \u00b7 ' + i.cat }), h('div', { text: i.what }), i.lines.map(l => h('div', { class: 'tl', text: l })), h('div', { class: 'tr', text: RK[i.risk] })) : null;
+  const canAct = x.party !== 'first' && !x.local;
+  const rule = (r) => call('host:rule', x.host, r).then(() => { if (panel === 'privacy') loadReport(); });
+  const acts = !canAct ? null : x.rule ? h('div', { class: 'hacts' }, h('span', { class: 'pill', style: 'background:#30a46c;color:#fff', text: x.rule === 'block' ? 'blocked from now on' : 'neutralized from now on' }), h('button', { class: 'btn sm', text: 'Allow again', onclick: e => { e.stopPropagation(); rule('allow'); } }))
+    : h('div', { class: 'hacts' }, h('button', { class: 'btn sm', title: 'Stop every future request to ' + x.host + ' from any tab', text: 'Block', onclick: e => { e.stopPropagation(); rule('block'); } }),
+      h('button', { class: 'btn sm', title: 'Answer future requests to ' + x.host + ' with an empty harmless reply, so pages keep working but nothing is sent', text: 'Redirect to empty', onclick: e => { e.stopPropagation(); rule('redirect'); } }));
+  return h('div', { class: 'item hasTip', tabindex: '0', 'aria-label': i ? i.name + '. ' + i.what + ' ' + i.lines.join(' ') : x.host },
+    h('div', { class: 'hline' }, h('b', { class: 'hn', text: x.host }), h('span', { class: 'pill', text: x.party === 'first' ? 'this site' : 'third-party' }), x.tracker ? h('span', { class: 'pill', style: 'background:#fde2e2;color:#9b1c1c', text: 'tracker' }) : null, x.local ? h('span', { class: 'pill', text: 'local' }) : null, i && i.risk !== 'low' && x.party !== 'first' ? h('span', { class: 'pill rk ' + i.risk, text: i.pill || (i.risk === 'high' ? 'higher risk' : 'check') }) : null),
+    h('div', { class: 'hint', text: x.requests + ' sent (' + fmt(x.sent) + ')' + (x.cookies ? ', ' + x.cookies + ' with cookies' : '') + (x.referer ? ', ' + x.referer + ' told it the previous site' : '') + (x.blocked ? ', ' + x.blocked + ' blocked' : '') + (x.insecure ? ', NOT encrypted' : '') }), acts, tip);
+}
+function loadHistory() { call('history:get', histQuery).then(r => { if (r && panel === 'history') { histData = r; drawPanel(); } }); }
+let reportScope = 'tab', reportData = null, reportTimer = null;
+function loadReport() { if (reportScope === 'days') call('report:days').then(r => { if (r && panel === 'privacy') { repDays = r; drawPanel(); } }); else call('report:get', reportScope).then(r => { if (r && panel === 'privacy') { reportData = r; drawPanel(); } }); }
+
+function openPanel(name) { if (S.panelOpen && panel === name) { closePanel(); return; } clearInterval(reportTimer); if (name === 'circles') { cirData = null; vaultData = null; loadCircles(true); reportTimer = setInterval(loadCircles, 2000); } if (name === 'm365') { tokData = null; loadTok(true); reportTimer = setInterval(loadTok, 2000); } if (name === 'threat') { thrData = null; loadThreat(true); reportTimer = setInterval(loadThreat, 2000); } if (name === 'inspect') { inspData = null; reportTimer = setInterval(loadInspect, 1200); loadInspect(true); } if (name === 'media') loadTools(); if (name === 'history') { histData = null; histQuery = ''; } if (name === 'privacy') { reportData = null; repDays = null; reportTimer = setInterval(loadReport, 2500); } panel = name; call('panel', true); S.panelOpen = true; drawPanel(); $('#panel').hidden = false; }
+function closePanel() { clearInterval(reportTimer); panel = null; call('panel', false); if (S) S.panelOpen = false; $('#panel').hidden = true; }
+function seg(options, current, onPick) { return h('div', { class: 'seg', role: 'group' }, options.map(([v, l]) => h('button', { type: 'button', 'aria-pressed': String(v === current), text: l, onclick: () => onPick(v) }))); }
+function sw(label, hint, checked, onChange) { return h('label', { class: 'sw' }, h('input', { type: 'checkbox', checked, onchange: e => onChange(e.target.checked) }), h('span', null, h('b', { text: label }), hint ? h('div', { class: 'hint', text: hint }) : null)); }
+
+/* A native dropdown that is open must not be rebuilt under the user's finger, or it flashes and vanishes. */
+let selT = null;
+const selectActive = () => { const a = document.activeElement; return !!(a && a.tagName === 'SELECT' && $('#pbody').contains(a)); };
+document.addEventListener('change', e => { if (e.target && e.target.tagName === 'SELECT') setTimeout(() => e.target.blur(), 0); }, true);
+function drawPanel() {
+  if (selectActive()) { clearTimeout(selT); selT = setTimeout(() => { if (S && S.panelOpen && panel) drawPanel(); }, 300); return; }
+  const body = $('#pbody'); const keepScroll = body.scrollTop; const focus = document.activeElement && document.activeElement.id;
+  body.textContent = ''; const t = active(); const title = $('#ptitle');
+  if (panel === 'site') {
+    title.textContent = 'Site protections';
+    const dom = t.host || 'this page';
+    body.append(h('div', { class: 'sec' }, h('h3', { text: 'This tab' }),
+      h('div', { class: 'item' }, h('div', null, h('span', { class: 'pill', style: 'background:' + t.color + ';color:#fff;border:0', text: t.containerLabel }), t.secure === 'secure' ? 'Encrypted (https)' : t.secure === 'insecure' ? 'Not encrypted' : 'Built-in page'),
+        h('div', { class: 'hint', text: t.container === 'iso' ? 'Sealed silo. Its cookies, storage and cache exist only in this tab and are erased when it closes. No other tab can read them.' : 'Shares storage only with other tabs in the “' + t.containerLabel + '” container. Isolated tabs and other containers cannot see it.' }),
+        h('div', { class: 'hint', text: 'Blocked here: ' + t.blocked.requests + ' tracker or blocked requests, ' + t.blocked.cookies + ' cookies.' + (t.denied.length ? ' Denied permission requests: ' + t.denied.join(', ') + '.' : '') }))));
+    if (t.host) {
+      body.append(h('div', { class: 'sec' }, h('h3', { text: 'Cookies for ' + dom }),
+        seg([['default', 'Use global'], ['allow', 'Allow'], ['block', 'Block']], t.siteRule, v => call('site:rule', t.host, v)),
+        h('div', { class: 'hint', text: 'Global mode is “' + ({ all: 'allow all', 'third-party': 'block third-party', none: 'block all' })[S.settings.cookieMode] + '”. Blocking is applied after a reload.' }),
+        h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear this tab’s data and reload', onclick: () => call('site:clear') }), h('button', { class: 'btn dng', text: 'Block this site', onclick: () => { call('site:block', t.host); toast('Blocked ' + t.host); } }))));
+    }
+    if (S.blockedSites.length) body.append(h('div', { class: 'sec' }, h('h3', { text: 'Blocked sites' }), S.blockedSites.map(s => h('div', { class: 'row' }, h('span', { text: s }), h('button', { class: 'btn', text: 'Unblock', onclick: () => call('site:unblock', s) })))));
+  } else if (panel === 'vpn') {
+    title.textContent = 'VPN and proxy'; const p = S.settings.proxy;
+    const rule = h('input', { type: 'text', id: 'prule', value: p.rule, placeholder: 'socks5://host:1080', spellcheck: 'false' });
+    const user = h('input', { type: 'text', id: 'puser', value: p.user, autocomplete: 'off' });
+    const pass = h('input', { type: 'password', id: 'ppass', value: p.pass, autocomplete: 'off' });
+    body.append(
+      h('div', { class: 'warn', text: 'This sends the browser’s traffic through a proxy server you provide. It does not tunnel other apps. For a whole-device VPN, use your VPN provider’s app. Many providers offer a SOCKS5 or HTTPS proxy address you can enter here.' }),
+      sw('Route through the proxy', null, p.enabled, v => call('settings:set', { proxy: { enabled: v } })),
+      h('div', { class: 'field' }, h('label', { for: 'prule', text: 'Proxy address' }), rule),
+      h('div', { class: 'row' }, h('div', { class: 'field', style: 'flex:1' }, h('label', { for: 'puser', text: 'User (optional)' }), user), h('div', { class: 'field', style: 'flex:1' }, h('label', { for: 'ppass', text: 'Password' }), pass)),
+      h('button', { class: 'btn pri', text: 'Save proxy settings', onclick: () => call('settings:set', { proxy: { rule: rule.value, user: user.value, pass: pass.value } }).then(() => toast('Saved')) }),
+      h('div', { class: 'sec', style: 'margin-top:16px' }, h('h3', { text: 'Which tabs' }), seg([['all', 'Every tab'], ['tab', 'Only tabs I mark']], p.scope, v => call('settings:set', { proxy: { scope: v } })), h('div', { class: 'hint', text: p.scope === 'tab' ? 'Open a new tab with the VPN switch below. Tabs in a shared container share one setting.' : 'All tabs use the proxy while it is switched on.' })),
+      p.scope === 'tab' ? h('button', { class: 'btn', text: 'New isolated tab through the proxy', onclick: () => call('tab:new', { container: 'iso', proxied: true }) }) : null,
+      sw('Kill switch', 'If the proxy is down, pages fail instead of silently using your normal connection. Always on while the proxy is enabled.', p.killSwitch, v => call('settings:set', { proxy: { killSwitch: v } })),
+      h('div', { class: 'sec' }, h('h3', { text: 'DNS and leaks' }), seg([['off', 'Default'], ['cloudflare', 'Cloudflare'], ['quad9', 'Quad9']], S.settings.secureDns, v => call('settings:set', { secureDns: v })), h('div', { class: 'hint', text: 'Encrypted DNS stops your network from seeing which sites you look up. WebRTC is restricted while the proxy is on so it cannot reveal your real address.' }),
+        h('button', { class: 'btn', text: 'Check my visible IP address', onclick: () => call('tab:new', { container: 'iso', url: 'https://api.ipify.org' }) })));
+  } else if (panel === 'media') {
+    title.textContent = 'Audio and video';
+    const strip = dlStrip(); if (strip) body.append(strip);
+    body.append(h('div', { class: 'hint', text: 'Only save media you have the right to keep. DRM-protected streams and sites whose terms forbid downloading are not supported and are your responsibility.' }));
+    const biggest = k => S.media.filter(m => m.kind === k).sort((x, y) => (y.size || 0) - (x.size || 0))[0];
+    const bv = biggest('video'), ba = biggest('audio');
+    if (bv && ba) body.append(h('div', { class: 'sec' }, h('h3', { text: 'Video with sound, in one file' }),
+      h('div', { class: 'hint', text: 'This page serves the picture and the sound separately. One button saves both and joins them for you.' }),
+      h('div', { class: 'hint', text: 'Picture: ' + (bv.size ? fmt(bv.size) : 'video file') + '   Sound: ' + (ba.size ? fmt(ba.size) : 'audio file') + ' (largest of each is used)' }),
+      h('button', { class: 'btn pri', text: 'Save video with sound', onclick: () => call('media:download', { mode: 'together', videoUrl: bv.url, audioUrl: ba.url }).then(started) })));
+    else if (bv) body.append(h('div', { class: 'hint', text: 'Only a video file was found. Many sites keep the sound in a separate file that appears once you press play. If your saved video has no sound, use “Save video with sound” under Whole page below.' }));
+    body.append(h('div', { class: 'sec' }, h('h3', { text: 'Found on this page (' + S.media.length + ')' }),
+      S.media.length ? S.media.map(m => h('div', { class: 'item' }, h('div', null, h('span', { class: 'pill', text: m.kind.toUpperCase() }), m.size ? fmt(m.size) : ''), h('div', { class: 'u', text: m.url.length > 140 ? m.url.slice(0, 140) + '…' : m.url }),
+        h('div', { class: 'row' }, h('button', { class: 'btn pri', text: m.kind === 'hls' || m.kind === 'dash' ? 'Save stream' : m.kind === 'audio' ? 'Save audio' : 'Save video', onclick: () => call('media:download', { mode: m.kind === 'hls' || m.kind === 'dash' ? 'stream' : 'direct', url: m.url }).then(started) }),
+          m.kind === 'hls' || m.kind === 'dash' ? h('button', { class: 'btn', text: 'Audio only', onclick: () => call('media:download', { mode: 'stream', url: m.url, audioOnly: true }).then(started) }) : null)))
+        : h('div', { class: 'hint', text: 'Nothing detected yet. Press play on the page, then check again. Streams that use encrypted or segmented delivery may need the option below.' })));
+    const ts = toolsInfo;
+    body.append(h('div', { class: 'sec' }, h('h3', { text: 'Video tools' }),
+      h('div', { class: 'hint', text: !ts ? 'Checking…' : (ts.ytdlp.ok ? 'yt-dlp: ready. ' : 'yt-dlp: not installed. ') + (ts.ffmpeg.ok ? 'ffmpeg: ready.' : ts.ffmpegInstallable ? 'ffmpeg: not installed.' : 'ffmpeg: not installed (on a Mac: brew install ffmpeg).') }),
+      ts && (!ts.ytdlp.ok || (!ts.ffmpeg.ok && ts.ffmpegInstallable)) ? h('button', { class: 'btn pri', disabled: ts.installing, text: ts.installing ? 'Installing… see Downloads' : 'Install video tools', onclick: () => { call('tools:install').then(s => { toolsInfo = s; if (panel === 'media') drawPanel(); }); toolsInfo = Object.assign({}, ts, { installing: true }); drawPanel(); toast('Downloading from github.com and checking checksums'); } }) : null,
+      h('div', { class: 'hint', text: 'Downloads yt-dlp and ffmpeg from their official GitHub releases into this app’s own folder and verifies their checksums. Nothing is installed system-wide.' })));
+    body.append(h('div', { class: 'sec' }, h('h3', { text: 'Whole page with yt-dlp' }), h('div', { class: 'hint', text: 'Finds the best picture and the best sound for this page and joins them into one file automatically. Joining video and audio needs ffmpeg.' }),
+      h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Save video with sound', onclick: () => call('media:page', false).then(started) }), h('button', { class: 'btn', text: 'Sound only (mp3)', onclick: () => call('media:page', true).then(started) }))));
+    body.append(h('div', { class: 'sec' }, h('h3', { text: 'Tool paths' }),
+      h('div', { class: 'field' }, h('label', { for: 'ytp', text: 'yt-dlp' }), h('input', { type: 'text', id: 'ytp', value: S.settings.ytdlpPath, onchange: e => call('settings:set', { ytdlpPath: e.target.value }) })),
+      h('div', { class: 'field' }, h('label', { for: 'ffp', text: 'ffmpeg' }), h('input', { type: 'text', id: 'ffp', value: S.settings.ffmpegPath, onchange: e => call('settings:set', { ffmpegPath: e.target.value }) }))));
+  } else if (panel === 'addc') {
+    title.textContent = 'New container';
+    const name = h('input', { type: 'text', id: 'cname', placeholder: 'e.g. Banking', maxlength: '24', value: addName, autocomplete: 'off', oninput: e => { addName = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') create(); } });
+    const create = () => { if (!addName.trim()) { toast('Give the container a name.'); return; } call('container:add', addName.trim(), addColor).then(() => { closePanel(); toast('Container created'); }); };
+    body.append(h('div', { class: 'hint', text: 'A container keeps cookies and sign-ins between visits, but only for tabs opened in it. Isolated tabs and other containers cannot see it.' }),
+      h('div', { class: 'field' }, h('label', { for: 'cname', text: 'Name' }), name),
+      h('div', { class: 'row' }, ADD_COLORS.map(c => h('button', { class: 'btn', style: 'background:' + c + ';width:30px;height:30px;padding:0;' + (c === addColor ? 'outline:3px solid var(--ink);outline-offset:2px' : ''), 'aria-label': 'Colour ' + c, 'aria-pressed': String(c === addColor), onclick: () => { addColor = c; drawPanel(); } }))),
+      h('button', { class: 'btn pri', style: 'margin-top:12px', text: 'Create', onclick: create }));
+  } else if (panel === 'privacy') {
+    title.textContent = 'Privacy report';
+    body.append(seg([['tab', 'This tab'], ['all', 'Open tabs'], ['days', 'By day']], reportScope, v => { reportScope = v; reportData = null; repDays = null; loadReport(); }));
+    if (reportScope === 'days') {
+      if (!repDays) { body.append(h('div', { class: 'hint', text: 'Loading…' })); loadReport(); }
+      else {
+        if (!repDays.keep) body.append(h('div', { class: 'warn', text: 'Recording is off. Turn on “Keep history” in the History panel to build this daily report.' }));
+        body.append(h('div', { class: 'hint', text: 'One entry per day, kept only on this computer: host names and sizes, never page addresses or cookie values.' }));
+        if (!repDays.days.length) body.append(h('div', { class: 'hint', text: 'Nothing recorded yet.' }));
+        repDays.days.forEach((d, i) => {
+          const t = d.totals;
+          body.append(dayGroup('rep:' + d.day, dayLabel(d.day), t.hosts + ' hosts · ' + fmt(t.sent), i === 0,
+            [h('div', { class: 'hint', text: t.thirdPartyHosts + ' third-party, ' + t.trackerHosts + ' known trackers, ' + t.requests + ' requests, ' + t.cookiesSent + ' with cookies, ' + t.blocked + ' blocked.' }), d.rows.map(hostRow),
+              confirmBtn('Clear this day', 'rd:' + d.day, () => call('report:clear', { scope: 'day', day: d.day }).then(loadReport))]));
+        });
+        if (repDays.days.length) body.append(h('div', { class: 'row' }, confirmBtn('Clear the whole report', 'rdall', () => call('report:clear', { scope: 'days' }).then(loadReport), 'btn dng'),
+          h('button', { class: 'btn', text: 'Save as text file', onclick: () => call('report:export', 'days').then(n => n && toast('Saved ' + n + ' in Downloads')) })));
+      }
+    } else if (!reportData) { body.append(h('div', { class: 'hint', text: 'Loading…' })); loadReport(); }
+    else {
+      const r = reportData, t = r.totals;
+      body.append(
+        h('div', { class: 'item' }, h('b', { text: 'This page talked to ' + t.hosts + ' hosts' }),
+          h('div', { class: 'hint', text: t.thirdPartyHosts + ' belong to other companies (third-party), ' + t.trackerHosts + ' are known trackers.' }),
+          h('div', { class: 'hint', text: t.requests + ' requests sent, about ' + fmt(t.sent) + ' leaving your computer. ' + t.cookiesSent + ' carried cookies. ' + t.blocked + ' were blocked' + (t.insecure ? '. ' + t.insecure + ' were not encrypted.' : '.') })),
+        h('div', { class: 'sec' }, h('h3', { text: 'Where it went' }), r.rows.length ? r.rows.map(hostRow) : h('div', { class: 'hint', text: 'Nothing sent yet. Load a page.' })),
+        h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Save report as text file', onclick: () => call('report:export', reportScope).then(n => n && toast('Saved ' + n + ' in Downloads')) }), confirmBtn('Clear', 'rclear', () => call('report:clear', { scope: reportScope }).then(loadReport), 'btn dng')),
+        h('div', { class: 'sec' }, h('h3', { text: 'What the browser does by itself' }), h('ul', { class: 'hint', style: 'padding-left:18px;margin:0' }, r.browser.map(x => h('li', { text: x })))),
+        h('div', { class: 'sec' }, h('h3', { text: 'Not covered here' }), h('ul', { class: 'hint', style: 'padding-left:18px;margin:0' }, r.notCovered.map(x => h('li', { text: x })))));
+    }
+  } else if (panel === 'circles') {
+    drawCircles(body, title);
+  } else if (panel === 'm365') {
+    drawM365(body, title);
+  } else if (panel === 'threat') {
+    drawThreat(body, title);
+  } else if (panel === 'inspect') {
+    drawInspect(body, title);
+  } else if (panel === 'history') {
+    title.textContent = 'History';
+    body.append(h('div', { class: 'field' }, h('input', { type: 'text', id: 'hq', placeholder: 'Search history', value: histQuery, autocomplete: 'off', oninput: e => { histQuery = e.target.value; clearTimeout(hqT); hqT = setTimeout(loadHistory, 250); } })));
+    if (!histData) { body.append(h('div', { class: 'hint', text: 'Loading…' })); loadHistory(); }
+    else {
+      body.append(sw('Keep history', 'Saved only on this computer: page addresses and titles, never page content. Also feeds the daily privacy report.', histData.keep, v => call('settings:set', { keepHistory: v }).then(loadHistory)),
+        h('div', { class: 'hint', text: 'Keep for' }), seg([[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year']], histData.keepDays, v => call('settings:set', { historyDays: v }).then(loadHistory)));
+      if (!histData.days.length) body.append(h('div', { class: 'hint', style: 'margin-top:12px', text: histQuery ? 'No matches.' : 'No history yet.' }));
+      histData.days.forEach((d, i) => body.append(dayGroup('his:' + d.day, dayLabel(d.day), d.entries.length + (d.entries.length === 1 ? ' page' : ' pages'), histQuery ? true : i === 0,
+        [d.entries.map(e => h('div', { class: 'hrow' }, h('a', { title: e.url, onclick: () => call('nav:go', S.activeId, e.url) }, h('span', { class: 'ht', text: new Date(e.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }), h('span', { class: 'hn', text: e.title || hostOfUrl(e.url) }), h('span', { class: 'hu', text: hostOfUrl(e.url) })), h('button', { class: 'x', 'aria-label': 'Remove from history', title: 'Remove', text: '×', onclick: () => call('history:remove', e.id).then(loadHistory) }))),
+          confirmBtn('Clear this day', 'hd:' + d.day, () => call('history:clearDay', d.day).then(loadHistory))])));
+      if (histData.days.length) body.append(h('div', { class: 'row', style: 'margin-top:10px' }, confirmBtn('Clear all history', 'hall', () => call('history:clearAll').then(loadHistory), 'btn dng')));
+    }
+  } else if (panel === 'downloads') {
+    title.textContent = 'Downloads';
+    body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear list', onclick: () => call('download:clear') })));
+    body.append(mixSection());
+    if (!S.downloads.length) body.append(h('div', { class: 'hint', text: 'Nothing downloaded in this session.' }));
+    for (const d of S.downloads) body.append(dlItem(d));
+  } else if (panel === 'settings') {
+    title.textContent = 'Settings'; const s = S.settings;
+    body.append(
+      h('div', { class: 'sec' }, h('h3', { text: 'Isolation' }), seg([[true, 'Strict: every tab sealed'], [false, 'Allow containers']].map(([v, l]) => [String(v), l]), String(s.strictIsolation), v => call('settings:set', { strictIsolation: v === 'true' })), h('div', { class: 'hint', text: s.strictIsolation ? 'Every tab is its own sealed silo and forgets everything when closed. You will need to sign in again each time.' : 'You can open tabs in named containers (Work, Personal) that keep sign-ins, shared only by tabs in the same container. Isolated tabs stay sealed.' })),
+      h('div', { class: 'sec' }, h('h3', { text: 'Cookies' }), seg([['all', 'Allow all'], ['third-party', 'Block third-party'], ['none', 'Block all']], s.cookieMode, v => call('settings:set', { cookieMode: v })), h('div', { class: 'hint', text: 'Third-party cookies are the ones ad and tracking sites set from inside other pages. Per-site exceptions are under the shield button.' })),
+      h('div', { class: 'sec' }, h('h3', { text: 'Security' }),
+        sw('HTTPS only', 'Upgrade plain http to https. If the secure version fails you are asked before using http. Local addresses are exempt.', s.httpsOnly, v => call('settings:set', { httpsOnly: v })),
+        sw('Block known trackers', 'Stops requests to common ad and tracking hosts.', s.blockTrackers, v => call('settings:set', { blockTrackers: v })),
+        sw('Speed dial: show most visited sites', 'The new-tab page fills with your most visited sites (from your local history) next to the sites you pinned.', s.speedDial !== false, v => call('settings:set', { speedDial: v })),
+        sw('Hide empty ad boxes', 'Removes the blank “Advertisement” spaces left where ads and trackers were blocked, so the page closes up.', s.hideAds !== false, v => call('settings:set', { hideAds: v })),
+        sw('Warn before risky links', 'Raw IP addresses, @ tricks, lookalike brand names and abused domain endings get a warning page first.', s.warnRiskyLinks, v => call('settings:set', { warnRiskyLinks: v }))),
+      h('div', { class: 'sec' }, h('h3', { text: 'Search engine' }), seg([['duckduckgo', 'DuckDuckGo'], ['startpage', 'Startpage'], ['google', 'Google'], ['bing', 'Bing']], s.searchEngine, v => call('settings:set', { searchEngine: v }))),
+      h('div', { class: 'sec' }, h('h3', { text: 'Always on' }), h('ul', { class: 'hint', style: 'padding-left:18px;margin:0' }, ['Each tab is a separate sandboxed process with its own storage', 'Camera, microphone, location and notification requests are denied', 'Certificate errors cannot be bypassed', 'Cross-site Referer is cut to the site name; Global Privacy Control is sent', 'Pages cannot open file, data or custom-protocol addresses', 'Risky download types ask before saving'].map(x => h('li', { text: x })))),
+      s.strictIsolation ? null : h('div', { class: 'sec' }, h('h3', { text: 'Containers' }), h('div', { class: 'hint', text: 'Isolated tabs forget everything when closed. A container such as Work keeps your sign-in for the tabs you open in it, and nothing else can reach it.' }), S.containers.map(c => h('div', { class: 'row' }, h('span', { class: 'pill', style: 'background:' + c.color + ';color:#fff;border:0', text: c.name }))), h('button', { class: 'btn', text: 'Add a container', onclick: addContainer })));
+  }
+  body.scrollTop = keepScroll; if (focus && document.getElementById(focus) && document.getElementById(focus) !== document.activeElement) { const f = document.getElementById(focus); if (f.tagName === 'INPUT' && f.type !== 'checkbox') { f.focus(); try { f.setSelectionRange(f.value.length, f.value.length); } catch (e) { /* not a text field */ } } }
+}
+let addName = '', addColor = '#2f6fed';
+const ADD_COLORS = ['#2f6fed', '#1f9d6b', '#c2410c', '#9333ea', '#be185d', '#0e7490', '#a16207'];
+function addContainer() { clearInterval(reportTimer); addName = ''; addColor = ADD_COLORS[0]; panel = 'addc'; call('panel', true); S.panelOpen = true; drawPanel(); $('#panel').hidden = false; }
+
+/* ---------- wiring ---------- */
+$('#newtab').onclick = () => call('tab:new', { container: 'iso' });
+$('#newtabIn').onclick = () => call('tab:newmenu'); $('#newtab').oncontextmenu = e => { e.preventDefault(); call('tab:newmenu'); };
+window.silo.on('add-container', () => addContainer());
+$('#back').onclick = () => call('nav:back', S.activeId); $('#fwd').onclick = () => call('nav:forward', S.activeId); $('#reload').onclick = () => call('nav:reload', S.activeId);
+$('#addr').addEventListener('keydown', e => { if (e.key === 'Enter') { call('nav:go', S.activeId, e.target.value); e.target.blur(); } else if (e.key === 'Escape') { e.target.value = active().url; e.target.blur(); } });
+$('#go').onclick = () => { call('nav:go', S.activeId, $('#addr').value); $('#addr').blur(); };
+$('#addr').addEventListener('focus', e => e.target.select());
+$('#star').onclick = () => call('bookmark:toggle');
+$('#shield').onclick = () => openPanel('site'); $('#vpn').onclick = () => openPanel('vpn'); $('#mediabtn').onclick = () => openPanel('media'); $('#privbtn').onclick = () => openPanel('privacy'); $('#histbtn').onclick = () => openPanel('history'); $('#inspbtn').onclick = () => openPanel('inspect'); $('#cirbtn').onclick = () => openPanel('circles'); $('#tokbtn').onclick = () => openPanel('m365'); $('#pinbtn').onclick = () => { const b = $('#pinbtn'); b.classList.remove('pinpop'); void b.offsetWidth; b.classList.add('pinpop'); call('pin:toggle').then(r => { if (r === false) toast('Open a website first, then pin it.'); else toast(r ? 'Pinned. It now shows on the new-tab page.' : 'Unpinned.'); }); }; $('#thrbtn').onclick = () => openPanel('threat'); $('#fsbtn').onclick = () => call('window:fullscreen'); $('#dlbtn').onclick = () => openPanel('downloads'); $('#setbtn').onclick = () => openPanel('settings');
+$('#pclose').onclick = closePanel;
+window.silo.on('state', s => { S = s; render(); });
+window.silo.on('toast', toast);
+window.silo.on('focus-address', () => $('#addr').focus());
+window.silo.on('open-panel', n => { if (!S.panelOpen || panel !== n) openPanel(n); });
+window.silo.invoke('state').then(s => { S = s; render(); });

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Silos Browser: every tab sealed</title>
+<style>
+:root{--bg:#f2f5f8;--card:#fff;--ink:#16202e;--mut:#5b6b7e;--line:#d6dde6;--acc:#2f6fed}
+@media(prefers-color-scheme:dark){:root{--bg:#10161d;--card:#1a232d;--ink:#e8eef5;--mut:#98a7b8;--line:#2b3744;--acc:#6c9bff}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.55 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:720px;margin:0 auto;padding:28px 18px 60px}h1{font-size:28px;margin:0 0 6px}h2{font-size:18px;margin:28px 0 8px}
+p{margin:8px 0}.mut{color:var(--mut)}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+a.dl{display:inline-block;background:var(--acc);color:#fff;text-decoration:none;padding:11px 18px;border-radius:10px;font-weight:600}
+a.alt{display:inline-block;margin:4px 12px 4px 0;color:var(--acc)}
+code,pre{font:13px/1.5 ui-monospace,monospace;background:var(--bg);border-radius:6px}code{padding:1px 5px}pre{padding:10px;overflow:auto}
+li{margin:5px 0}.warn{border-left:4px solid #d9a400}
+</style></head><body><main>
+<h1>Silos Browser</h1>
+<p class="mut">A simple browser where every tab is its own sealed silo. Tabs can't see each other, your computer or your local network, so a malicious site can't reach the sign-in session open beside it.</p>
+
+<div class="card" id="main"><p id="detect" class="mut"></p><p><a class="dl" id="big" href="#">Download</a></p><p class="mut" id="ver"></p></div>
+
+<h2>All downloads</h2>
+<p id="all"></p>
+
+<h2>Install in 3 steps</h2>
+<div class="card warn"><b>These builds are not code-signed.</b> Your system will warn you the first time. That is expected. Do step 2 before you run anything.</div>
+<ol>
+<li><b>Download</b> the file for your system above. Also download <a id="sums" href="#">SHA256SUMS.txt</a> from the same release (for the Windows .exe files use <a id="sumsw" href="#">SHA256SUMS-windows.txt</a>).</li>
+<li><b>Verify the SHA-256.</b> Compute the checksum of your download and check that it is identical to the line for that file name in the checksums file. If even one character differs, delete the file and download again.
+<pre>Windows (PowerShell):  Get-FileHash .\Silos-Browser-win32-x64.zip -Algorithm SHA256
+Windows (older cmd):   certutil -hashfile Silos-Browser-win32-x64.zip SHA256
+Mac:                   shasum -a 256 Silos-Browser-darwin-arm64.zip
+Linux:                 sha256sum Silos-Browser-linux-x64.zip</pre>
+Tip: put the downloaded checksums file in the same folder and run <code>shasum -a 256 -c --ignore-missing SHA256SUMS.txt</code> (Mac/Linux).</li>
+<li><b>Run it.</b>
+<ul>
+<li><b>Windows:</b> right-click the zip, <i>Extract All</i>, open the folder and double-click <b>Silos Browser.exe</b> (or <b>Silos-Browser-Setup.exe</b> / <b>Silos-Browser-Portable.exe</b> if you downloaded those). If SmartScreen appears, choose <i>More info</i>, then <i>Run anyway</i>. If it does not start, run <b>Start with log.bat</b> and send the log it writes.</li>
+<li><b>Mac:</b> unzip, drag <b>Silos Browser</b> to Applications. If it says it can't be opened, right-click it, choose <i>Open</i>. If it says "damaged", run <code>xattr -cr "/Applications/Silos Browser.app"</code> in Terminal once.</li>
+<li><b>Linux:</b> unzip, then run <code>./"Silos Browser"</code>. If you get a sandbox error, run <code>./"Silos Browser" --no-sandbox</code>.</li>
+</ul></li>
+</ol>
+
+<h2>What it does, and doesn't</h2>
+<ul>
+<li>Isolated tabs forget everything when closed. Optional containers (Work, Personal) keep sign-ins, shared only by tabs in the same container. You choose in Settings.</li>
+<li>Cookies: allow all, block third-party or block all, with per-site rules. HTTPS-only, tracker blocking, risky-link warnings.</li>
+<li>Privacy report: a live list of every host a page sent data to, and how much.</li>
+<li>VPN option: sends the browser's traffic through a SOCKS5/HTTPS proxy you provide. It is not a device-wide VPN.</li>
+<li>Audio and video saving: direct files work as is. Streams and whole pages need <code>ffmpeg</code> and <code>yt-dlp</code> installed. Save only media you have the right to keep.</li>
+<li>No account, no telemetry, no sync. Not independently security-audited.</li>
+</ul>
+<p class="mut"><a href="/">Back to Nesiam</a></p>
+
+<script>
+/* EDIT THIS ONE LINE: your GitHub "owner/repo" that holds the Silos Browser source and its Releases. */
+const REPO = 'jaykaluza/iT-Toolset';
+const TAG = 'browser-v0.1.0';
+const base = 'https://github.com/' + REPO + '/releases/download/' + TAG + '/';
+const F = {
+  win: ['Windows installer (.exe)', 'Silos-Browser-Setup.exe'],
+  winportable: ['Windows portable (.exe, no install)', 'Silos-Browser-Portable.exe'],
+  winzip: ['Windows (.zip)', 'Silos-Browser-win32-x64.zip'],
+  macarm: ['Mac (Apple silicon: M1 or newer)', 'Silos-Browser-darwin-arm64.zip'],
+  macintel: ['Mac (Intel)', 'Silos-Browser-darwin-x64.zip'],
+  linux: ['Linux (64-bit)', 'Silos-Browser-linux-x64.zip']
+};
+const ua = navigator.userAgent, plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
+let pick = /win/i.test(plat + ua) ? 'win' : /mac/i.test(plat + ua) ? 'macarm' : /linux|x11/i.test(plat + ua) && !/android/i.test(ua) ? 'linux' : null;
+const big = document.getElementById('big'), det = document.getElementById('detect');
+if (false) { det.textContent = 'This page is not configured yet. Set REPO in the page source to your GitHub owner/repo.'; big.hidden = true; }
+else if (pick) { det.textContent = 'Looks like you are on ' + (pick === 'win' ? 'Windows' : F[pick][0]) + '.'; big.textContent = 'Download ' + F[pick][0]; big.href = base + F[pick][1]; if (pick === 'macarm') det.textContent += ' On an older Intel Mac, use the Intel download below.'; }
+else { det.textContent = 'Pick your system below. Silos Browser is a desktop app, so it is not available on phones.'; big.hidden = true; }
+const all = document.getElementById('all');
+for (const k in F) { const a = document.createElement('a'); a.className = 'alt'; a.textContent = F[k][0]; a.href = base + F[k][1]; all.append(a); }
+document.getElementById('sums').href = base + 'SHA256SUMS.txt'; document.getElementById('sumsw').href = base + 'SHA256SUMS-windows.txt';
+</script>
+</main></body></html>

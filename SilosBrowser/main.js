@@ -1,0 +1,979 @@
+'use strict';
+const path = require('path');
+const fs = require('fs');
+const { spawn, spawnSync } = require('child_process');
+const { clipboard, app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, safeStorage, nativeImage, net } = require('electron');
+const policy = require('./src/policy');
+const media = require('./src/media');
+const report = require('./src/report');
+const tools = require('./src/tools');
+const { History } = require('./src/history');
+const inspect = require('./src/inspect');
+require('electron').protocol.registerSchemesAsPrivileged([{ scheme: 'silo-empty', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, bypassCSP: true } }]);
+const siteinfo = require('./src/siteinfo'), circles = require('./src/circles'), certsLib = require('./src/certs'), m365 = require('./src/m365');
+const phish = require('./src/phish'), qr = require('./src/qr'), imginfo = require('./src/imginfo'), { Feeds } = require('./src/feeds');
+let feeds = null; const scanResults = []; let resSeq = 0;
+const insp = new inspect.Inspector(300);
+const pendingBody = new Map();
+let hist = null;
+const { Store } = require('./src/store');
+
+const APP_NAME = 'Silos Browser';
+app.setName(APP_NAME);
+/* The folder name stays as before so existing settings, bookmarks and history are kept after the rename. */
+if (!app.commandLine.hasSwitch('user-data-dir')) { try { app.setPath('userData', path.join(app.getPath('appData'), 'Silo Browser')); } catch (e) { /* ignore */ } }
+/* Make start-up problems visible instead of silent, and keep a small log next to the settings. */
+function startupLog(line) { try { fs.appendFileSync(path.join(app.getPath('userData'), 'startup.log'), new Date().toISOString() + ' ' + line + '\n'); } catch (e) { /* ignore */ } }
+process.on('uncaughtException', err => { startupLog('uncaught: ' + (err && err.stack || err)); try { dialog.showErrorBox('Silos Browser hit an error', String(err && err.stack || err).slice(0, 1500) + '\n\nLog: ' + path.join(app.getPath('userData'), 'startup.log')); } catch (e) { /* ignore */ } });
+process.on('unhandledRejection', err => startupLog('rejection: ' + (err && err.stack || err)));
+if (process.argv.includes('--disable-gpu') || process.argv.includes('--safe-mode')) app.disableHardwareAcceleration();
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.whenReady().then(() => { dialog.showMessageBoxSync({ type: 'info', title: APP_NAME, message: 'Silos Browser is already running.', detail: 'Look for it in the taskbar or Task Manager. If no window is visible, end the "Silos Browser" process in Task Manager and open it again.' }); app.exit(0); });
+}
+
+const UI_TOP = 118;            // height of tab strip + toolbar + bookmarks bar (see ui/ui.css)
+const PANEL_W = 380;           // width of the side panel when open
+const TEST = process.env.SILO_TEST === '1';
+
+let win = null, store = null;
+let seq = 0, activeId = 0, panelOpen = false;
+const tabs = new Map();        // id -> tab
+const byWc = new Map();        // webContents id -> tab
+const configured = new Set();  // partitions already configured
+const downloads = [];          // {id,name,state,received,total,path,kind,error}
+let dlSeq = 0;
+
+const COLORS = ['#7a8699', '#2f6fed', '#1f9d6b', '#c2410c', '#9333ea', '#be185d', '#0e7490', '#a16207'];
+const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
+const S = () => store.data.settings;
+
+/* ---------- pages we generate (data: URLs; they carry no scripts) ---------- */
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const PAGE_CSS = 'body{font:16px/1.5 system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#f2f5f8;color:#16202e}@media(prefers-color-scheme:dark){body{background:#0f1620;color:#e4ebf3}.c{background:#16202c!important;border-color:#2a3748!important}}.c{max-width:560px;margin:24px;padding:28px;background:#fff;border:1px solid #dbe2ea;border-radius:12px}h1{font-size:22px;margin:0 0 8px}p,li{color:inherit;opacity:.85}a.b{display:inline-block;margin:6px 8px 0 0;padding:9px 16px;border-radius:8px;border:1px solid #0d6a8c;text-decoration:none;color:#0d6a8c;font-weight:600}a.p{background:#0d6a8c;color:#fff}a.d{border-color:#b4231a;color:#b4231a}code{overflow-wrap:anywhere}input{width:100%;box-sizing:border-box;padding:12px 14px;font-size:16px;border-radius:10px;border:1px solid #9aa7b8;margin-top:12px}';
+const dataPage = (title, body, imgs) => 'data:text/html;charset=utf-8,' + encodeURIComponent('<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; ' + (imgs ? 'img-src data:; ' : '') + 'form-action https:"><title>' + esc(title) + '</title><style>' + PAGE_CSS + '</style><div class="c">' + body + '</div>');
+const originOf = u => { try { return new URL(u).origin; } catch (e) { return ''; } };
+const iconBusy = new Set();
+async function cacheIcon(tab, favUrl) {
+  const o = originOf(tab.url); if (!o || iconBusy.has(o)) return; const icons = store.data.icons = store.data.icons || {}; if (icons[o]) return; iconBusy.add(o);
+  try {
+    let buf; if (/^data:/i.test(favUrl)) { const i = favUrl.indexOf(','); buf = /;base64/i.test(favUrl.slice(0, i)) ? Buffer.from(favUrl.slice(i + 1), 'base64') : Buffer.from(decodeURIComponent(favUrl.slice(i + 1))); }
+    else { const r = await tab.ses.fetch(favUrl, { credentials: 'omit', signal: AbortSignal.timeout(6000) }); if (!r.ok) return; buf = Buffer.from(await r.arrayBuffer()); }
+    if (!buf.length || buf.length > 300000) return; let img = nativeImage.createFromBuffer(buf); if (img.isEmpty()) return;
+    const s = img.getSize(); img = img.resize({ width: 64, height: Math.max(1, Math.round(64 * s.height / s.width)), quality: 'good' });
+    icons[o] = 'data:image/png;base64,' + img.toPNG().toString('base64'); const keys = Object.keys(icons); if (keys.length > 150) delete icons[keys[0]]; store.save();
+    for (const x of tabs.values()) if (x.special === 'newtab') x.wc.loadURL(newTabPage());
+  } catch (e) { /* no icon, letter tile is used */ } finally { iconBusy.delete(o); }
+}
+function speedDialTiles() {
+  const pins = (store.data.pins || []).map(p => ({ url: p.url, title: p.title, pinned: true }));
+  const seen = new Set(pins.map(p => originOf(p.url))); const hidden = store.data.hiddenTiles || [];
+  const rest = (S().speedDial !== false && hist && S().keepHistory ? hist.mostVisited(40, [...seen, ...hidden]) : []);
+  return pins.concat(rest).slice(0, 24);
+}
+function newTabPage() {
+  const engines = { duckduckgo: ['https://duckduckgo.com/', 'DuckDuckGo'], google: ['https://www.google.com/search', 'Google'], bing: ['https://www.bing.com/search', 'Bing'], startpage: ['https://www.startpage.com/do/search', 'Startpage'] };
+  const eng = engines[S().searchEngine] || engines.duckduckgo; const icons = store.data.icons || {};
+  const tiles = speedDialTiles().map((p, i) => {
+    const o = originOf(p.url); const host = policy.hostOf(p.url).replace(/^www\./, ''); const hue = [...host].reduce((a, c) => a + c.charCodeAt(0), 0) % 360; const t = (p.title || host).slice(0, 40);
+    const ic = icons[o] ? '<img src="' + icons[o] + '" alt="">' : '<span class="l">' + esc((host[0] || '?').toUpperCase()) + '</span>';
+    return '<div class="tile" style="--i:' + i + ';--h:' + hue + '"><a class="ta" href="' + esc(p.url) + '" title="' + esc(p.title || p.url) + '"><span class="card">' + ic + '</span><span class="tt">' + esc(t) + '</span></a><a class="tx" title="' + (p.pinned ? 'Unpin' : 'Remove from this page') + '" href="silo-action:' + (p.pinned ? 'unpin' : 'hide') + '?u=' + encodeURIComponent(p.url) + '">×</a></div>'; }).join('');
+  const css = '<style>html,body{margin:0;min-height:100%}body{display:block!important;background:#111418;color:#e8eaed;font:14px system-ui,"Segoe UI",sans-serif}@media (prefers-color-scheme:light){body{background:#f4f6f8;color:#1f2328}.card{background:#e3e7ec!important}.sb{background:#fff!important;box-shadow:0 1px 6px rgba(0,0,0,.2)!important}}' +
+    '.c{width:100%;box-sizing:border-box;max-width:1180px;margin:0 auto;padding:56px 32px 40px;border:0;background:none;box-shadow:none}.sf{display:flex;justify-content:center}.sb{display:flex;align-items:center;gap:12px;width:min(640px,100%);height:52px;border-radius:26px;background:#fff;padding:0 20px;box-sizing:border-box;box-shadow:0 1px 6px rgba(0,0,0,.4)}.sb svg{flex:none;opacity:.55}.sb input{flex:1;border:0;outline:0;background:none;font:17px system-ui;color:#202124}' +
+    '.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:22px 18px;margin-top:54px}.tile{position:relative;animation:pop .45s cubic-bezier(.2,.9,.3,1.15) both;animation-delay:calc(var(--i)*35ms)}.ta{display:flex;flex-direction:column;align-items:center;gap:10px;text-decoration:none;color:inherit;transition:transform .18s}.ta:hover{transform:translateY(-4px)}.ta:hover .card{box-shadow:0 10px 24px rgba(0,0,0,.4);background:#4a4d51}' +
+    '.card{width:100%;height:96px;border-radius:22px;background:#3c4043;display:flex;align-items:center;justify-content:center;transition:box-shadow .18s,background .18s;overflow:hidden}.card img{width:44px;height:44px;border-radius:10px;object-fit:contain}.l{width:48px;height:48px;border-radius:14px;display:flex;align-items:center;justify-content:center;font:700 22px system-ui;color:#fff;background:linear-gradient(135deg,hsl(var(--h),65%,50%),hsl(calc(var(--h) + 40),65%,36%))}' +
+    '.tt{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px}.tx{position:absolute;top:6px;right:8px;opacity:0;color:#fff;text-decoration:none;font:18px/1 system-ui;width:22px;height:22px;text-align:center;border-radius:50%;background:rgba(0,0,0,.55);transition:opacity .15s}.tile:hover .tx{opacity:.9}.tx:hover{opacity:1!important}' +
+    '.hint{text-align:center;opacity:.55;margin-top:46px;font-size:12px}@keyframes pop{from{opacity:0;transform:translateY(14px) scale(.9)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){.tile{animation:none}}</style>';
+  const search = '<form class="sf" action="' + eng[0] + '" method="get"><label class="sb"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#5f6368" stroke-width="2" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="6"/><path d="M13 13l5 5"/></svg><input name="q" placeholder="Search ' + eng[1] + ' or type an address" autofocus autocomplete="off"></label></form>';
+  const empty = tiles ? '' : '<div class="hint" style="margin-top:80px">Your most visited sites will appear here. Use the pin button next to the star to add a site yourself.</div>';
+  return dataPage('New tab', css + search + (tiles ? '<div class="grid">' + tiles + '</div>' : '') + empty + '<div class="hint">' + APP_NAME + ': every tab is its own sealed silo.</div>', true);
+}
+function warnPage(url, reasons) {
+  return dataPage('Check this link', '<h1>This address looks risky</h1><p><code>' + esc(url) + '</code></p><ul>' + reasons.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul><p>Opening it in this tab is still isolated from your other tabs, but you may be asked to sign in or download something.</p><a class="b p" href="silo-action:back">Go back</a><a class="b d" href="silo-action:proceed?u=' + encodeURIComponent(url) + '">Continue anyway</a>');
+}
+function errorPage(url, code, desc, https) {
+  const cert = code <= -200 && code >= -220;
+  const title = cert ? 'The connection is not private' : code === -20 ? 'Blocked' : code === -130 || code === -111 ? 'Proxy problem' : code === -105 ? 'Address not found' : 'This page could not be loaded';
+  const why = cert ? 'The site’s security certificate could not be verified, so this tab refuses to talk to it. Someone may be intercepting the connection. There is no button to bypass this.'
+    : code === -20 ? 'You or a built-in rule blocked this address (blocked sites, trackers or the cookie policy).'
+    : code === -130 || code === -111 ? 'Your VPN/proxy is switched on but not reachable. With the kill switch on, the browser will not fall back to your normal connection.'
+    : code === -105 ? 'The name could not be resolved. Check the spelling.'
+    : 'Error ' + code + ': ' + desc;
+  let extra = '';
+  if (https && !cert) extra = '<a class="b d" href="silo-action:allowhttp?u=' + encodeURIComponent(https) + '">Open the unencrypted http version</a>';
+  return dataPage(title, '<h1>' + esc(title) + '</h1><p><code>' + esc(url) + '</code></p><p>' + esc(why) + '</p><a class="b p" href="silo-action:retry?u=' + encodeURIComponent(url) + '">Try again</a>' + extra);
+}
+
+/* ---------- sessions: one policy for every silo ---------- */
+function topHostOf(wcId, d) {
+  const t = byWc.get(wcId);
+  if (!t) return policy.hostOf(d.url);
+  return t.topHost || policy.hostOf(d.url);
+}
+function cleanUserAgent(ses) { ses.setUserAgent(ses.getUserAgent().replace(/\s?Electron\/\S+/, '').replace(/\s?silo-browser\/\S+/i, '')); }
+
+const pendingUpload = new Map();
+/* ---- TLS certificates: who does the site's certificate say runs it? ---- */
+const certs = new Map();
+function recordCert(req) {
+  const c = req.certificate; if (!c || !req.hostname) return;
+  const cn = c.subject && c.subject.commonName || '';
+  certs.set(String(req.hostname).toLowerCase(), { t: Date.now(), cn, org: ((c.subject && c.subject.organizations) || []).join(', '), issuerCn: c.issuer && c.issuer.commonName || '', issuerOrg: ((c.issuer && c.issuer.organizations) || []).join(', '), validStart: c.validStart, validExpiry: c.validExpiry, fingerprint: c.fingerprint || '', verification: req.verificationResult });
+  if (certs.size > 400) certs.delete(certs.keys().next().value);
+}
+const certFor = host => certsLib.assessCert(host, certs.get(String(host).toLowerCase()));
+/* ---- Link, QR, image and fake-login safety ---- */
+const PAGE_CODE = '(()=>{try{const q=s=>document.querySelector(s),meta=n=>{const e=q("meta[name=\\""+n+"\\"],meta[property=\\""+n+"\\"]");return e&&e.content||""};' +
+  'const pw=[...document.querySelectorAll("input[type=password]")];const forms=[...document.forms].filter(f=>f.querySelector("input[type=password]")).map(f=>{try{return new URL(f.getAttribute("action")||location.href,location.href).href}catch(e){return ""}}).filter(Boolean);' +
+  'const res=new Set();document.querySelectorAll("img,script,link,iframe,source").forEach(e=>{const u=e.src||e.href;if(u&&/^https?:/.test(u))try{res.add(new URL(u).hostname+new URL(u).pathname.slice(0,40))}catch(x){}});' +
+  'const fav=q("link[rel~=icon]");let hid=0;const hf=[];document.querySelectorAll("iframe").forEach(f=>{const r=f.getBoundingClientRect(),cs=getComputedStyle(f);if(r.width<8||r.height<8||cs.display==="none"||cs.visibility==="hidden"||cs.opacity==="0"){hid++;if(hf.length<60)hf.push(f.src||f.getAttribute("data-src")||"")}});' +
+  'const src=[...document.scripts].map(s=>s.textContent||"").join("\\n").slice(0,200000);const ob=[];if(/eval\\s*\\(\\s*(atob|unescape|decodeURIComponent)/.test(src)||/Function\\s*\\(\\s*atob/.test(src))ob.push("eval of decoded text");if((src.match(/atob\\(/g)||[]).length>3)ob.push("lots of base64 decoding");if(/\\\\x[0-9a-f]{2}(\\\\x[0-9a-f]{2}){20,}/i.test(src))ob.push("hex-escaped strings");if(/String\\.fromCharCode\\([\\d, ]{60,}\\)/.test(src))ob.push("character-code strings");' +
+  'const mr=q("meta[http-equiv=refresh i]");let mrh=null;if(mr){const m=(mr.content||"").match(/url=([^;]+)/i);if(m)try{mrh={host:new URL(m[1].trim().replace(/^[\'"]|[\'"]$/g,""),location.href).hostname}}catch(e){}}' +
+  'const text=(document.body&&document.body.innerText||"").slice(0,6000);const inputs=[...document.querySelectorAll("input")].slice(0,30).map(i=>(i.name||i.id||i.type||"")+"");' +
+  'return {url:location.href,title:document.title,siteName:meta("og:site_name"),appName:meta("application-name"),ogTitle:meta("og:title"),desc:meta("description"),favicon:fav?fav.href:"",hasPassword:pw.length>0,pwFields:pw.length,formActions:forms,resHosts:[...res].slice(0,200),text,inputs,' +
+  'loginWords:/(sign\\s*in|log\\s*in|password|verify your|enter your (email|account))/i.test(text.slice(0,2000))&&!!document.querySelector("input[type=email],input[type=password],input[name*=mail i],input[name*=user i]"),imgAlts:[...document.images].slice(0,40).map(i=>i.alt||"").filter(Boolean),hiddenIframes:hid,hiddenFrames:hf,obfuscated:ob.join(", "),noRightClick:/oncontextmenu\\s*=\\s*["\']?\\s*return\\s*false/i.test(document.documentElement.outerHTML.slice(0,50000))||/contextmenu[\\s\\S]{0,60}preventDefault/.test(src),devtoolsTrap:/devtools|debugger;/i.test(src)&&/F12|keyCode\\s*==\\s*123/.test(src),metaRefresh:mrh,emailInUrl:/[\\w.+-]+@[\\w-]+\\.[\\w.-]+/.test(decodeURIComponent(location.hash+location.search))}}catch(e){return null}})()';
+const feedFor = url => feeds ? feeds.check(url) : { hit: false };
+const trusted = host => (S().trustedSites || []).some(t => host === t || host.endsWith('.' + t));
+function assessUrlFull(url) { const a = phish.assessUrl(url, { feed: feedFor(url) }); if (a.host && trusted(a.host)) { a.trusted = true; } return a; }
+function setThreat(tab, a, showPanel) {
+  const prev = tab.threat; tab.threat = a;
+  const bad = a && a.verdict !== 'ok' && !a.trusted; const key = a ? a.url + '|' + a.verdict : '';
+  if (bad && showPanel && tab.threatShown !== key) { tab.threatShown = key; if (tab.id === activeId) toUi('open-panel', 'threat'); else tab.threatPending = true; }
+  if (!prev || !a || prev.verdict !== a.verdict) pushState();
+}
+function summarizeFrames(list, pageUrl) {
+  const reg = policy.registrable(policy.hostOf(pageUrl) || ''); const by = new Map();
+  for (const u of list) { let h = ''; try { h = new URL(u).hostname.toLowerCase(); } catch (e) { continue; } if (!h || policy.registrable(h) === reg) continue; by.set(h, (by.get(h) || 0) + 1); }
+  return [...by.entries()].map(([host, count]) => ({ host, count })).sort((a, b) => b.count - a.count).slice(0, 30);
+}
+const FRAME_SEL = 'iframe';
+const HIDDEN_JS = 'const hidden=f=>{const r=f.getBoundingClientRect(),cs=getComputedStyle(f);return r.width<8||r.height<8||cs.display==="none"||cs.visibility==="hidden"||cs.opacity==="0"};';
+function checkTab(tab, final) {
+  if (tab.special) { if (tab.threat) { tab.threat = null; pushState(); } return; }   // warning, error and new-tab pages are Silos' own pages: nothing to assess
+  if (!S().threatCheck || !tab.wc || tab.wc.isDestroyed() || !/^https?:/i.test(tab.url || '')) { tab.threat = null; return; }
+  const fast = assessUrlFull(tab.url);
+  if (!final) { setThreat(tab, fast, fast.verdict === 'danger'); return; }
+  tab.wc.executeJavaScriptInIsolatedWorld(1002, [{ code: PAGE_CODE }]).then(info => {
+    if (!info || tab.wc.isDestroyed() || tab.url === '' || tab.special || !/^https?:/i.test(info.url)) return; let a;
+    try { a = phish.assessPage(info, { feed: feedFor(info.url) }); } catch (e) { a = fast; }
+    const h = phish.parts(info.url); if (h && trusted(h.host)) a.trusted = true; a.cert = certFor(a.host); if (a.cert && a.cert.reasons.length) { a.reasons = a.reasons.concat(a.cert.reasons); Object.assign(a, phish.verdictOf(a.reasons)); }
+    a.title = info.title; a.hasPassword = info.hasPassword; a.frames = summarizeFrames(info.hiddenFrames || [], info.url); setThreat(tab, a, true);
+  }).catch(() => setThreat(tab, fast, fast.verdict === 'danger'));
+}
+async function followChain(start) {
+  const hops = []; let url = start;
+  for (let i = 0; i < 8; i++) {
+    const p = phish.parts(url); if (!p || !/^https?$/.test(p.scheme)) break; if (policy.isPrivateHost(p.host) && !(TEST && process.env.SILO_ALLOW_LOCAL_FOLLOW)) { hops.push({ url, status: 0, note: 'Stopped: points to your own network' }); break; }
+    const r = await new Promise(resolve => {
+      let done = false; const fin = v => { if (!done) { done = true; clearTimeout(tm); try { req.abort(); } catch (e) { /* ignore */ } resolve(v); } };
+      const req = net.request({ url, method: 'GET', redirect: 'manual', credentials: 'omit', useSessionCookies: false });
+      const tm = setTimeout(() => fin({ err: 'timed out' }), 7000);
+      req.on('redirect', (status, method, loc) => fin({ status, loc }));
+      req.on('response', res => fin({ status: res.statusCode }));
+      req.on('error', e => fin({ err: String(e.message || e).slice(0, 80) }));
+      req.end();
+    });
+    if (r.err) { hops.push({ url, status: 0, note: 'Could not reach: ' + r.err }); break; }
+    hops.push({ url, status: r.status, note: '' });
+    if (r.loc) { try { url = new URL(r.loc, url).href; } catch (e) { break; } } else break;
+  }
+  return hops;
+}
+function analyzeText(text, source, extra) {
+  const c = qr.classify(text); const r = { id: ++resSeq, t: Date.now(), source, text: String(text).slice(0, 2000), kind: c.kind, detail: c.detail, notes: [], box: extra && extra.box || null };
+  if (c.kind === 'url') { const u = /^https?:\/\//i.test(text.trim()) ? text.trim() : 'http://' + text.trim(); r.url = u; r.assess = assessUrlFull(u); }
+  else if (c.kind === 'code') { r.assess = phish.assessUrl(text.trim()); }
+  else if (c.kind === 'otp') r.notes.push({ level: 'high', text: 'This code would add a two-step-login secret to an authenticator app. Only scan it when you are setting up your own account on the real site.' });
+  else if (c.kind === 'wifi') r.notes.push({ level: 'warn', text: 'This would join a Wi-Fi network named "' + c.detail.ssid + '"' + (c.detail.hidden ? ' (hidden network)' : '') + (c.detail.security === 'nopass' || !c.detail.hasPassword ? ', with no password. Open networks let others watch your traffic.' : '.') + ' Only join networks you trust.' });
+  else if (c.kind === 'payment') r.notes.push({ level: 'warn', text: 'This starts a payment. Check the recipient and amount carefully before approving.' });
+  else if (c.kind === 'sms' || c.kind === 'smsto' || c.kind === 'mms') r.notes.push({ level: 'warn', text: 'This would prepare a text message to a number. Scammers use this to sign you up for paid services.' });
+  else if (c.kind === 'tel') r.notes.push({ level: 'info', text: 'This would dial a phone number. Make sure you know who it is.' });
+  if (r.assess) r.verdict = r.assess.verdict; else r.verdict = r.notes.some(n => n.level === 'high') ? 'danger' : r.notes.some(n => n.level === 'warn') ? 'suspicious' : 'ok';
+  scanResults.unshift(r); if (scanResults.length > 30) scanResults.pop(); return r;
+}
+function scanImageObject(img, source) {
+  const sz = img.getSize(); if (!sz.width || !sz.height) return [];
+  const found = []; const tryScale = (im) => { const s = im.getSize(); return qr.scanRgba(qr.bgraToRgba(im.toBitmap()), s.width, s.height, 6); };
+  let hits = tryScale(img);
+  if (!hits.length && sz.width > 1400) hits = tryScale(img.resize({ width: Math.round(sz.width / 2) }));
+  if (!hits.length && sz.width < 400) hits = tryScale(img.resize({ width: sz.width * 3, quality: 'good' }));
+  for (const h of hits) found.push(analyzeText(h.text, source, { box: h.box }));
+  return found;
+}
+async function fetchImageBuf(tab, url) {
+  if (/^data:image\//i.test(url)) { const i = url.indexOf(','); return /;base64/i.test(url.slice(0, i)) ? Buffer.from(url.slice(i + 1), 'base64') : Buffer.from(decodeURIComponent(url.slice(i + 1))); }
+  if (!/^https?:/i.test(url)) throw new Error('not an image address');
+  const r = await tab.ses.fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(10000) }); const ab = Buffer.from(await r.arrayBuffer()); if (ab.length > 25e6) throw new Error('image too large'); return ab;
+}
+function imageReport(buf, source) {
+  const info = imginfo.analyze(buf); const out = { id: ++resSeq, t: Date.now(), source, image: info, qr: [] };
+  if (info.format !== 'SVG' && info.format !== 'unknown') { try { const img = nativeImage.createFromBuffer(buf); if (!img.isEmpty()) out.qr = scanImageObject(img, source).map(x => x.id); } catch (e) { /* undecodable */ } }
+  out.verdict = info.notes.some(n => n.level === 'high') ? 'danger' : info.notes.some(n => n.level === 'warn') ? 'suspicious' : 'ok';
+  const qrs = out.qr.map(id => scanResults.find(r => r.id === id)).filter(Boolean); if (qrs.some(r => r.verdict === 'danger')) out.verdict = 'danger'; else if (qrs.some(r => r.verdict === 'suspicious') && out.verdict === 'ok') out.verdict = 'suspicious';
+  scanResults.unshift(out); if (scanResults.length > 30) scanResults.pop(); return out;
+}
+/* Tidy up the empty boxes left where blocked ads and trackers used to be: hide them completely so the page reflows. */
+const AD_CSS = 'ins.adsbygoogle,[id^="google_ads_iframe"],[data-ad-slot],[data-google-query-id],iframe[src*="doubleclick.net"],iframe[src*="googlesyndication"],iframe[src*="adservice"],iframe[id^="aswift"],.ad-slot:empty,.adsbox,[class*="ad-placeholder" i],[id*="ad-placeholder" i],[class*="advert-slot" i]{display:none!important}';
+const AD_CODE = '(()=>{if(window.__siloAds)return;window.__siloAds=1;const LAB=/^(advertisement|advertisements|advertisment|ad|ads|sponsored|sponsored content|anzeige|publicit[eé]|publicidad|anuncio)$/i;' +
+  'const empty=el=>{if(el.querySelector("img,video,canvas,svg,input,button,a[href],picture,object,embed"))return false;for(const f of el.querySelectorAll("iframe")){const r=f.getBoundingClientRect();if(r.width<8||r.height<8)continue;try{const d=f.contentDocument;if(d&&d.body&&d.body.innerText.trim()===""&&!d.body.querySelector("img,video,canvas,a"))continue}catch(e){return false}return false}return true};' +
+  'const run=()=>{try{document.querySelectorAll("div,span,p,small,label,section,aside").forEach(n=>{if(n.__ad||n.children.length>1)return;const t=(n.textContent||"").trim();if(t.length>24||!LAB.test(t))return;n.__ad=1;let tgt=n,p=n.parentElement;for(let i=0;i<6&&p&&p!==document.body&&p!==document.documentElement;i++){const own=(p.innerText||"").trim();if(own!==t&&own!=="")break;if(!empty(p))break;const r=p.getBoundingClientRect();if(r.height>900)break;tgt=p;p=p.parentElement}if(tgt===n&&!empty(document.body.contains(n)?n.parentElement||n:n))return;tgt.style.setProperty("display","none","important")})}catch(e){}};' +
+  'let tm=null;const sched=()=>{clearTimeout(tm);tm=setTimeout(run,700)};new MutationObserver(sched).observe(document.documentElement,{childList:true,subtree:true});run();setTimeout(run,2500)})()';
+function hideAds(tab) {
+  if (!S().hideAds || !tab.wc || tab.wc.isDestroyed() || !/^https?:/i.test(tab.url || '')) return;
+  tab.wc.insertCSS(AD_CSS).catch(() => {});
+  tab.wc.executeJavaScriptInIsolatedWorld(1003, [{ code: AD_CODE }]).catch(() => {});
+}
+/* ---- containers, labels, vault, guard, Microsoft 365 protection ---- */
+const vault = new circles.Vault(); const tokens = []; const secrets = new Map(); const guardLog = []; const m365log = []; let guardSeen = 0, tokSeq = 0, logSeq = 0;
+const M365C = 'Microsoft 365';
+const labelOf = name => { const c = store.data.containers.find(x => x.name === name); return circles.labelOf(c && c.label); };
+const cookieModeFor = tab => (tab && tab.container !== 'iso' && labelOf(tab.container) === 'restricted' && S().cookieMode === 'all') ? 'third-party' : S().cookieMode;
+function noteGuard(tab, kind, detail, extra) {
+  const now = Date.now(); if (guardLog.some(g => g.tabId === tab.id && g.kind === kind && g.detail === String(detail || '').slice(0, 160) && now - g.t < 5000)) return null;
+  const e = Object.assign({ id: ++logSeq, t: now, tabId: tab.id, host: tab.topHost || policy.hostOf(tab.url) || '', container: tab.container, kind, detail: String(detail || '').slice(0, 160), text: circles.GUARD_TEXT[kind] || kind }, extra || {});
+  guardLog.unshift(e); if (guardLog.length > 100) guardLog.pop(); pushState(); return e;
+}
+function noteM365(tab, kind, level, text, detail, open) {
+  const e = { id: ++logSeq, t: Date.now(), tabId: tab ? tab.id : 0, host: tab ? (tab.topHost || policy.hostOf(tab.url)) : '', kind, level, text, detail: detail || {} };
+  m365log.unshift(e); if (m365log.length > 80) m365log.pop(); if (tab) tab.m365 = true; pushState();
+  if (open && level !== 'info') { toUi('open-panel', 'm365'); }
+  return e;
+}
+const mask = v => String(v).slice(0, 6) + '\u2026 (' + String(v).length + ' characters)';
+function addToken(tab, rec, secret) {
+  if (secret && secrets.has(secret)) return null;
+  rec.id = ++tokSeq; rec.t = Date.now(); rec.tabId = tab ? tab.id : 0; rec.container = tab ? tab.container : ''; rec.masked = secret ? mask(secret) : '';
+  tokens.unshift(rec); if (tokens.length > 60) tokens.pop();
+  if (secret && secret.length >= 20) { secrets.set(secret, rec.id); if (secrets.size > 200) secrets.delete(secrets.keys().next().value); }
+  if (tab) tab.m365 = true; pushState(); return rec;
+}
+const bodyTextOf = d => { try { return d.uploadData ? Buffer.concat(d.uploadData.filter(p => p && p.bytes).map(p => p.bytes)).subarray(0, 65536).toString('utf8') : ''; } catch (e) { return ''; } };
+function leakBlock(tab, d, where, id) {
+  const t = tokens.find(x => x.id === id) || {}; const host = policy.hostOf(d.url);
+  noteM365(tab, 'blocked-leak', 'high', 'STOPPED: something tried to send your Microsoft 365 ' + (t.title || 'token') + ' to ' + host + ' (' + where + '). Nothing was sent.', { host, where, tokenId: id }, true);
+  toUi('toast', 'Blocked an attempt to send your Microsoft 365 sign-in to ' + host + '.'); return true;
+}
+function m365Request(d, tab, bodyText) {
+  const host = policy.hostOf(d.url); if (m365.isMicrosoftHost(host)) return false;
+  if (secrets.size) { const id = m365.findLeak(d.url + '\n' + bodyText, secrets); if (id) return leakBlock(tab, d, 'in the request', id); }
+  if (tab && tab.threat && tab.threat.verdict === 'danger' && (tab.threat.claimed || []).some(c => /Microsoft/.test(c)) && (d.method || '').toUpperCase() === 'POST' && bodyText && m365.PASSWORD_FIELD.test(bodyText)) {
+    noteM365(tab, 'blocked-password', 'high', 'STOPPED: this page pretends to be a Microsoft sign-in and tried to send what you typed (a password) to ' + host + '. Nothing was sent. Close this tab.', { host }, true); toUi('toast', 'Blocked your Microsoft password from being sent to ' + host + '.'); return true;
+  }
+  return false;
+}
+function m365Headers(d, tab, h) {
+  const host = policy.hostOf(d.url); const authKey = Object.keys(h).find(k => k.toLowerCase() === 'authorization'); const auth = authKey ? String(h[authKey]) : '';
+  if (m365.isMicrosoftHost(host)) {
+    if (/^Bearer\s+eyJ/.test(auth) && tab) { const tok = auth.replace(/^Bearer\s+/, ''); if (!secrets.has(tok)) { const j = m365.decodeJwt(tok); if (j && /windows\.net|microsoftonline|microsoft\.com/i.test(String(j.payload.iss || ''))) { const s = m365.summarizeJwt(j); addToken(tab, { kind: s.type, title: s.type === 'id' ? 'ID token' : 'Access token', via: 'sent to ' + host, summary: s, lines: m365.explainJwt(s) }, tok); } } }
+    return false;
+  }
+  if (secrets.size) { const id = m365.findLeak(Object.values(h).map(String).join('\n'), secrets); if (id) return leakBlock(tab, d, 'in the request headers', id); }
+  return false;
+}
+function m365Cookies(d, tab) {
+  const host = policy.hostOf(d.url); if (!tab || !m365.isM365Host(host)) return; const hdr = d.responseHeaders || {}; const k = Object.keys(hdr).find(x => x.toLowerCase() === 'set-cookie'); if (!k) return;
+  for (const line of hdr[k]) { const c = m365.parseSetCookie(line); if (!c) continue; const info = m365.classifyCookie(c.name); if (!info || !c.value || c.value.length < 8) continue;
+    addToken(tab, { kind: 'cookie', title: info.title, name: c.name, power: info.power, via: 'set by ' + host, flags: { httpOnly: c.httpOnly, secure: c.secure, sameSite: c.sameSite, expires: c.expires }, lines: [info.what, info.risk, (c.httpOnly ? 'HttpOnly: page scripts cannot read it. ' : 'NOT HttpOnly: scripts on the page can read it. ') + (c.secure ? 'Secure: only sent over https. ' : 'Not marked Secure. ') + (c.expires ? 'Expires ' + new Date(c.expires).toLocaleString() + '.' : 'Lasts until you close the browser session.')] }, c.value); }
+}
+function m365Nav(tab, url) {
+  if (!/^https?:/i.test(url)) return; const host = policy.hostOf(url);
+  for (const t of m365.tokenInUrl(url)) { if (secrets.has(t.value)) continue; const ms = m365.isMicrosoftHost(host);
+    addToken(tab, { kind: 'url-' + t.kind, title: t.kind === 'code' ? 'Sign-in code in the address' : t.kind === 'access_token' ? 'Access token in the address' : t.kind === 'id_token' ? 'ID token in the address' : 'Token in the address', via: 'returned to ' + host, lines: [t.kind === 'code' ? 'A one-time code an app swaps for tokens. Whoever has it can finish signing in as you.' : 'A token placed in the web address. Addresses end up in history and logs, so this is easy to leak.', ms ? 'It is going to a Microsoft address.' : 'It is being handed to ' + host + ', which is not a Microsoft address. That is normal only if you chose to sign in to that app.'] }, t.value);
+    if (!ms) noteM365(tab, 'token-handoff', 'warn', 'A Microsoft sign-in ' + t.kind.replace('_', ' ') + ' was handed to ' + host + '. This is normal if you just signed in to that app, and exactly how a malicious app takes over an account if you did not.', { host }, true); }
+  const a = m365.analyzeAuthorize(url); if (a && !tab.authSeen) { tab.authSeen = new Set(); } if (a && !tab.authSeen.has(a.clientId + a.scopes.length)) { tab.authSeen.add(a.clientId + a.scopes.length); noteM365(tab, 'authorize', a.risk === 'high' ? 'high' : a.risk === 'warn' ? 'warn' : 'info', a.text, { app: a.appName || a.clientId, redirectHost: a.redirectHost, scopes: a.scopes, offline: a.offline }, a.risk !== 'info'); }
+  if (m365.deviceCodeUrl(url)) noteM365(tab, 'device-code', 'warn', 'This is the Microsoft "enter a code" page. Attackers send people a code and ask them to type it here; that signs the attacker in as you. Only continue if YOU started a sign-in on a device you control.', {}, true);
+}
+function m365Protect(tab, url, e) {
+  if (!S().protectM365 || tab.container === M365C || !m365.isEntryUrl(url)) return false;
+  if (!store.data.containers.some(c => c.name === M365C)) { store.data.containers.push({ name: M365C, color: '#d83b01', label: 'confidential' }); store.save(); }
+  if (e) e.preventDefault(); const old = tab; const nt = createTab({ url, container: M365C, force: true, proxied: old.proxied });
+  noteM365(nt, 'protected', 'info', 'Microsoft sign-in detected. This tab was moved into the "' + M365C + '" container (label: ' + circles.LABELS[labelOf(M365C)].name + ') before you signed in, so your tokens are kept apart from every other tab.', {});
+  if (old.special === 'newtab' || !old.url) setTimeout(() => { if (tabs.has(old.id)) closeTab(old.id); }, 0); return true;
+}
+/* Per-host rules from the privacy report. Apply to everything a page loads, never to the page you navigate to yourself. */
+const NEUTRAL = { image: 'silo-empty://x/e.gif', script: 'silo-empty://x/e.js', stylesheet: 'silo-empty://x/e.css', subFrame: 'silo-empty://x/e.html', xhr: 'silo-empty://x/e.txt', ping: 'silo-empty://x/e.txt', other: 'silo-empty://x/e.txt' };
+const EMPTY = { gif: ['image/gif', Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')], js: ['application/javascript', ';'], css: ['text/css', '/* */'], html: ['text/html', '<body></body>'], txt: ['text/plain', ''] };
+function hostRuleOf(host) { const r = store.data.hostRules; if (!r) return ''; host = String(host).toLowerCase(); for (let h = host; h.includes('.'); h = h.slice(h.indexOf('.') + 1)) if (r[h]) return r[h]; return ''; }
+function inspectMeta(d) {
+  let u; try { u = new URL(d.url); } catch (e) { return null; }
+  const top = d.resourceType === 'mainFrame' ? u.hostname : topHostOf(d.webContentsId, d);
+  return { u, host: u.hostname, path: (u.pathname || '/').slice(0, 160), party: policy.registrable(u.hostname) !== policy.registrable(top) ? 'third' : 'first', tracker: policy.hostMatches(u.hostname, policy.TRACKERS), local: policy.isPrivateHost(u.hostname), insecure: u.protocol === 'http:' && !policy.isPrivateHost(u.hostname) };
+}
+function inspectBlocked(d, reason) {
+  if (!insp.on || !byWc.get(d.webContentsId)) return; const x = inspectMeta(d); if (!x) return;
+  insp.add({ tabId: byWc.get(d.webContentsId).id, t: Date.now(), method: d.method || 'GET', url: d.url, urlMasked: inspect.maskUrl(d.url), host: x.host, path: x.path, type: d.resourceType, party: x.party, tracker: x.tracker, local: x.local, blocked: true, blockReason: reason, headers: {}, body: { kind: 'none', size: 0, fields: [] }, sent: 0 });
+  pendingBody.delete(d.id);
+}
+function inspectSent(d, h) {
+  const tab = byWc.get(d.webContentsId); if (!insp.on || !tab) { pendingBody.delete(d.id); return; } const x = inspectMeta(d); if (!x) return;
+  const headers = {}; for (const [k, v] of Object.entries(h)) headers[k.toLowerCase()] = Array.isArray(v) ? v.join(', ') : String(v);
+  const pb = pendingBody.get(d.id); pendingBody.delete(d.id);
+  insp.add({ reqId: d.id, tabId: tab.id, t: Date.now(), method: d.method || 'GET', url: d.url, urlMasked: inspect.maskUrl(d.url), host: x.host, path: x.path, type: d.resourceType, party: x.party, tracker: x.tracker, local: x.local, insecure: x.insecure, blocked: false, headers, body: pb ? inspect.describeBody(pb.buf, headers['content-type'], pb.size) : { kind: 'none', size: 0, fields: [] }, sent: report.requestBytes(d.url, h, pb ? pb.size : 0) });
+}
+const SCAN_CODE = '(()=>{try{const vis=[],hid=[];const isHid=e=>{for(let n=e;n&&n.nodeType===1;n=n.parentElement){const cs=getComputedStyle(n);if(cs.display==="none"||cs.visibility==="hidden"||parseFloat(cs.opacity)===0||parseFloat(cs.fontSize)<2)return true;const r=n.getBoundingClientRect();if((r.width<2||r.height<2)&&cs.overflow!=="visible")return true;if(r.right<-200||r.bottom<-200||r.left>innerWidth+5000)return true}return false};' +
+  'const w=document.createTreeWalker(document.body||document.documentElement,NodeFilter.SHOW_TEXT);let n,total=0;while((n=w.nextNode())&&total<250000){const t=n.nodeValue;if(!t||!t.trim())continue;const p=n.parentElement;if(p&&/^(SCRIPT|STYLE|NOSCRIPT)$/.test(p.tagName))continue;total+=t.length;(p&&isHid(p)?hid:vis).push(t)}' +
+  'document.querySelectorAll("[alt],[title],[aria-label],[placeholder]").forEach(e=>{const t=[e.alt,e.title,e.getAttribute("aria-label")].filter(Boolean).join(" ");if(t)hid.push(t)});document.querySelectorAll("meta[name=description],meta[property=\\"og:description\\"]").forEach(e=>hid.push(e.content||""));' +
+  'const cw=document.createTreeWalker(document,NodeFilter.SHOW_COMMENT);let c;while((c=cw.nextNode()))hid.push(c.nodeValue);' +
+  'return {visible:vis.join("\\n").slice(0,200000),hidden:hid.join("\\n").slice(0,100000)}}catch(e){return null}})()';
+function inspectScan(tab) {
+  if (!insp.on || !tab.wc || tab.wc.isDestroyed()) return;
+  tab.wc.executeJavaScriptInIsolatedWorld(1001, [{ code: SCAN_CODE }]).then(r => { if (r && insp.on) { const a = insp.scanPage(tab.id, tab.wc.getURL(), r); if (a) { pushState(); if (a.level === 'high') toUi('toast', 'Warning: this page contains hidden instructions or a fake "run this command" prompt. Open the inspector.'); } } }).catch(() => {});
+}
+/* A click or Enter in a page: remember it, and (in an isolated world the page cannot see) note what kind of control it was. Never reads typed values. */
+function inspectAction(tab, pos) {
+  if (!insp.on) return; const c = insp.click(tab.id, { tag: 'page', text: pos ? 'Click on the page' : 'Pressed Enter' }); c.url = tab.url;
+  const code = '(()=>{try{' + (pos ? 'const el0=document.elementFromPoint(' + (pos.x | 0) + ',' + (pos.y | 0) + ');' : 'const el0=document.activeElement;') +
+    'if(!el0)return null;const el=el0.closest&&el0.closest("a,button,input,select,textarea,[role=button],label")||el0;const tag=el.tagName.toLowerCase();const type=(el.type||"").toLowerCase();' +
+    'let text="";if(tag==="input"){text=(type==="submit"||type==="button")?(el.value||""):(el.placeholder||el.name||el.getAttribute("aria-label")||"")}else if(tag==="textarea"||tag==="select"){text=el.name||el.getAttribute("aria-label")||""}else{text=(el.innerText||el.getAttribute("aria-label")||el.title||el.alt||"")}' +
+    'return {tag,type,text:String(text).replace(/\s+/g," ").trim().slice(0,70),href:el.href&&String(el.href).slice(0,300)||"",form:el.form?(el.form.action||"").slice(0,300):""}}catch(e){return null}})()';
+  tab.wc.executeJavaScriptInIsolatedWorld(1001, [{ code }]).then(r => { if (r) Object.assign(c.what, r); }).catch(() => {});
+  setTimeout(() => inspectScan(tab), 1500);
+}
+
+function recordTraffic(d, extra) {
+  const tab = byWc.get(d.webContentsId); if (!tab || !tab.traffic) return;
+  let u; try { u = new URL(d.url); } catch (e) { return; }
+  const top = d.resourceType === 'mainFrame' ? u.hostname : topHostOf(d.webContentsId, d);
+  const ev = Object.assign({ host: u.hostname, thirdParty: policy.registrable(u.hostname) !== policy.registrable(top), tracker: policy.hostMatches(u.hostname, policy.TRACKERS), local: policy.isPrivateHost(u.hostname), type: d.resourceType, insecure: u.protocol === 'http:' && !policy.isPrivateHost(u.hostname) }, extra);
+  tab.traffic.record(ev); if (hist && S().keepHistory) hist.record(ev);
+}
+
+function configure(ses) {
+  try { ses.protocol.handle('silo-empty', req => { const ext = (new URL(req.url).pathname.split('.').pop()) || 'txt'; const e = EMPTY[ext] || EMPTY.txt; return new Response(e[1], { headers: { 'content-type': e[0], 'access-control-allow-origin': '*' } }); }); } catch (e) { /* already set */ }
+  const key = ses.storagePath || ses; if (configured.has(key)) return; configured.add(key);
+  ses.setCertificateVerifyProc((req, cb) => { try { recordCert(req); } catch (e) { /* never block on bookkeeping */ } cb(-3); });
+  cleanUserAgent(ses);
+  ses.setPermissionRequestHandler((wc, perm, cb) => { const t = byWc.get(wc.id); if (t) t.denied.add(perm); cb(perm === 'fullscreen' || perm === 'clipboard-sanitized-write'); });
+  ses.setPermissionCheckHandler((wc, perm) => perm === 'fullscreen' || perm === 'clipboard-sanitized-write');
+  if (ses.setDevicePermissionHandler) ses.setDevicePermissionHandler(() => false);
+  ses.setSpellCheckerEnabled && ses.setSpellCheckerEnabled(true);
+
+  ses.webRequest.onBeforeRequest((d, cb) => {
+    let u; try { u = new URL(d.url); } catch (e) { return cb({}); }
+    const tab = byWc.get(d.webContentsId);
+    if (d.uploadData && d.uploadData.length) { pendingUpload.set(d.id, report.uploadSize(d.uploadData)); if (insp.on) { const bufs = d.uploadData.filter(p => p && p.bytes).map(p => p.bytes); const size = report.uploadSize(d.uploadData) || bufs.reduce((s, b) => s + b.length, 0) || 1; pendingBody.set(d.id, { size, buf: bufs.length ? Buffer.concat(bufs).subarray(0, 65536) : null }); } }
+    if (u.protocol === 'file:') return cb({ cancel: true });
+    if (!/^(https?|wss?):$/.test(u.protocol)) return cb({});
+    if (tab && (secrets.size || (tab.threat && tab.threat.verdict === 'danger')) && m365Request(d, tab, bodyTextOf(d))) return cb({ cancel: true });
+    /* A page from the internet may not reach into your computer or local network. */
+    if (tab && d.resourceType !== 'mainFrame' && policy.isPrivateHost(u.hostname) && !policy.isPrivateHost(topHostOf(d.webContentsId, d))) { tab.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'internet pages may not reach your own network'); return cb({ cancel: true }); }
+    if (S().httpsOnly && !(tab && tab.httpOk.has(u.hostname))) {
+      const up = policy.upgradeUrl(d.url);
+      if (up) { if (tab && d.resourceType === 'mainFrame') tab.upgradedFrom = d.url; return cb({ redirectURL: up }); }
+    }
+    const hr = d.resourceType !== 'mainFrame' ? hostRuleOf(u.hostname) : '';
+    if (hr === 'block') { if (tab) tab.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'host you blocked'); return cb({ cancel: true }); }
+    if (hr === 'redirect') { if (tab) tab.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'host you redirected to an empty reply'); const nu = NEUTRAL[d.resourceType]; return nu ? cb({ redirectURL: nu }) : cb({ cancel: true }); }
+    const blockedByUser = policy.hostMatches(u.hostname, store.data.blockedSites);
+    const tracker = S().blockTrackers && d.resourceType !== 'mainFrame' && policy.hostMatches(u.hostname, policy.TRACKERS);
+    if (blockedByUser || tracker) { if (tab) tab.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, blockedByUser ? 'site you blocked' : 'known tracker'); return cb({ cancel: true }); }
+    cb({});
+  });
+  ses.webRequest.onBeforeSendHeaders((d, cb) => {
+    const h = Object.assign({}, d.requestHeaders); const tab = byWc.get(d.webContentsId);
+    const top = d.resourceType === 'mainFrame' ? policy.hostOf(d.url) : topHostOf(d.webContentsId, d);
+    const decision = policy.cookieDecision(cookieModeFor(tab), store.data.siteRules, policy.hostOf(d.url), top);
+    if (decision === 'block' && d.resourceType !== 'mainFrame') { for (const k of Object.keys(h)) if (k.toLowerCase() === 'cookie') { delete h[k]; if (tab) tab.blocked.cookies++; } }
+    for (const k of Object.keys(h)) if (k.toLowerCase() === 'referer') { const r = policy.trimReferrer(h[k], d.url); if (r === undefined) delete h[k]; else h[k] = r; }
+    h['Sec-GPC'] = '1'; h['DNT'] = '1';
+    const hk = Object.keys(h).map(k => k.toLowerCase());
+    recordTraffic(d, { sent: report.requestBytes(d.url, h, pendingUpload.get(d.id)), cookie: hk.includes('cookie'), referer: hk.includes('referer') }); pendingUpload.delete(d.id); inspectSent(d, h);
+    if (m365Headers(d, tab, h)) return cb({ cancel: true });
+    cb({ requestHeaders: h });
+  });
+  ses.webRequest.onCompleted(d => { if (insp.on && d.ip) insp.setIp(d.id, d.ip); });
+  ses.webRequest.onHeadersReceived((d, cb) => {
+    const tab = byWc.get(d.webContentsId); let hdr = d.responseHeaders || {}; m365Cookies(d, tab);
+    const top = d.resourceType === 'mainFrame' ? policy.hostOf(d.url) : topHostOf(d.webContentsId, d);
+    const decision = policy.cookieDecision(cookieModeFor(tab), store.data.siteRules, policy.hostOf(d.url), top);
+    if (decision === 'block') {
+      const out = {}; for (const k of Object.keys(hdr)) { if (k.toLowerCase() === 'set-cookie') { if (tab) tab.blocked.cookies += hdr[k].length; } else out[k] = hdr[k]; } hdr = out;
+    }
+    if (tab && d.resourceType !== 'mainFrame') {
+      const ctKey = Object.keys(hdr).find(k => k.toLowerCase() === 'content-type'); const clKey = Object.keys(hdr).find(k => k.toLowerCase() === 'content-length');
+      const kind = policy.classifyMedia(d.url, ctKey ? hdr[ctKey][0] : '', clKey ? parseInt(hdr[clKey][0], 10) : 0);
+      if (kind && d.statusCode < 400 && !tab.media.has(d.url) && tab.media.size < 60) { tab.media.set(d.url, { url: d.url, kind, size: clKey ? parseInt(hdr[clKey][0], 10) : 0, type: ctKey ? hdr[ctKey][0] : '' }); pushState(); }
+    }
+    cb({ responseHeaders: hdr });
+  });
+  /* cookies written by page scripts */
+  ses.cookies.on('changed', (e, cookie, cause, removed) => {
+    if (removed) return;
+    const host = String(cookie.domain || '').replace(/^\./, '');
+    const tops = [...tabs.values()].filter(t => t.ses === ses).map(t => t.topHost).filter(Boolean);
+    const decisions = tops.length ? [...tabs.values()].filter(t => t.ses === ses && t.topHost).map(t => policy.cookieDecision(cookieModeFor(t), store.data.siteRules, host, t.topHost)) : ['allow'];
+    if (decisions.every(x => x === 'block')) {
+      const url = (cookie.secure ? 'https://' : 'http://') + host + (cookie.path || '/');
+      ses.cookies.remove(url, cookie.name).catch(() => {});
+      tabs.forEach(t => { if (t.ses === ses) t.blocked.cookies++; });
+    }
+  });
+  ses.on('will-download', (e, item, wc) => onDownload(ses, e, item, wc));
+  applyProxyTo(ses);
+}
+
+/* ---------- VPN / proxy ---------- */
+function proxyRule() { const p = S().proxy; return p.enabled && p.rule ? p.rule.trim() : ''; }
+function applyProxyTo(ses, tab) {
+  const rule = proxyRule(); const scope = S().proxy.scope;
+  const on = rule && (scope === 'all' || (tab && tab.proxied) || [...tabs.values()].some(t => t.ses === ses && t.proxied));
+  const cfg = on ? { mode: 'fixed_servers', proxyRules: rule, proxyBypassRules: '<local>' } : { mode: 'direct' };
+  return ses.setProxy(cfg).catch(() => {});
+}
+function applyProxyAll() { configuredSessions().forEach(s => applyProxyTo(s)); tabs.forEach(t => t.wc.setWebRTCIPHandlingPolicy(proxyRule() ? 'disable_non_proxied_udp' : 'default_public_interface_only')); }
+function configuredSessions() { return [...new Set([...tabs.values()].map(t => t.ses))]; }
+function applyDns() {
+  const m = S().secureDns; const servers = { cloudflare: ['https://cloudflare-dns.com/dns-query'], quad9: ['https://dns.quad9.net/dns-query'] }[m];
+  try { app.configureHostResolver(servers ? { secureDnsMode: 'secure', secureDnsServers: servers } : { secureDnsMode: 'automatic' }); } catch (e) { /* older builds */ }
+}
+app.on('login', (e, wc, req, auth, cb) => {
+  if (!auth.isProxy) return;                       // never auto-fill passwords for websites
+  const p = S().proxy; if (!p.user) return;
+  e.preventDefault();
+  let pass = ''; try { pass = p.pass ? (safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(p.pass, 'base64')) : Buffer.from(p.pass, 'base64').toString()) : ''; } catch (er) { /* wrong key */ }
+  cb(p.user, pass);
+});
+
+/* ---------- tabs ---------- */
+function containerInfo(name) { if (name === 'iso') return { label: 'Isolated', color: COLORS[0] }; const c = store.data.containers.find(x => x.name === name); return { label: name, color: c ? c.color : COLORS[1] }; }
+
+function createTab(opts) {
+  opts = opts || {};
+  const id = ++seq; const container = (!store.data.settings.strictIsolation || opts.force) && opts.container && (opts.container === 'iso' || store.data.containers.some(c => c.name === opts.container)) ? opts.container : 'iso';
+  const part = container === 'iso' ? 'silo-iso-' + id + '-' + Date.now() : 'persist:silo-c-' + slug(container);
+  const ses = session.fromPartition(part); configure(ses);
+  const view = new WebContentsView({ webPreferences: { partition: part, sandbox: true, preload: path.join(__dirname, 'guard-preload.js'), contextIsolation: true, nodeIntegration: false, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false, safeDialogs: true, spellcheck: true, devTools: true } });
+  const wc = view.webContents;
+  const tab = { lastInput: 0, id, view, wc, ses, container, part, url: '', topHost: '', title: 'New tab', loading: false, traffic: new report.Traffic(), media: new Map(), blocked: { requests: 0, cookies: 0 }, denied: new Set(), httpOk: new Set(), allowRisk: new Set(), proxied: !!opts.proxied, upgradedFrom: '', special: '' };
+  tabs.set(id, tab); byWc.set(wc.id, tab);
+  if (tab.proxied) applyProxyTo(ses, tab);
+  wc.setWebRTCIPHandlingPolicy(proxyRule() ? 'disable_non_proxied_udp' : 'default_public_interface_only');
+  wireTab(tab);
+  win.contentView.addChildView(view);
+  activate(id);
+  openUrl(tab, opts.url || 'silo://newtab');
+  return tab;
+}
+
+function wireTab(tab) {
+  const wc = tab.wc;
+  const upd = () => { tab.title = wc.getTitle() || tab.title; if (hist && S().keepHistory && /^https?:/i.test(tab.url)) hist.setTitle(tab.url, tab.title); pushState(); };
+  wc.on('page-title-updated', upd);
+  wc.on('did-start-loading', () => { tab.loading = true; pushState(); });
+  wc.on('did-stop-loading', () => { tab.loading = false; pushState(); });
+  wc.on('did-start-navigation', (e, url, isInPlace, isMain) => { if (isMain && !isInPlace && !String(url).startsWith('data:')) { tab.traffic = new report.Traffic(); tab.blocked = { requests: 0, cookies: 0 }; } });
+  wc.on('did-navigate', (e, url) => { if (!url.startsWith('data:')) { tab.url = url; tab.topHost = policy.hostOf(url); tab.media.clear(); tab.blocked = { requests: 0, cookies: 0 }; if (hist && S().keepHistory && /^https?:/i.test(url)) hist.addPage({ url, title: wc.getTitle() }); } pushState(); });
+  wc.on('did-navigate-in-page', (e, url, isMain) => { if (isMain && !url.startsWith('data:')) { tab.url = url; if (hist && S().keepHistory && /^https?:/i.test(url)) hist.addPage({ url, title: wc.getTitle() }); pushState(); } });
+  /* full screen requested by a page (video player button) */
+  wc.on('enter-html-full-screen', () => { if (tab.id !== activeId || !win) return; htmlFs = true; winWasFs = win.isFullScreen(); if (!winWasFs) win.setFullScreen(true); layout(); pushState(); });
+  wc.on('leave-html-full-screen', () => { if (!win) return; htmlFs = false; if (!winWasFs) win.setFullScreen(false); layout(); pushState(); });
+  wc.on('page-favicon-updated', (e, favs) => { const f = (favs || []).find(x => /^https?:|^data:image\/(png|jpeg|gif|x-icon)/i.test(x)); if (f && /^https?:/i.test(tab.url || '')) cacheIcon(tab, f); });
+  wc.on('dom-ready', () => hideAds(tab));
+  wc.on('did-finish-load', () => { hideAds(tab); setTimeout(() => inspectScan(tab), 400); setTimeout(() => checkTab(tab, true), 500); });
+  wc.on('did-navigate', () => { tab.threat = null; tab.threatShown = ''; setTimeout(() => checkTab(tab, false), 0); });
+  wc.on('did-navigate-in-page', (e, u, isMain) => { if (isMain) setTimeout(() => checkTab(tab, true), 600); });
+  wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown') tab.lastInput = Date.now(); if (insp.on && mouse.type === 'mouseDown' && (mouse.button === 'left' || mouse.button === 'middle')) inspectAction(tab, { x: mouse.x, y: mouse.y }); });
+  wc.on('before-input-event', (e, input) => {
+    if (input.type === 'keyDown') tab.lastInput = Date.now();
+    if (insp.on && input.type === 'keyDown' && input.key === 'Enter') inspectAction(tab, null); if (input.type === 'keyDown' && input.key === 'Escape' && win && win.isFullScreen() && !htmlFs) win.setFullScreen(false); });
+  wc.on('did-fail-load', (e, code, desc, url, isMain) => {
+    if (!isMain || code === -3) return;
+    const https = tab.upgradedFrom && policy.hostOf(tab.upgradedFrom) === policy.hostOf(url) ? tab.upgradedFrom : '';
+    tab.special = 'error'; tab.url = url; tab.topHost = ''; wc.loadURL(errorPage(url, code, desc, https)); pushState();
+  });
+  wc.on('render-process-gone', (e, d) => { tab.special = 'error'; wc.loadURL(errorPage(tab.url || 'this page', -2, 'The page crashed (' + d.reason + ')', '')); });
+  wc.on('will-navigate', (e, url) => handleNav(tab, e, url));
+  wc.on('will-redirect', (e, url) => { if (/^silo-action:/i.test(url)) { e.preventDefault(); return; } if (m365Protect(tab, url, e)) return; m365Nav(tab, url); });
+  wc.on('did-navigate', (e, url) => m365Nav(tab, url));
+  wc.setWindowOpenHandler(({ url }) => {
+    if (!/^https?:/i.test(url)) return { action: 'deny' };
+    const byUser = Date.now() - tab.lastInput < 2500; const strict = tab.container !== 'iso' && labelOf(tab.container) === 'restricted';
+    if (!byUser || strict) { noteGuard(tab, strict ? 'popup-restricted' : 'popup', url, { url, canOpen: true }); toUi('toast', 'A page tried to open a new tab by itself. Blocked. See Containers & guard.'); return { action: 'deny' }; }
+    createTab({ url, container: tab.container, proxied: tab.proxied }); return { action: 'deny' };
+  });
+  wc.on('context-menu', (e, p) => {
+    const items = [];
+    if (p.linkURL) items.push({ label: 'Open link in new silo tab', click: () => createTab({ url: p.linkURL, container: 'iso', proxied: tab.proxied }) }, { label: 'Open link in this container', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied }) }, { label: 'Copy link address', click: () => require('electron').clipboard.writeText(p.linkURL) }, { type: 'separator' });
+    if (tab.container !== 'iso') { const lab = labelOf(tab.container);
+      if (p.selectionText) items.push({ label: 'Send selection to ' + tab.container + ' vault (' + circles.LABELS[lab].name + ')', click: () => { vault.put(tab.container, lab, p.selectionText, { from: tab.topHost }); toUi('toast', 'Stored encrypted in the ' + tab.container + ' vault. Only tabs in this container can paste it.'); } });
+      const its = vault.list(tab.container); if (p.isEditable && its.length) items.push({ label: 'Paste from ' + tab.container + ' vault', submenu: its.slice(0, 8).map(i => ({ label: i.preview.slice(0, 40) || '(empty)', click: () => { const v = vault.get(tab.container, i.id); if (v != null) tab.wc.insertText(v); } })) }); }
+    if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Check this link\u2019s safety', click: () => { analyzeText(p.linkURL, 'link you right-clicked'); toUi('open-panel', 'threat'); } });
+    if (p.mediaType === 'image' && p.srcURL) items.push({ label: 'Analyze image / read QR code', click: async () => { try { imageReport(await fetchImageBuf(tab, p.srcURL), 'image on ' + (tab.topHost || 'page')); } catch (er) { toUi('toast', 'Could not read that image: ' + er.message); } toUi('open-panel', 'threat'); } }, { type: 'separator' });
+    if (p.mediaType === 'video' || p.mediaType === 'audio') items.push({ label: 'Download this ' + p.mediaType, click: () => { tab.ses.downloadURL(p.srcURL); } }, { type: 'separator' });
+    if (p.selectionText) items.push({ role: 'copy' });
+    if (p.isEditable) items.push({ role: 'paste' });
+    items.push({ label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }, { label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
+    Menu.buildFromTemplate(items).popup({ window: win });
+  });
+}
+
+function handleNav(tab, e, url) {
+  if (/^silo-action:/i.test(url)) { e.preventDefault(); return runAction(tab, url); }
+  if (/^https?:/i.test(url) && m365Protect(tab, url, e)) return;
+  if (url.startsWith('data:')) { e.preventDefault(); return; }       // pages cannot navigate to data: pages
+  if (!/^https?:/i.test(url)) { e.preventDefault(); return; }         // no file:, ftp:, custom protocols, javascript:
+  if (!riskCheck(tab, url)) { e.preventDefault(); tab.special = 'warn'; tab.wc.loadURL(warnPage(url, policy.urlRisk(url))); }
+}
+function riskCheck(tab, url) {
+  if (!S().warnRiskyLinks) return true;
+  const h = policy.hostOf(url); if (tab.allowRisk.has(h)) return true;
+  if (m365.isMicrosoftHost(h) || phish.brandOfHost(h)) return true;   // the real sign-in sites of well-known brands are never "look-alikes"
+  return policy.urlRisk(url).length === 0;
+}
+function runAction(tab, raw) {
+  let u; try { u = new URL(raw); } catch (e) { return; }
+  const target = u.searchParams.get('u') || '';
+  if (u.pathname === 'back' || raw === 'silo-action:back') { if (tab.wc.navigationHistory.canGoBack()) tab.wc.navigationHistory.goBack(); else openUrl(tab, 'silo://newtab'); }
+  else if (/^proceed/.test(u.pathname) && /^https?:/i.test(target)) { tab.allowRisk.add(policy.hostOf(target)); tab.wc.loadURL(target); }
+  else if (/^allowhttp/.test(u.pathname) && /^https:/i.test(target)) { const h = policy.hostOf(target); tab.httpOk.add(h); tab.wc.loadURL(target.replace(/^https:/i, 'http:')); }
+  else if (/^retry/.test(u.pathname) && /^https?:/i.test(target)) { tab.wc.loadURL(target); }
+  else if (/^hide/.test(u.pathname)) { const o = originOf(target); if (o) { const hs = store.data.hiddenTiles = store.data.hiddenTiles || []; if (!hs.includes(o)) hs.push(o); store.save(); if (tab.special === 'newtab') tab.wc.loadURL(newTabPage()); } }
+  else if (/^unpin/.test(u.pathname)) { store.data.pins = (store.data.pins || []).filter(p => p.url !== target); store.save(); if (tab.special === 'newtab') tab.wc.loadURL(newTabPage()); pushState(); }
+}
+
+function openUrl(tab, input) {
+  const wc = tab.wc;
+  if (input === 'silo://newtab') { tab.special = 'newtab'; tab.url = ''; tab.topHost = ''; tab.title = 'New tab'; wc.loadURL(newTabPage()); pushState(); return; }
+  const url = policy.normalizeInput(input, S().searchEngine);
+  if (!url) { toUi('toast', 'That kind of address cannot be opened from the address bar.'); return; }
+  if (url === 'silo://newtab') return openUrl(tab, url);
+  if (!/^https?:/i.test(url)) { toUi('toast', 'Only http and https addresses can be opened.'); return; }
+  if (m365Protect(tab, url, null)) return;
+  tab.special = '';
+  if (!riskCheck(tab, url)) { tab.special = 'warn'; tab.url = url; wc.loadURL(warnPage(url, policy.urlRisk(url))); pushState(); return; }
+  tab.upgradedFrom = ''; tab.url = url; wc.loadURL(url).catch(() => {}); pushState();
+}
+
+function activate(id) {
+  const t = tabs.get(id); if (!t) return;
+  activeId = id;
+  tabs.forEach(x => x.view.setVisible(x.id === id));
+  layout(); t.wc.focus && 0; pushState();
+}
+function closeTab(id) {
+  const t = tabs.get(id); if (!t) return;
+  const order = [...tabs.keys()]; const idx = order.indexOf(id);
+  tabs.delete(id); byWc.delete(t.wc.id);
+  try { win.contentView.removeChildView(t.view); } catch (e) { /* gone */ }
+  if (t.container !== 'iso' && circles.LABELS[labelOf(t.container)].wipeOnClose && ![...tabs.values()].some(x => x.container === t.container)) vault.wipe(t.container);
+  if (t.container === 'iso') { t.ses.clearStorageData().catch(() => {}); t.ses.clearCache().catch(() => {}); }
+  try { t.wc.close(); } catch (e) { /* ok */ }
+  if (!tabs.size) { createTab({}); return; }
+  if (activeId === id) activate(order[idx + 1] || order[idx - 1]); else pushState();
+}
+let htmlFs = false, winWasFs = false;
+function toggleFullscreen() { if (win && !htmlFs) win.setFullScreen(!win.isFullScreen()); }
+function layout() {
+  if (!win) return; const [w, h] = win.getContentSize(); const pw = panelOpen ? PANEL_W : 0;
+  tabs.forEach(t => t.view.setBounds(htmlFs && t.id === activeId ? { x: 0, y: 0, width: w, height: h } : { x: 0, y: UI_TOP, width: Math.max(100, w - pw), height: Math.max(100, h - UI_TOP) }));
+}
+
+/* ---------- downloads ---------- */
+function onDownload(ses, e, item) {
+  const name = item.getFilename();
+  if (policy.dangerousFile(name)) {
+    const r = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Cancel', 'Download anyway'], defaultId: 0, cancelId: 0, title: 'File can run code', message: name + ' can run code on your computer.', detail: 'Only keep it if you trust the site and expected this file. Scan it with Silos Browser’s analyzer first if unsure.' });
+    if (r === 0) { e.preventDefault(); return; }
+  }
+  const dir = app.getPath('downloads');
+  const ext = path.extname(name); const out = media.uniquePath(dir, path.basename(name, ext), ext, fs.existsSync);
+  item.setSavePath(out);
+  const rec = { id: ++dlSeq, name: path.basename(out), kind: 'file', state: 'progressing', received: 0, total: item.getTotalBytes(), path: out, error: '' };
+  downloads.unshift(rec);
+  item.on('updated', (ev, st) => { rec.received = item.getReceivedBytes(); rec.total = item.getTotalBytes(); rec.state = st === 'interrupted' ? 'interrupted' : item.isPaused() ? 'paused' : 'progressing'; pushState(); });
+  rec.kill = () => item.cancel();
+  rec.cleanup = () => removeAll(out);
+  item.once('done', (ev, st) => { if (!rec.cancelled) rec.state = st; rec.received = item.getReceivedBytes(); if (st !== 'completed') removeAll(out); rec.kill = null; pushState(); });
+  pushState();
+}
+/* Stop a program AND everything it started (yt-dlp runs a helper process underneath itself, so a plain kill leaves the download going). */
+function killTree(child) {
+  if (!child || !child.pid) return;
+  try {
+    if (process.platform === 'win32') spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', shell: false });
+    else { try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { child.kill('SIGKILL'); } }
+  } catch (e) { try { child.kill('SIGKILL'); } catch (e2) { /* already gone */ } }
+}
+function removeAll(p) { try { fs.rmSync(p, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }); } catch (e) { /* will be removed on next start */ } }
+function cancelRecord(rec) {
+  if (!rec || rec.state !== 'progressing') return;
+  rec.cancelled = true; rec.state = 'cancelled'; rec.error = ''; pushState();      // show it at once
+  try { rec.kill && rec.kill(); } catch (e) { /* ignore */ }
+  setTimeout(() => { try { rec.cleanup && rec.cleanup(); } catch (e) { /* ignore */ } }, 400);   // after the process has let go of its files
+}
+function runTool(rec, cmd, args, onLine) {
+  let child; try { child = spawn(cmd, args, { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] }); } catch (err) { rec.state = 'failed'; rec.error = err.message; pushState(); return; }
+  const feed = buf => String(buf).split(/\r?\n|\r/).forEach(l => l && !rec.cancelled && onLine && onLine(l));
+  child.stdout.on('data', feed); child.stderr.on('data', feed);
+  child.on('error', err => { if (rec.cancelled) return; rec.state = 'failed'; rec.error = err.code === 'ENOENT' ? cmd + ' was not found. Install it and set its path in Settings, Downloads.' : err.message; pushState(); });
+  child.on('close', code => {
+    if (rec.cancelled) { try { rec.cleanup && rec.cleanup(); } catch (e) { /* ignore */ } rec.kill = null; pushState(); return; }
+    try { if (rec.finish) rec.finish(code); } catch (e) { /* keep going */ }
+    if (rec.state !== 'failed') { rec.state = code === 0 ? 'completed' : 'failed'; if (code !== 0 && !rec.error) rec.error = 'The tool stopped with code ' + code + '. DRM-protected or login-only media cannot be saved.'; rec.received = rec.total = 100; }
+    if (rec.cleanup && rec.state === 'completed') { try { rec.cleanup(); } catch (e) { /* ignore */ } }
+    rec.kill = null; pushState();
+  });
+  rec.kill = () => killTree(child);
+}
+/* ---- save a separate video file and audio file as ONE file, automatically ---- */
+async function fetchToFile(ses, url, file, onFrac, signal, referer) {
+  const res = await ses.fetch(url, { signal, credentials: 'include', headers: referer && /^https?:/i.test(referer) ? { Referer: referer } : {} });
+  if (!res.ok) throw new Error('The site refused the download (HTTP ' + res.status + ').');
+  const total = +res.headers.get('content-length') || 0; let got = 0; const out = fs.createWriteStream(file);
+  try {
+    for await (const chunk of res.body) { got += chunk.length; if (got > 8e9) throw new Error('File too large'); if (!out.write(chunk)) await new Promise(r => out.once('drain', r)); if (onFrac && total) onFrac(got / total); }
+  } finally { await new Promise(r => out.end(r)); }
+}
+function runWait(cmd, args, onLine, rec) {   // rec.kill is set so Cancel can stop it
+  return new Promise((resolve, reject) => {
+    let child; try { child = spawn(cmd, args, { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return reject(e); }
+    let tail = ''; const feed = b => String(b).split(/\r?\n|\r/).forEach(l => { if (l) { tail = l; onLine && onLine(l); } });
+    child.stdout.on('data', feed); child.stderr.on('data', feed); child.on('error', reject);
+    child.on('close', code => code === 0 ? resolve() : reject(new Error('ffmpeg stopped: ' + tail.slice(0, 200))));
+    if (rec) rec.ffchild = child;
+  });
+}
+async function runTogether(rec, tab, req, ffPath) {
+  const ac = new AbortController(); rec.kill = () => { ac.abort(); if (rec.ffchild) killTree(rec.ffchild); };
+  const tmp = fs.mkdtempSync(path.join(app.getPath('temp'), 'silo-tog-'));
+  try {
+    const vurl = media.safeHttpUrl(req.videoUrl), aurl = media.safeHttpUrl(req.audioUrl);
+    const ext = (u, d) => { const e = path.extname(new URL(u).pathname).toLowerCase(); return /^\.[a-z0-9]{2,4}$/.test(e) ? e : d; };
+    const vf = path.join(tmp, 'video' + ext(vurl, '.mp4')), af = path.join(tmp, 'audio' + ext(aurl, '.m4a'));
+    const bump = (base, span) => p => { rec.received = base + Math.round(p * span); pushState(); };
+    rec.name = 'Downloading the video…'; pushState(); await fetchToFile(tab.ses, vurl, vf, bump(0, 45), ac.signal, tab.url);
+    rec.name = 'Downloading the sound…'; pushState(); await fetchToFile(tab.ses, aurl, af, bump(45, 45), ac.signal, tab.url);
+    const probe = f => { const r = spawnSync(ffPath, ['-hide_banner', '-i', f], { timeout: 15000, windowsHide: true, shell: false, encoding: 'utf8' }); return media.parseProbe(String(r.stderr || '')); };
+    const pv = probe(vf), pa = probe(af);
+    if (!pv.hasVideo) throw new Error('The video file has no picture in it.');
+    const base = media.safeName(tab.title && tab.title !== 'New tab' ? tab.title : policy.hostOf(tab.url)).slice(0, 60);
+    const out = media.uniquePath(app.getPath('downloads'), base, media.mixExt(vf), fs.existsSync); let note = '';
+    if (pv.hasAudio) { fs.copyFileSync(vf, out); note = ' (the video already had sound)'; }
+    else {
+      if (!pa.hasAudio) throw new Error('The audio file has no sound in it.');
+      rec.name = 'Combining picture and sound…'; rec.received = 92; pushState();
+      const total = Math.min(pv.seconds || 0, pa.seconds || pv.seconds || 0) || pv.seconds;
+      await runWait(ffPath, media.buildMixArgs(vf, af, out, { mode: 'replace' }), l => { const t = media.parseClock(l); if (t !== null && total) { rec.received = 92 + Math.min(7, Math.round(t / total * 7)); pushState(); } });
+    }
+    if (rec.cancelled) { removeAll(out); return; }
+    rec.path = out; rec.name = path.basename(out) + note; rec.received = rec.total = 100; rec.state = 'completed';
+  } catch (err) { if (!rec.cancelled) { rec.state = 'failed'; rec.error = String(err.message || err); } }
+  finally { removeAll(tmp); if (rec.cancelled && rec.path) removeAll(rec.path); rec.kill = null; pushState(); }
+}
+function startMedia(tabId, req) {
+  const tab = tabs.get(tabId); const dir = app.getPath('downloads');
+  const audioOnly = !!req.audioOnly;
+  if (req.mode === 'direct') { tab.ses.downloadURL(media.safeHttpUrl(req.url)); return; }
+  const toolDir = path.join(app.getPath('userData'), 'tools');
+  const ff = tools.resolve('ffmpeg', S().ffmpegPath, toolDir), yt = tools.resolve('yt-dlp', S().ytdlpPath, toolDir);
+  const need = (req.mode === 'stream' || req.mode === 'together') ? (ff.ok ? null : 'ffmpeg') : (yt.ok ? null : 'yt-dlp');
+  if (need) { toUi('toast', need + ' is not installed yet. Press “Install video tools” in this panel.'); toUi('open-panel', 'media'); return; }
+  const rec = { id: ++dlSeq, name: 'Preparing…', kind: 'media', state: 'progressing', received: 0, total: 100, path: '', error: '' }; downloads.unshift(rec);
+  if (req.mode === 'together') { rec.name = 'Preparing…'; pushState(); runTogether(rec, tab, req, ff.path); return; }
+  try {
+    if (req.mode === 'stream') {
+      const out = media.uniquePath(dir, 'stream-' + Date.now(), audioOnly ? '.m4a' : '.mp4', fs.existsSync); rec.name = path.basename(out); rec.path = out; rec.cleanup = () => removeAll(out);
+      runTool(rec, ff.path, media.buildFfmpegArgs(req.url, out, { audioOnly }), l => { if (/time=/.test(l)) { rec.name = path.basename(out) + ' · ' + (l.match(/time=(\S+)/) || [])[1]; pushState(); } });
+    } else {
+      rec.name = (audioOnly ? 'Audio from ' : 'Video from ') + policy.hostOf(req.url);
+      const ffDir = ff.ok && path.isAbsolute(ff.path) ? path.dirname(ff.path) : '';
+      const pathFile = path.join(app.getPath('temp'), 'silo-path-' + rec.id + '.txt'); const started = Date.now();
+      const tempDir = fs.mkdtempSync(path.join(app.getPath('temp'), 'silo-dl-')); rec.cleanup = () => { removeAll(tempDir); removeAll(pathFile); };
+      rec.finish = () => {
+        try { const last = fs.readFileSync(pathFile, 'utf8').split(/\r?\n/).filter(Boolean).pop(); if (last && fs.existsSync(last)) { rec.path = last; rec.name = path.basename(last); } } catch (e) { /* fall back below */ }
+        if (!rec.path || !fs.existsSync(rec.path)) {
+          const recent = fs.readdirSync(dir).map(n => path.join(dir, n)).filter(p => { try { const s = fs.statSync(p); return s.isFile() && s.mtimeMs >= started - 2000 && !/\.(part|ytdl)$/i.test(p); } catch (e) { return false; } }).sort((x, y) => fs.statSync(y).mtimeMs - fs.statSync(x).mtimeMs);
+          if (recent[0]) { rec.path = recent[0]; rec.name = path.basename(recent[0]); }
+        }
+        fs.rmSync(pathFile, { force: true });
+      };
+      runTool(rec, yt.path, media.buildYtDlpArgs(req.url, { outDir: dir, audioOnly, ffmpegDir: ffDir, pathFile, tempDir }), l => { const p = media.parseProgress(l); if (p !== null) { rec.received = p; pushState(); } const m = l.match(/(?:Merging formats into|\[ExtractAudio\] Destination:|\[download\] Destination:)\s*"?(.+?)"?$/); if (m) { rec.path = m[1]; rec.name = path.basename(m[1]); } });
+    }
+  } catch (err) { rec.state = 'failed'; rec.error = err.message; }
+  pushState();
+}
+
+/* ---------- state sync with the UI ---------- */
+let pushTimer = null;
+function stateForUi() {
+  const active = tabs.get(activeId);
+  return {
+    activeId, panelOpen, test: TEST, pins: store.data.pins || [], pinned: !!(active && (store.data.pins || []).some(p => p.url === active.url)), guardNew: Math.max(0, guardLog.filter(g => g.id > guardSeen).length), m365Alerts: m365log.filter(x => x.level !== 'info').length, m365Tabs: [...tabs.values()].filter(t => t.m365).length, threat: active && active.threat ? { verdict: active.threat.verdict, score: active.threat.score, trusted: !!active.threat.trusted } : null, inspecting: insp.on, inspectCount: insp.events.length, inspectWarn: insp.on ? insp.view({ onlyClicks: false }).warnings : 0, fullscreen: !!(win && !win.isDestroyed() && win.isFullScreen()),
+    tabs: [...tabs.values()].map(t => {
+      const ci = containerInfo(t.container); const sens = t.container === 'iso' ? '' : labelOf(t.container); const proto = t.url.split(':')[0];
+      return { id: t.id, title: t.special === 'newtab' ? 'New tab' : (t.title || t.url || 'New tab'), url: t.special === 'newtab' ? '' : t.url, loading: t.loading, canBack: t.wc.navigationHistory.canGoBack(), canForward: t.wc.navigationHistory.canGoForward(), container: t.container, containerLabel: ci.label, color: ci.color, secure: t.special ? 'internal' : proto === 'https' ? 'secure' : proto === 'http' ? 'insecure' : 'internal', blocked: t.blocked, mediaCount: t.media.size, proxied: !!(proxyRule() && (S().proxy.scope === 'all' || t.proxied)), denied: [...t.denied], host: t.topHost, siteRule: store.data.siteRules[policy.registrable(t.topHost)] || 'default', sens, m365: !!t.m365 || t.container === M365C, tokenCount: tokens.filter(x => x.tabId === t.id).length };
+    }),
+    media: active ? [...active.media.values()] : [],
+    settings: Object.assign({}, S(), { proxy: Object.assign({}, S().proxy, { pass: S().proxy.pass ? '••••' : '' }) }),
+    bookmarks: store.data.bookmarks, blockedSites: store.data.blockedSites, containers: store.data.containers, downloads: downloads.slice(0, 30).map(d => ({ id: d.id, name: d.name, state: d.state, received: d.received, total: d.total, path: d.path, error: d.error, kind: d.kind }))
+  };
+}
+function pushState() { if (pushTimer) return; pushTimer = setTimeout(() => { pushTimer = null; toUi('state', stateForUi()); }, 40); }
+function toUi(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
+
+/* ---------- IPC: only the toolbar UI may call these ---------- */
+function handle(ch, fn) { ipcMain.handle(ch, (e, ...a) => { if (!win || e.sender !== win.webContents) throw new Error('forbidden'); return fn(...a); }); }
+const act = () => tabs.get(activeId);
+handle('state', () => stateForUi());
+handle('tab:new', o => { createTab({ container: o && o.container, proxied: o && o.proxied, url: o && o.url }); });
+handle('tab:close', id => closeTab(id));
+handle('tab:activate', id => activate(id));
+handle('nav:go', (id, text) => { const t = tabs.get(id); if (t) openUrl(t, String(text || '')); });
+handle('nav:back', id => { const t = tabs.get(id); if (t && t.wc.navigationHistory.canGoBack()) t.wc.navigationHistory.goBack(); });
+handle('nav:forward', id => { const t = tabs.get(id); if (t && t.wc.navigationHistory.canGoForward()) t.wc.navigationHistory.goForward(); });
+handle('nav:reload', id => { const t = tabs.get(id); if (t) { if (t.loading) t.wc.stop(); else t.wc.reload(); } });
+handle('panel', open => { panelOpen = !!open; layout(); pushState(); });
+handle('bookmark:toggle', () => { const t = act(); if (!t || !t.url) return; const i = store.data.bookmarks.findIndex(b => b.url === t.url); if (i >= 0) store.data.bookmarks.splice(i, 1); else store.data.bookmarks.push({ title: (t.title || t.url).slice(0, 80), url: t.url }); store.save(); pushState(); });
+handle('bookmark:remove', url => { store.data.bookmarks = store.data.bookmarks.filter(b => b.url !== url); store.save(); pushState(); });
+handle('settings:set', patch => {
+  const s = S(); const p = patch || {};
+  if (['all', 'third-party', 'none'].includes(p.cookieMode)) s.cookieMode = p.cookieMode;
+  for (const k of ['keepHistory', 'strictIsolation', 'httpsOnly', 'blockTrackers', 'warnRiskyLinks', 'threatCheck', 'threatFeeds', 'hideAds', 'protectM365', 'speedDial']) if (typeof p[k] === 'boolean') s[k] = p[k];
+  if (policy.SEARCH[p.searchEngine]) s.searchEngine = p.searchEngine;
+  if ([7, 30, 90, 365].includes(p.historyDays)) { s.historyDays = p.historyDays; if (hist) hist.prune(s.historyDays); }
+  if (p.keepHistory === false && hist) hist.flush();
+  if (['off', 'cloudflare', 'quad9'].includes(p.secureDns)) { s.secureDns = p.secureDns; applyDns(); }
+  for (const k of ['ytdlpPath', 'ffmpegPath']) if (typeof p[k] === 'string' && p[k].length < 400) s[k] = p[k].trim();
+  if (p.proxy) {
+    const q = p.proxy;
+    if (typeof q.enabled === 'boolean') s.proxy.enabled = q.enabled;
+    if (typeof q.rule === 'string') { if (q.rule && !/^(socks5|socks4|https?):\/\/[^\s]+$/i.test(q.rule.trim())) throw new Error('Use a form like socks5://host:1080 or https://host:443'); s.proxy.rule = q.rule.trim(); }
+    if (['all', 'tab'].includes(q.scope)) s.proxy.scope = q.scope;
+    if (typeof q.killSwitch === 'boolean') s.proxy.killSwitch = q.killSwitch;
+    if (typeof q.user === 'string') s.proxy.user = q.user.slice(0, 200);
+    if (typeof q.pass === 'string' && q.pass !== '••••') s.proxy.pass = q.pass ? (safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(q.pass).toString('base64') : Buffer.from(q.pass).toString('base64')) : '';
+    applyProxyAll();
+  }
+  store.save(); pushState();
+});
+handle('site:rule', (host, rule) => { const reg = policy.registrable(host); if (!reg) return; if (rule === 'default') delete store.data.siteRules[reg]; else if (rule === 'allow' || rule === 'block') store.data.siteRules[reg] = rule; store.save(); pushState(); });
+handle('host:rule', (host, rule) => { host = String(host || '').toLowerCase(); if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(host)) return false; const r = store.data.hostRules = store.data.hostRules || {}; if (rule === 'block' || rule === 'redirect') r[host] = rule; else delete r[host]; store.save(); pushState(); return true; });
+handle('site:block', host => { const h = policy.registrable(host); if (h && !store.data.blockedSites.includes(h)) { store.data.blockedSites.push(h); store.save(); pushState(); } });
+handle('site:unblock', host => { store.data.blockedSites = store.data.blockedSites.filter(x => x !== host); store.save(); pushState(); });
+handle('site:clear', () => { const t = act(); if (t) { t.ses.clearStorageData().catch(() => {}); t.wc.reload(); } });
+handle('container:add', (name, color) => { name = String(name || '').trim().slice(0, 24); if (!name || name.toLowerCase() === 'isolated' || store.data.containers.some(c => c.name.toLowerCase() === name.toLowerCase())) throw new Error('Pick a different name'); store.data.containers.push({ name, color: COLORS.includes(color) ? color : COLORS[2] }); store.save(); pushState(); });
+handle('media:download', req => { const t = act(); if (!t) return; startMedia(t.id, { mode: ['direct', 'stream', 'page', 'together'].includes(req.mode) ? req.mode : 'page', url: String(req.url || ''), videoUrl: String(req.videoUrl || ''), audioUrl: String(req.audioUrl || ''), audioOnly: !!req.audioOnly }); });
+handle('threat:get', () => { const t = tabs.get(activeId); if (t) t.threatPending = false; const pg = t && t.threat ? Object.assign({}, t.threat, { frames: (t.threat.frames || []).map(f => Object.assign({ rule: hostRuleOf(f.host) }, f)) }) : null; return { page: pg, results: scanResults.slice(0, 20), feeds: feeds ? feeds.status() : { updated: 0, lists: [] } }; });
+handle('threat:check', text => { text = String(text || '').trim().slice(0, 4000); if (!text) return null; return analyzeText(text, 'typed or pasted'); });
+handle('threat:clear', () => { scanResults.length = 0; });
+handle('threat:follow', async url => { const hops = await followChain(String(url)); const last = hops[hops.length - 1]; const fin = last ? last.url : url; return { hops, final: fin, assess: assessUrlFull(fin) }; });
+handle('frames:highlight', async on => { const t = tabs.get(activeId); if (!t) return false; const code = '(()=>{' + HIDDEN_JS + 'let n=0;document.querySelectorAll("iframe").forEach(f=>{' + (on ? 'if(f.dataset.siloHl){n++;return}if(!hidden(f))return;f.dataset.siloHl=f.getAttribute("style")||"-";f.style.cssText="display:block!important;visibility:visible!important;opacity:1!important;width:160px!important;height:48px!important;outline:3px dashed #e5484d!important;background:#fff3!important;position:relative!important;z-index:2147483647!important";f.title="Invisible frame: "+(f.src||"");n++' : 'if(f.dataset.siloHl!==undefined){const o=f.dataset.siloHl;if(o==="-")f.removeAttribute("style");else f.setAttribute("style",o);delete f.dataset.siloHl}') + '});return n})()'; return t.wc.executeJavaScriptInIsolatedWorld(1005, [{ code }]).catch(() => 0); });
+handle('frames:remove', async () => { const t = tabs.get(activeId); if (!t) return 0; const code = '(()=>{' + HIDDEN_JS + 'let n=0;document.querySelectorAll("iframe").forEach(f=>{if(f.dataset.siloHl!==undefined||hidden(f)){f.remove();n++}});return n})()'; const n = await t.wc.executeJavaScriptInIsolatedWorld(1005, [{ code }]).catch(() => 0); if (t.threat) t.threat.frames = []; pushState(); return n; });
+handle('frames:blockAll', rule => { const t = tabs.get(activeId); if (!t || !t.threat) return 0; const r = store.data.hostRules = store.data.hostRules || {}; let n = 0; for (const f of t.threat.frames || []) { if (!r[f.host]) { r[f.host] = rule === 'redirect' ? 'redirect' : 'block'; n++; } } store.save(); pushState(); return n; });
+handle('threat:trust', host => { host = String(host || '').toLowerCase(); if (!/^[a-z0-9.-]+$/.test(host)) { toUi('toast', 'There is no website address to trust on this page.'); return false; } const s = S(); s.trustedSites = [...new Set([...(s.trustedSites || []), host])].slice(-200); store.save && store.save(); const t = tabs.get(activeId); if (t && t.threat) t.threat.trusted = true; pushState(); return true; });
+handle('threat:leave', () => { const t = tabs.get(activeId); if (t) { t.threat = null; if (tabs.size > 1) closeTab(t.id); else { t.wc.loadURL('about:blank'); } } pushState(); });
+handle('threat:feeds:update', async () => { if (!feeds) return null; return feeds.update(async u => { const r = await net.fetch(u, { credentials: 'omit', signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }); });
+handle('qr:page', async () => { const t = tabs.get(activeId); if (!t || t.wc.isDestroyed()) return []; const img = await t.wc.capturePage(); const f = scanImageObject(img, 'what is on this page'); if (!f.length) toUi('toast', 'No QR code found on the visible part of the page.'); return f.map(x => x.id); });
+handle('qr:clipboard', async () => { let buf = null; try { const items = await Promise.race([clipboard.read(), new Promise((_, rj) => setTimeout(() => rj(new Error('timeout')), 3000))]); for (const it of items || []) { const ty = (it.types || []).find(x => /^image\//.test(x)); if (ty) { buf = Buffer.from(await (await it.getType(ty)).arrayBuffer()); break; } } } catch (e) { /* none */ } if (!buf) { toUi('toast', 'There is no image on the clipboard.'); return null; } return imageReport(buf, 'clipboard image').id; });
+handle('qr:file', async () => { const r = await dialog.showOpenDialog(win, { title: 'Choose an image', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'] }] }); if (r.canceled || !r.filePaths[0]) return null; const st = fs.statSync(r.filePaths[0]); if (st.size > 25e6) { toUi('toast', 'That file is too large.'); return null; } return imageReport(fs.readFileSync(r.filePaths[0]), path.basename(r.filePaths[0])).id; });
+handle('inspect:set', on => { insp.setOn(!!on); pushState(); if (insp.on) for (const t of tabs.values()) inspectScan(t); return insp.on; });
+handle('inspect:get', o => insp.view({ reveal: !!(o && o.reveal), onlyClicks: !(o && o.onlyClicks === false) }));
+ipcMain.on('guard:attempt', (e, a) => { const tab = byWc.get(e.sender.id); if (!tab || !a || typeof a.kind !== 'string') return; if (!['broadcast', 'sharedworker', 'clipboard', 'screen', 'window.open'].includes(a.kind)) return; noteGuard(tab, a.kind, a.detail); });
+handle('guard:get', () => { guardSeen = guardLog.length ? guardLog[0].id : guardSeen; pushState(); return { log: guardLog.slice(0, 40), labels: circles.LABELS, containers: store.data.containers.map(c => ({ name: c.name, color: c.color, label: circles.labelOf(c.label), tabs: [...tabs.values()].filter(t => t.container === c.name).length })), tabs: [...tabs.values()].map(t => ({ id: t.id, title: t.title, url: t.url, container: t.container })), strict: !!S().strictIsolation, protectM365: S().protectM365 !== false }; });
+handle('guard:open', id => { const g = guardLog.find(x => x.id === id); if (g && g.url && /^https?:/i.test(g.url)) createTab({ url: g.url, container: 'iso' }); });
+handle('guard:clear', () => { guardLog.length = 0; pushState(); });
+handle('container:label', (name, label) => { const c = store.data.containers.find(x => x.name === name); if (!c || !circles.LABELS[label]) return false; c.label = label; store.save(); pushState(); return true; });
+function moveTabTo(id, container) {
+  const t = tabs.get(id); if (!t || t.container === container) return;
+  if (container !== 'iso' && S().strictIsolation && container !== M365C) { S().strictIsolation = false; store.save(); toUi('toast', 'Containers turned on.'); }
+  const url = t.special ? '' : t.url; createTab({ url: url || undefined, container, force: true, proxied: t.proxied }); closeTab(id);
+}
+function tabMenuTemplate(id) {
+  const t = tabs.get(id); if (!t) return [];
+  const mk = (label, c) => ({ label, type: 'radio', checked: t.container === c, click: () => moveTabTo(id, c) });
+  return [
+    { label: 'Move to container', submenu: [mk('Isolated (own sealed silo)', 'iso'), { type: 'separator' }, ...store.data.containers.map(c => mk(c.name + ' (' + circles.LABELS[circles.labelOf(c.label)].name + ')', c.name))] },
+    { type: 'separator' },
+    { label: 'Reload', click: () => t.wc.reload() },
+    { label: 'Close tab', click: () => closeTab(id) },
+    { label: 'Close other tabs', enabled: tabs.size > 1, click: () => { for (const x of [...tabs.keys()]) if (x !== id) closeTab(x); } }
+  ];
+}
+function newTabMenuTemplate() {
+  const open = c => { if (c !== 'iso' && S().strictIsolation && c !== M365C) { S().strictIsolation = false; store.save(); toUi('toast', 'Containers turned on.'); } createTab({ container: c, force: true }); };
+  return [
+    { label: 'Open a new tab in:', enabled: false }, { type: 'separator' },
+    { label: 'Isolated: sealed, forgets everything when closed', click: () => open('iso') },
+    ...store.data.containers.map(c => ({ label: c.name + '  (' + circles.LABELS[circles.labelOf(c.label)].name + '): keeps its sign-ins', click: () => open(c.name) })),
+    { type: 'separator' }, { label: 'Add container\u2026', click: () => toUi('add-container') }
+  ];
+}
+handle('tab:newmenu', () => { Menu.buildFromTemplate(newTabMenuTemplate()).popup({ window: win }); });
+handle('tab:menu', id => { const tpl = tabMenuTemplate(id); if (tpl.length) Menu.buildFromTemplate(tpl).popup({ window: win }); });
+handle('tab:join', (id, container) => { const t = tabs.get(id); if (!t) return false; if (container !== 'iso' && !store.data.containers.some(c => c.name === container)) return false; if (container !== 'iso' && S().strictIsolation && container !== M365C) throw new Error('Turn on "Allow containers" in Settings first'); if (t.container === container) return true; const url = t.special ? '' : t.url; createTab({ url: url || undefined, container, force: true, proxied: t.proxied }); closeTab(id); return true; });
+const vaultCtx = () => { const t = tabs.get(activeId); if (!t || t.container === 'iso') return null; return { t, c: t.container, label: labelOf(t.container) }; };
+handle('vault:get', () => { const x = vaultCtx(); if (!x) return { container: null }; return { container: x.c, label: x.label, rule: circles.LABELS[x.label].rule, items: vault.list(x.c) }; });
+handle('vault:putSelection', async () => { const x = vaultCtx(); if (!x) return { error: 'This tab is not in a container.' }; const sel = String(await x.t.wc.executeJavaScriptInIsolatedWorld(1004, [{ code: 'String(getSelection()).slice(0,20000)' }]).catch(() => '') || ''); if (!sel.trim()) return { error: 'Select some text on the page first.' }; vault.put(x.c, x.label, sel, { from: x.t.topHost }); return { ok: true }; });
+handle('vault:putText', text => { const x = vaultCtx(); if (!x || !String(text || '').trim()) return { error: 'Nothing to store.' }; vault.put(x.c, x.label, String(text), { from: 'typed here' }); return { ok: true }; });
+handle('vault:paste', id => { const x = vaultCtx(); if (!x) return false; const t = vault.get(x.c, id); if (t == null) { toUi('toast', 'That item has expired.'); return false; } x.t.wc.focus(); x.t.wc.insertText(t); return true; });
+handle('vault:remove', id => { const x = vaultCtx(); if (x) vault.remove(x.c, id); });
+handle('m365:get', () => ({ tokens: tokens.slice(0, 40), log: m365log.slice(0, 40), protect: S().protectM365 !== false, container: M365C, activeId, tabs: [...tabs.values()].filter(t => t.m365).map(t => ({ id: t.id, title: t.title, container: t.container })) }));
+handle('m365:clear', () => { tokens.length = 0; secrets.clear(); m365log.length = 0; pushState(); });
+handle('pin:toggle', () => { const t = tabs.get(activeId); if (!t || !/^https?:/i.test(t.url || '')) return false; const pins = store.data.pins = store.data.pins || []; const i = pins.findIndex(p => p.url === t.url); if (i >= 0) pins.splice(i, 1); else pins.push({ url: t.url, title: t.title || policy.hostOf(t.url) }); if (pins.length > 24) pins.shift(); store.save(); for (const x of tabs.values()) if (x.special === 'newtab') x.wc.loadURL(newTabPage()); pushState(); return i < 0; });
+handle('pin:remove', url => { store.data.pins = (store.data.pins || []).filter(p => p.url !== url); store.save(); for (const x of tabs.values()) if (x.special === 'newtab') x.wc.loadURL(newTabPage()); pushState(); });
+const geoBusy = new Set();
+handle('inspect:geo', async ip => {
+  ip = String(ip || ''); if (!/^[0-9a-fA-F:.]{3,45}$/.test(ip)) return null; if (insp.geo.has(ip)) return insp.geo.get(ip);
+  if (geoBusy.has(ip)) return null; geoBusy.add(ip);
+  try {
+    const r = await require('electron').net.fetch('https://ipwho.is/' + encodeURIComponent(ip) + '?fields=success,country,region,city,connection', { signal: AbortSignal.timeout(6000) }); const j = await r.json();
+    const g = j && j.success ? { place: [j.city, j.region, j.country].filter(Boolean).join(', '), org: (j.connection && (j.connection.org || j.connection.isp)) || '' } : { place: 'Unknown', org: '' };
+    insp.geo.set(ip, g); return g;
+  } catch (e) { return { place: 'Lookup failed', org: '' }; } finally { geoBusy.delete(ip); }
+});
+handle('inspect:clear', () => { insp.clear(); pushState(); });
+handle('window:fullscreen', () => { toggleFullscreen(); return !!(win && win.isFullScreen()); });
+handle('history:get', q => ({ days: hist ? hist.listDays(String(q || '').slice(0, 100), 800) : [], keep: S().keepHistory, keepDays: S().historyDays }));
+handle('history:remove', id => { if (hist) hist.removePage(+id); });
+handle('history:clearDay', day => { if (hist && /^\d{4}-\d{2}-\d{2}$/.test(day)) hist.clearPagesDay(day); });
+handle('history:clearAll', () => { if (hist) hist.clearPages(); });
+handle('report:days', () => ({ days: hist ? hist.reportDays().map(d => Object.assign(d, { rows: d.rows.map(r => Object.assign({ info: siteinfo.describeHost(r), rule: hostRuleOf(r.host) }, r)) })) : [], keep: S().keepHistory }));
+handle('report:clear', req => {
+  const scope = req && req.scope;
+  if (scope === 'tab') { const t = tabs.get(activeId); if (t) t.traffic = new report.Traffic(); }
+  else if (scope === 'all') tabs.forEach(t => { t.traffic = new report.Traffic(); });
+  else if (scope === 'day' && hist && /^\d{4}-\d{2}-\d{2}$/.test(req.day)) hist.clearReportDay(req.day);
+  else if (scope === 'days' && hist) hist.clearReport();
+  pushState(); return true;
+});
+function trafficFor(scope) {
+  if (scope === 'days') return { title: 'all recorded days', t: hist ? hist.allTraffic() : new report.Traffic() };
+  if (scope === 'all') return { title: 'all open tabs', t: report.merge([...tabs.values()].map(t => t.traffic)) };
+  const t = tabs.get(activeId); return { title: t ? (t.title || t.url) : 'tab', t: t ? t.traffic : new report.Traffic() };
+}
+handle('report:get', scope => { const { t } = trafficFor(scope); return { rows: t.rows().slice(0, 200).map(r => Object.assign({ info: siteinfo.describeHost(r), rule: hostRuleOf(r.host) }, r)), totals: t.totals(), browser: report.BROWSER_ITSELF, notCovered: report.NOT_COVERED }; });
+handle('report:export', scope => {
+  const { title, t } = trafficFor(scope); const dir = app.getPath('downloads');
+  const out = media.uniquePath(dir, 'silo-privacy-report', '.txt', fs.existsSync); fs.writeFileSync(out, report.toText(title, t), { mode: 0o600 }); shell.showItemInFolder(out); return path.basename(out);
+});
+function toolStatus() {
+  const d = path.join(app.getPath('userData'), 'tools'); const a = tools.assetFor(process.platform, process.arch) || {};
+  return { ytdlp: tools.resolve('yt-dlp', S().ytdlpPath, d), ffmpeg: tools.resolve('ffmpeg', S().ffmpegPath, d), ffmpegInstallable: !!a.ff, installing: !!toolInstall };
+}
+let toolInstall = null;
+handle('tools:status', () => toolStatus());
+handle('tools:install', async () => {
+  if (toolInstall) return toolStatus();
+  const d = path.join(app.getPath('userData'), 'tools'); const rec = { id: ++dlSeq, name: 'Installing video tools…', kind: 'media', state: 'progressing', received: 0, total: 100, path: '', error: '' }; downloads.unshift(rec); toolInstall = rec; pushState();
+  try {
+    const st = toolStatus(); const a = tools.assetFor(process.platform, process.arch) || {};
+    const steps = [!st.ytdlp.ok && 'yt-dlp', !st.ffmpeg.ok && a.ff && 'ffmpeg'].filter(Boolean);
+    for (let i = 0; i < steps.length; i++) {
+      rec.name = 'Installing ' + steps[i] + ' (' + (i + 1) + ' of ' + steps.length + ')…'; pushState();
+      const prog = p => { rec.received = Math.round(((i + p) / steps.length) * 100); pushState(); };
+      if (steps[i] === 'yt-dlp') await tools.installYtdlp(d, prog); else await tools.installFfmpeg(d, prog);
+    }
+    rec.state = 'completed'; rec.received = 100; rec.name = 'Video tools installed'; toUi('toast', 'Video tools are ready.');
+  } catch (err) { rec.state = 'failed'; rec.error = String(err.message || err); toUi('toast', 'Could not install video tools: ' + rec.error); }
+  toolInstall = null; pushState(); return toolStatus();
+});
+/* ---- mix a video file and an audio file into one ---- */
+const picked = new Map(); // token -> path chosen in the system file dialog (the toolbar page never supplies a path itself)
+const VIDEO_EXT = /\.(mp4|m4v|mov|mkv|webm|avi|ts)$/i, AUDIO_EXT = /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac|mp4|webm|mkv)$/i;
+function resolveMixSource(ref, kind) {
+  if (!ref) throw new Error('Choose a ' + kind + ' file first.');
+  let p = ref.token ? picked.get(ref.token) : (downloads.find(d => d.id === ref.id && d.state === 'completed') || {}).path;
+  if (!p || !path.isAbsolute(p) || !fs.existsSync(p)) throw new Error('The ' + kind + ' file could not be found. Choose it again.');
+  if (!(kind === 'video' ? VIDEO_EXT : AUDIO_EXT).test(p)) throw new Error('That does not look like a ' + kind + ' file.');
+  return p;
+}
+handle('media:pick', async kind => {
+  const k = kind === 'audio' ? 'audio' : 'video';
+  const r = await dialog.showOpenDialog(win, { title: 'Choose ' + k + ' file', defaultPath: app.getPath('downloads'), properties: ['openFile'], filters: [{ name: k === 'video' ? 'Video' : 'Audio', extensions: (k === 'video' ? VIDEO_EXT : AUDIO_EXT).source.match(/\(([^)]+)\)/)[1].split('|') }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const token = 'p' + (++dlSeq); picked.set(token, r.filePaths[0]); return { token, name: path.basename(r.filePaths[0]) };
+});
+handle('media:mix', req => {
+  const toolDir = path.join(app.getPath('userData'), 'tools'); const ff = tools.resolve('ffmpeg', S().ffmpegPath, toolDir);
+  if (!ff.ok) { toUi('toast', 'ffmpeg is not installed yet. Press “Install video tools” in the audio/video panel.'); toUi('open-panel', 'media'); return { ok: false }; }
+  const v = resolveMixSource(req && req.video, 'video'), a = resolveMixSource(req && req.audio, 'audio');
+  const probe = f => { const r = spawnSync(ff.path, ['-hide_banner', '-i', f], { timeout: 15000, windowsHide: true, shell: false, encoding: 'utf8' }); return media.parseProbe(String(r.stderr || '')); };
+  const pv = probe(v), pa = probe(a);
+  if (!pv.hasVideo) throw new Error('The video file has no picture in it.');
+  if (!pa.hasAudio) throw new Error('The audio file has no sound in it.');
+  let mode = req.mode === 'blend' ? 'blend' : 'replace'; let note = '';
+  if (mode === 'blend' && !pv.hasAudio) { mode = 'replace'; note = ' (the video had no sound, so the new audio was added)'; }
+  const out = media.uniquePath(app.getPath('downloads'), 'mixed-' + media.safeName(path.basename(v, path.extname(v))).slice(0, 40), media.mixExt(v), fs.existsSync);
+  const rec = { id: ++dlSeq, name: 'Mixing ' + path.basename(out) + note, kind: 'media', state: 'progressing', received: 0, total: 100, path: out, error: '' }; downloads.unshift(rec); pushState();
+  const total = Math.min(pv.seconds || 0, pa.seconds || pv.seconds || 0) || pv.seconds;
+  rec.cleanup = () => { if (rec.state !== 'completed') removeAll(out); };
+  rec.finish = code => { if (code !== 0) removeAll(out); else rec.name = path.basename(out) + note; };
+  runTool(rec, ff.path, media.buildMixArgs(v, a, out, { mode, videoHasAudio: pv.hasAudio, volume: (Number(req.volume) || 100) / 100 }), l => { const t = media.parseClock(l); if (t !== null && total) { rec.received = Math.min(99, Math.round(t / total * 100)); pushState(); } });
+  return { ok: true };
+});
+handle('media:page', audioOnly => { const t = act(); if (t && /^https?:/i.test(t.url)) startMedia(t.id, { mode: 'page', url: t.url, audioOnly: !!audioOnly }); else throw new Error('Open a web page first'); });
+handle('download:cancel', id => { cancelRecord(downloads.find(x => x.id === id)); });
+handle('download:show', id => {
+  const d = downloads.find(x => x.id === id);
+  if (d && d.path && fs.existsSync(d.path)) { shell.showItemInFolder(d.path); return 'file'; }
+  shell.openPath(app.getPath('downloads')); return 'folder';
+});
+handle('download:clear', () => { downloads.splice(0, downloads.length); pushState(); });
+
+/* ---------- window and menu ---------- */
+function buildMenu() {
+  const ctrl = process.platform === 'darwin' ? 'Cmd' : 'Ctrl';
+  const go = fn => () => { const t = act(); if (t) fn(t); };
+  const tpl = [
+    ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
+    { label: 'Tab', submenu: [
+      { label: 'New isolated tab', accelerator: ctrl + '+T', click: () => createTab({}) },
+      { label: 'Close tab', accelerator: ctrl + '+W', click: () => closeTab(activeId) },
+      { label: 'Focus address bar', accelerator: ctrl + '+L', click: () => toUi('focus-address') },
+      { label: 'Reload', accelerator: ctrl + '+R', click: go(t => t.wc.reload()) },
+      { label: 'Back', accelerator: 'Alt+Left', click: go(t => t.wc.navigationHistory.canGoBack() && t.wc.navigationHistory.goBack()) },
+      { label: 'Forward', accelerator: 'Alt+Right', click: go(t => t.wc.navigationHistory.canGoForward() && t.wc.navigationHistory.goForward()) },
+      { label: 'Next tab', accelerator: 'Ctrl+Tab', click: () => { const ids = [...tabs.keys()]; activate(ids[(ids.indexOf(activeId) + 1) % ids.length]); } },
+      { label: 'Previous tab', accelerator: 'Ctrl+Shift+Tab', click: () => { const ids = [...tabs.keys()]; activate(ids[(ids.indexOf(activeId) - 1 + ids.length) % ids.length]); } },
+      { label: 'Bookmark this page', accelerator: ctrl + '+D', click: () => { ipcMain.emit('x'); const t = act(); if (t && t.url) { const i = store.data.bookmarks.findIndex(b => b.url === t.url); if (i >= 0) store.data.bookmarks.splice(i, 1); else store.data.bookmarks.push({ title: (t.title || t.url).slice(0, 80), url: t.url }); store.save(); pushState(); } } },
+      { label: 'Downloads', accelerator: ctrl + '+J', click: () => toUi('open-panel', 'downloads') },
+      { label: 'History', accelerator: ctrl + '+H', click: () => toUi('open-panel', 'history') },
+      { label: 'What am I sending? (inspector)', accelerator: ctrl + '+Shift+E', click: () => toUi('open-panel', 'inspect') },
+      { type: 'separator' }, { role: 'quit' }] },
+    { role: 'editMenu' },
+    { label: 'View', submenu: [{ label: 'Developer tools for this tab', accelerator: 'F12', click: go(t => t.wc.toggleDevTools()) }, { label: 'Full screen', accelerator: process.platform === 'darwin' ? 'Ctrl+Cmd+F' : 'F11', click: () => toggleFullscreen() }, { label: 'Zoom in', accelerator: ctrl + '+=', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() + .5)) }, { label: 'Zoom out', accelerator: ctrl + '+-', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() - .5)) }, { label: 'Reset zoom', accelerator: ctrl + '+0', click: go(t => t.wc.setZoomLevel(0)) }] }
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
+}
+
+/* Right-click menu for the toolbar: cut / copy / paste in text boxes, plus "Paste and go" in the address bar. */
+function toolbarMenuTemplate(params) {
+  const items = [];
+  if (params.isEditable) {
+    items.push({ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' },
+      { label: 'Paste and go', click: async () => { const text = await Promise.resolve(clipboard.readText()); const t = act(); if (t && String(text).trim()) openUrl(t, String(text)); } }, { role: 'selectAll' });
+  } else if (params.selectionText) items.push({ role: 'copy' });
+  return items;
+}
+function createWindow() {
+  win = new BrowserWindow({ width: 1280, height: 820, minWidth: 720, minHeight: 480, title: APP_NAME, backgroundColor: '#f2f5f8', show: !TEST || process.env.MTL_SHOW === '1', webPreferences: { preload: path.join(__dirname, 'preload-ui.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  win.loadFile(path.join(__dirname, 'ui', 'index.html')).catch(err => { startupLog('ui load failed: ' + err); dialog.showErrorBox('Silos Browser could not load its window', String(err)); });
+  win.webContents.on('render-process-gone', (e, d) => startupLog('ui process gone: ' + d.reason));
+  win.once('ready-to-show', () => { if (win && !win.isVisible()) win.show(); });
+  win.webContents.on('will-navigate', e => e.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('context-menu', (e, params) => { const tpl = toolbarMenuTemplate(params); if (tpl.length) Menu.buildFromTemplate(tpl).popup({ window: win }); });
+  win.on('resize', layout);
+  win.on('enter-full-screen', () => { layout(); pushState(); }); win.on('leave-full-screen', () => { layout(); pushState(); });
+  win.on('closed', () => { win = null; });
+  win.webContents.once('did-finish-load', () => { createTab({}); });
+}
+
+for (const sw of ['disable-background-networking', 'disable-component-update', 'disable-sync', 'disable-domain-reliability', 'no-pings', 'disable-client-side-phishing-detection', 'disable-default-apps', 'no-default-browser-check', 'no-first-run']) app.commandLine.appendSwitch(sw);
+app.commandLine.appendSwitch('disable-features', 'OptimizationHints,MediaRouter,Translate,InterestFeedContentSuggestions,CalculateNativeWinOcclusion');
+app.whenReady().then(() => {
+  if (!gotLock) return;
+  startupLog('started ' + app.getVersion() + ' on ' + process.platform + ' ' + process.arch);
+  store = new Store(app.getPath('userData'));
+  hist = new History(app.getPath('userData')); hist.prune(S().historyDays);
+  feeds = new Feeds(app.getPath('userData'));
+  if (S().threatFeeds && Date.now() - (feeds.d.updated || 0) > 12 * 3600e3 && !TEST) setTimeout(() => { feeds.update(async u => { const r = await net.fetch(u, { credentials: 'omit', signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }).catch(() => {}); }, 4000);
+  applyDns(); buildMenu(); createWindow();
+  if (TEST) global.__silo = { newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
+});
+app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('before-quit', () => { if (hist) hist.flush(); });
+app.on('window-all-closed', () => { app.quit(); });
+/* Containers keep their storage between runs; isolated tabs never do. */
+app.on('web-contents-created', (e, wc) => { wc.on('will-attach-webview', ev => ev.preventDefault()); });
