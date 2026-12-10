@@ -740,14 +740,15 @@ const SPOTLIGHTS = [
   [2, 'My Network: your network in 3D', 'Finds every device around you and shows the traffic moving between them. Hover a connection to see what it is and whether it looks risky.'],
   [3, 'My Disk: every drive, how full and how healthy', 'Shows what is on each disk and how healthy it is. Resize a drive, check it for errors, ransomware and viruses, or repair Windows.'],
   [4, 'My Active Directory Traffic: every call to your domain', 'Shows each call this PC makes to domain controllers and DNS, plus every other protocol and broadcast. Unsafe ones are marked, with how to fix them and what may break.'],
-  [5, 'My DHCP: who hands out your addresses?', 'Shows your DHCP servers, the addresses they offer and every DHCP message on the network. Unknown servers are flagged, and you can renew this PC’s address.']
+  [5, 'My DHCP: who hands out your addresses?', 'Shows your DHCP servers, the addresses they offer and every DHCP message on the network. Unknown servers are flagged, and you can renew this PC’s address.'],
+  [6, 'My Silos Browser: every tab sealed', 'A browser that keeps each tab in its own sealed silo, shows every site a page sends data to, and warns you in plain words about fake sign-in pages. Free for Windows, Mac and Linux.']
 ];
 function spotlight() {
   let i = 0;
   try { i = (+localStorage.getItem('spotlight-next') || 0) % SPOTLIGHTS.length; localStorage.setItem('spotlight-next', i + 1); } catch (e) { i = Math.floor(Math.random() * SPOTLIGHTS.length); }
-  const [n, title, text] = SPOTLIGHTS[i], t = TOOLS[n];
+  const [n, title, text] = SPOTLIGHTS[i], t = TOOLS[n] || {exe: 'Silos Browser', name: 'My Silos Browser', browser: true};
   $('#spotTitle').textContent = title;
-  $('#spotWhere').textContent = `${t.exe} · Windows`;
+  $('#spotWhere').textContent = t.browser ? 'Silos Browser · Windows, Mac, Linux' : `${t.exe} · Windows`;
   $('#spotText').textContent = text;
   $('#spotLink').dataset.jump = n;
   $('#spotLink').textContent = `Go to ${t.name}`;
@@ -981,7 +982,7 @@ for (const type of TYPES) {
   box.append(head, list);
   $('#jumps').append(box);
 }
-document.addEventListener('click', e => { const a = e.target.closest('[data-jump]'); if (a) { e.preventDefault(); jumpTo(TOOLS[+a.dataset.jump]); } });
+document.addEventListener('click', e => { const a = e.target.closest('[data-jump]'); if (a) { e.preventDefault(); jumpTo(ALL[+a.dataset.jump]); } });
 const filterApps = () => {
   const q = $('#appSearch').value.trim().toLowerCase();
   let shown = 0;
