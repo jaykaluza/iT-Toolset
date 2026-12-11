@@ -161,12 +161,12 @@ function checkTab(tab, final) {
   }).catch(() => setThreat(tab, fast, fast.verdict === 'danger'));
 }
 async function followChain(start) {
-  const hops = []; let url = start;
+  const hops = []; let url = start; const ses = await appSession(tabs.get(activeId));
   for (let i = 0; i < 8; i++) {
     const p = phish.parts(url); if (!p || !/^https?$/.test(p.scheme)) break; if (policy.isPrivateHost(p.host) && !(TEST && process.env.SILO_ALLOW_LOCAL_FOLLOW)) { hops.push({ url, status: 0, note: 'Stopped: points to your own network' }); break; }
     const r = await new Promise(resolve => {
       let done = false; const fin = v => { if (!done) { done = true; clearTimeout(tm); try { req.abort(); } catch (e) { /* ignore */ } resolve(v); } };
-      const req = net.request({ url, method: 'GET', redirect: 'manual', credentials: 'omit', useSessionCookies: false });
+      const req = net.request({ url, method: 'GET', redirect: 'manual', credentials: 'omit', useSessionCookies: false, session: ses });
       const tm = setTimeout(() => fin({ err: 'timed out' }), 7000);
       req.on('redirect', (status, method, loc) => fin({ status, loc }));
       req.on('response', res => fin({ status: res.statusCode }));
@@ -422,6 +422,16 @@ function applyProxyTo(ses, tab) {
 }
 function applyProxyAll() { configuredSessions().forEach(s => applyProxyTo(s)); tabs.forEach(t => t.wc.setWebRTCIPHandlingPolicy(proxyRule() ? 'disable_non_proxied_udp' : 'default_public_interface_only')); }
 function configuredSessions() { return [...new Set([...tabs.values()].map(t => t.ses))]; }
+/* Is traffic for this tab (or, with no tab, for the browser itself) meant to go through the VPN/proxy? */
+const proxiedFor = tab => !!(proxyRule() && (S().proxy.scope === 'all' || (tab && tab.proxied)));
+/* Session for requests the browser makes on its own (link checks, IP lookup, threat lists). Never falls back to a direct connection while proxied. */
+async function appSession(tab) {
+  if (!proxiedFor(tab)) return session.defaultSession;
+  const ses = session.fromPartition('silo-app-proxied');
+  await ses.setProxy({ mode: 'fixed_servers', proxyRules: proxyRule(), proxyBypassRules: '<local>' });
+  return ses;
+}
+async function fetchFeed(u) { const r = await (await appSession()).fetch(u, { credentials: 'omit', signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }
 function applyDns() {
   const m = S().secureDns; const servers = { cloudflare: ['https://cloudflare-dns.com/dns-query'], quad9: ['https://dns.quad9.net/dns-query'] }[m];
   try { app.configureHostResolver(servers ? { secureDnsMode: 'secure', secureDnsServers: servers } : { secureDnsMode: 'automatic' }); } catch (e) { /* older builds */ }
@@ -462,7 +472,7 @@ function wireTab(tab) {
   wc.on('did-start-loading', () => { tab.loading = true; pushState(); });
   wc.on('did-stop-loading', () => { tab.loading = false; pushState(); });
   wc.on('did-start-navigation', (e, url, isInPlace, isMain) => { if (isMain && !isInPlace && !String(url).startsWith('data:')) { tab.traffic = new report.Traffic(); tab.blocked = { requests: 0, cookies: 0 }; } });
-  wc.on('did-navigate', (e, url) => { if (!url.startsWith('data:')) { tab.url = url; tab.topHost = policy.hostOf(url); tab.media.clear(); tab.blocked = { requests: 0, cookies: 0 }; if (hist && S().keepHistory && /^https?:/i.test(url)) hist.addPage({ url, title: wc.getTitle() }); } pushState(); });
+  wc.on('did-navigate', (e, url) => { if (!url.startsWith('data:')) { tab.special = ''; tab.url = url; tab.topHost = policy.hostOf(url); tab.media.clear(); tab.blocked = { requests: 0, cookies: 0 }; if (hist && S().keepHistory && /^https?:/i.test(url)) hist.addPage({ url, title: wc.getTitle() }); } pushState(); });
   wc.on('did-navigate-in-page', (e, url, isMain) => { if (isMain && !url.startsWith('data:')) { tab.url = url; if (hist && S().keepHistory && /^https?:/i.test(url)) hist.addPage({ url, title: wc.getTitle() }); pushState(); } });
   /* full screen requested by a page (video player button) */
   wc.on('enter-html-full-screen', () => { if (tab.id !== activeId || !win) return; htmlFs = true; winWasFs = win.isFullScreen(); if (!winWasFs) win.setFullScreen(true); layout(); pushState(); });
@@ -508,7 +518,8 @@ function wireTab(tab) {
 }
 
 function handleNav(tab, e, url) {
-  if (/^silo-action:/i.test(url)) { e.preventDefault(); return runAction(tab, url); }
+  /* silo-action: links only work on pages Silos generated itself (data: pages). A website cannot create one of those. */
+  if (/^silo-action:/i.test(url)) { e.preventDefault(); if (tab.special && tab.wc.mainFrame.url.startsWith('data:')) runAction(tab, url); return; }
   if (/^https?:/i.test(url) && m365Protect(tab, url, e)) return;
   if (url.startsWith('data:')) { e.preventDefault(); return; }       // pages cannot navigate to data: pages
   if (!/^https?:/i.test(url)) { e.preventDefault(); return; }         // no file:, ftp:, custom protocols, javascript:
@@ -664,6 +675,8 @@ function startMedia(tabId, req) {
   const tab = tabs.get(tabId); const dir = app.getPath('downloads');
   const audioOnly = !!req.audioOnly;
   if (req.mode === 'direct') { tab.ses.downloadURL(media.safeHttpUrl(req.url)); return; }
+  /* yt-dlp and ffmpeg open their own connections and could bypass the VPN/proxy, so they do not run while it is on. 'together' downloads through the tab. */
+  if (req.mode !== 'together' && proxiedFor(tab)) { toUi('toast', 'Blocked: this kind of video download would bypass your VPN/proxy. Turn the VPN/proxy off for this tab to use it.'); return; }
   const toolDir = path.join(app.getPath('userData'), 'tools');
   const ff = tools.resolve('ffmpeg', S().ffmpegPath, toolDir), yt = tools.resolve('yt-dlp', S().ytdlpPath, toolDir);
   const need = (req.mode === 'stream' || req.mode === 'together') ? (ff.ok ? null : 'ffmpeg') : (yt.ok ? null : 'yt-dlp');
@@ -762,7 +775,7 @@ handle('frames:remove', async () => { const t = tabs.get(activeId); if (!t) retu
 handle('frames:blockAll', rule => { const t = tabs.get(activeId); if (!t || !t.threat) return 0; const r = store.data.hostRules = store.data.hostRules || {}; let n = 0; for (const f of t.threat.frames || []) { if (!r[f.host]) { r[f.host] = rule === 'redirect' ? 'redirect' : 'block'; n++; } } store.save(); pushState(); return n; });
 handle('threat:trust', host => { host = String(host || '').toLowerCase(); if (!/^[a-z0-9.-]+$/.test(host)) { toUi('toast', 'There is no website address to trust on this page.'); return false; } const s = S(); s.trustedSites = [...new Set([...(s.trustedSites || []), host])].slice(-200); store.save && store.save(); const t = tabs.get(activeId); if (t && t.threat) t.threat.trusted = true; pushState(); return true; });
 handle('threat:leave', () => { const t = tabs.get(activeId); if (t) { t.threat = null; if (tabs.size > 1) closeTab(t.id); else { t.wc.loadURL('about:blank'); } } pushState(); });
-handle('threat:feeds:update', async () => { if (!feeds) return null; return feeds.update(async u => { const r = await net.fetch(u, { credentials: 'omit', signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }); });
+handle('threat:feeds:update', async () => { if (!feeds) return null; return feeds.update(fetchFeed); });
 handle('qr:page', async () => { const t = tabs.get(activeId); if (!t || t.wc.isDestroyed()) return []; const img = await t.wc.capturePage(); const f = scanImageObject(img, 'what is on this page'); if (!f.length) toUi('toast', 'No QR code found on the visible part of the page.'); return f.map(x => x.id); });
 handle('qr:clipboard', async () => { let buf = null; try { const items = await Promise.race([clipboard.read(), new Promise((_, rj) => setTimeout(() => rj(new Error('timeout')), 3000))]); for (const it of items || []) { const ty = (it.types || []).find(x => /^image\//.test(x)); if (ty) { buf = Buffer.from(await (await it.getType(ty)).arrayBuffer()); break; } } } catch (e) { /* none */ } if (!buf) { toUi('toast', 'There is no image on the clipboard.'); return null; } return imageReport(buf, 'clipboard image').id; });
 handle('qr:file', async () => { const r = await dialog.showOpenDialog(win, { title: 'Choose an image', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'] }] }); if (r.canceled || !r.filePaths[0]) return null; const st = fs.statSync(r.filePaths[0]); if (st.size > 25e6) { toUi('toast', 'That file is too large.'); return null; } return imageReport(fs.readFileSync(r.filePaths[0]), path.basename(r.filePaths[0])).id; });
@@ -816,7 +829,7 @@ handle('inspect:geo', async ip => {
   ip = String(ip || ''); if (!/^[0-9a-fA-F:.]{3,45}$/.test(ip)) return null; if (insp.geo.has(ip)) return insp.geo.get(ip);
   if (geoBusy.has(ip)) return null; geoBusy.add(ip);
   try {
-    const r = await require('electron').net.fetch('https://ipwho.is/' + encodeURIComponent(ip) + '?fields=success,country,region,city,connection', { signal: AbortSignal.timeout(6000) }); const j = await r.json();
+    const r = await (await appSession(tabs.get(activeId))).fetch('https://ipwho.is/' + encodeURIComponent(ip) + '?fields=success,country,region,city,connection', { signal: AbortSignal.timeout(6000) }); const j = await r.json();
     const g = j && j.success ? { place: [j.city, j.region, j.country].filter(Boolean).join(', '), org: (j.connection && (j.connection.org || j.connection.isp)) || '' } : { place: 'Unknown', org: '' };
     insp.geo.set(ip, g); return g;
   } catch (e) { return { place: 'Lookup failed', org: '' }; } finally { geoBusy.delete(ip); }
@@ -854,6 +867,7 @@ let toolInstall = null;
 handle('tools:status', () => toolStatus());
 handle('tools:install', async () => {
   if (toolInstall) return toolStatus();
+  if (proxiedFor(tabs.get(activeId))) { toUi('toast', 'Blocked: installing video tools would bypass your VPN/proxy. Turn it off, install, then turn it back on.'); return toolStatus(); }
   const d = path.join(app.getPath('userData'), 'tools'); const rec = { id: ++dlSeq, name: 'Installing video tools…', kind: 'media', state: 'progressing', received: 0, total: 100, path: '', error: '' }; downloads.unshift(rec); toolInstall = rec; pushState();
   try {
     const st = toolStatus(); const a = tools.assetFor(process.platform, process.arch) || {};
@@ -967,7 +981,7 @@ app.whenReady().then(() => {
   store = new Store(app.getPath('userData'));
   hist = new History(app.getPath('userData')); hist.prune(S().historyDays);
   feeds = new Feeds(app.getPath('userData'));
-  if (S().threatFeeds && Date.now() - (feeds.d.updated || 0) > 12 * 3600e3 && !TEST) setTimeout(() => { feeds.update(async u => { const r = await net.fetch(u, { credentials: 'omit', signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }).catch(() => {}); }, 4000);
+  if (S().threatFeeds && Date.now() - (feeds.d.updated || 0) > 12 * 3600e3 && !TEST) setTimeout(() => { feeds.update(fetchFeed).catch(() => {}); }, 4000);
   applyDns(); buildMenu(); createWindow();
   if (TEST) global.__silo = { newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
