@@ -627,8 +627,9 @@ function runTool(rec, cmd, args, onLine) {
   rec.kill = () => killTree(child);
 }
 /* ---- save a separate video file and audio file as ONE file, automatically ---- */
-async function fetchToFile(ses, url, file, onFrac, signal, referer) {
-  const res = await ses.fetch(url, { signal, credentials: 'include', headers: referer && /^https?:/i.test(referer) ? { Referer: referer } : {} });
+async function fetchToFile(ses, url, file, onFrac, signal, referer, spoofIp) {
+  const headers = {}; if (referer && /^https?:/i.test(referer)) headers.Referer = referer; if (spoofIp) { headers['X-Forwarded-For'] = spoofIp; headers['X-Real-IP'] = spoofIp; }
+  const res = await ses.fetch(url, { signal, credentials: 'include', headers });
   if (!res.ok) throw new Error('The site refused the download (HTTP ' + res.status + ').');
   const total = +res.headers.get('content-length') || 0; let got = 0; const out = fs.createWriteStream(file);
   try {
@@ -644,7 +645,7 @@ function runWait(cmd, args, onLine, rec) {   // rec.kill is set so Cancel can st
     if (rec) rec.ffchild = child;
   });
 }
-async function runTogether(rec, tab, req, ffPath) {
+async function runTogether(rec, tab, req, ffPath, spoofIp) {
   const ac = new AbortController(); rec.kill = () => { ac.abort(); if (rec.ffchild) killTree(rec.ffchild); };
   const tmp = fs.mkdtempSync(path.join(app.getPath('temp'), 'silo-tog-'));
   try {
@@ -652,8 +653,8 @@ async function runTogether(rec, tab, req, ffPath) {
     const ext = (u, d) => { const e = path.extname(new URL(u).pathname).toLowerCase(); return /^\.[a-z0-9]{2,4}$/.test(e) ? e : d; };
     const vf = path.join(tmp, 'video' + ext(vurl, '.mp4')), af = path.join(tmp, 'audio' + ext(aurl, '.m4a'));
     const bump = (base, span) => p => { rec.received = base + Math.round(p * span); pushState(); };
-    rec.name = 'Downloading the video…'; pushState(); await fetchToFile(tab.ses, vurl, vf, bump(0, 45), ac.signal, tab.url);
-    rec.name = 'Downloading the sound…'; pushState(); await fetchToFile(tab.ses, aurl, af, bump(45, 45), ac.signal, tab.url);
+    rec.name = 'Downloading the video…'; pushState(); await fetchToFile(tab.ses, vurl, vf, bump(0, 45), ac.signal, tab.url, spoofIp);
+    rec.name = 'Downloading the sound…'; pushState(); await fetchToFile(tab.ses, aurl, af, bump(45, 45), ac.signal, tab.url, spoofIp);
     const probe = f => { const r = spawnSync(ffPath, ['-hide_banner', '-i', f], { timeout: 15000, windowsHide: true, shell: false, encoding: 'utf8' }); return media.parseProbe(String(r.stderr || '')); };
     const pv = probe(vf), pa = probe(af);
     if (!pv.hasVideo) throw new Error('The video file has no picture in it.');
@@ -675,18 +676,26 @@ function startMedia(tabId, req) {
   const tab = tabs.get(tabId); const dir = app.getPath('downloads');
   const audioOnly = !!req.audioOnly;
   if (req.mode === 'direct') { tab.ses.downloadURL(media.safeHttpUrl(req.url)); return; }
-  /* yt-dlp and ffmpeg open their own connections and could bypass the VPN/proxy, so they do not run while it is on. 'together' downloads through the tab. */
-  if (req.mode !== 'together' && proxiedFor(tab)) { toUi('toast', 'Blocked: this kind of video download would bypass your VPN/proxy. Turn the VPN/proxy off for this tab to use it.'); return; }
+  /* Hide the real address on downloads: route yt-dlp through the VPN/proxy so the site sees
+     the proxy and not you; give every tool the browser's own User-Agent (ffmpeg otherwise
+     announces itself as "Lavf/..."); and add a random decoy X-Forwarded-For. The decoy only
+     changes what a site logs as the forwarded address — the proxy is what hides your IP. */
+  const rule = proxyRule(); const onProxy = proxiedFor(tab);
+  let dlUa = ''; try { dlUa = tab.ses.getUserAgent(); } catch (e) { /* default */ }
+  const spoofIp = media.randomIp();
+  /* ffmpeg streaming cannot be guaranteed to send https through the proxy, so it would leak
+     the real IP while the proxy is on. Block only that case; yt-dlp and 'together' route safely. */
+  if (req.mode === 'stream' && onProxy) { toUi('toast', 'The streaming (ffmpeg) download cannot be guaranteed to go through your VPN/proxy, so it is blocked while the proxy is on. Use the standard "Download video/audio" option to stay hidden.'); return; }
   const toolDir = path.join(app.getPath('userData'), 'tools');
   const ff = tools.resolve('ffmpeg', S().ffmpegPath, toolDir), yt = tools.resolve('yt-dlp', S().ytdlpPath, toolDir);
   const need = (req.mode === 'stream' || req.mode === 'together') ? (ff.ok ? null : 'ffmpeg') : (yt.ok ? null : 'yt-dlp');
   if (need) { toUi('toast', need + ' is not installed yet. Press “Install video tools” in this panel.'); toUi('open-panel', 'media'); return; }
   const rec = { id: ++dlSeq, name: 'Preparing…', kind: 'media', state: 'progressing', received: 0, total: 100, path: '', error: '' }; downloads.unshift(rec);
-  if (req.mode === 'together') { rec.name = 'Preparing…'; pushState(); runTogether(rec, tab, req, ff.path); return; }
+  if (req.mode === 'together') { rec.name = 'Preparing…'; pushState(); runTogether(rec, tab, req, ff.path, spoofIp); return; }
   try {
     if (req.mode === 'stream') {
       const out = media.uniquePath(dir, 'stream-' + Date.now(), audioOnly ? '.m4a' : '.mp4', fs.existsSync); rec.name = path.basename(out); rec.path = out; rec.cleanup = () => removeAll(out);
-      runTool(rec, ff.path, media.buildFfmpegArgs(req.url, out, { audioOnly }), l => { if (/time=/.test(l)) { rec.name = path.basename(out) + ' · ' + (l.match(/time=(\S+)/) || [])[1]; pushState(); } });
+      runTool(rec, ff.path, media.buildFfmpegArgs(req.url, out, { audioOnly, userAgent: dlUa, spoofIp }), l => { if (/time=/.test(l)) { rec.name = path.basename(out) + ' · ' + (l.match(/time=(\S+)/) || [])[1]; pushState(); } });
     } else {
       rec.name = (audioOnly ? 'Audio from ' : 'Video from ') + policy.hostOf(req.url);
       const ffDir = ff.ok && path.isAbsolute(ff.path) ? path.dirname(ff.path) : '';
@@ -700,7 +709,7 @@ function startMedia(tabId, req) {
         }
         fs.rmSync(pathFile, { force: true });
       };
-      runTool(rec, yt.path, media.buildYtDlpArgs(req.url, { outDir: dir, audioOnly, ffmpegDir: ffDir, pathFile, tempDir }), l => { const p = media.parseProgress(l); if (p !== null) { rec.received = p; pushState(); } const m = l.match(/(?:Merging formats into|\[ExtractAudio\] Destination:|\[download\] Destination:)\s*"?(.+?)"?$/); if (m) { rec.path = m[1]; rec.name = path.basename(m[1]); } });
+      runTool(rec, yt.path, media.buildYtDlpArgs(req.url, { outDir: dir, audioOnly, ffmpegDir: ffDir, pathFile, tempDir, proxy: onProxy ? rule : '', userAgent: dlUa, spoofIp }), l => { const p = media.parseProgress(l); if (p !== null) { rec.received = p; pushState(); } const m = l.match(/(?:Merging formats into|\[ExtractAudio\] Destination:|\[download\] Destination:)\s*"?(.+?)"?$/); if (m) { rec.path = m[1]; rec.name = path.basename(m[1]); } });
     }
   } catch (err) { rec.state = 'failed'; rec.error = err.message; }
   pushState();

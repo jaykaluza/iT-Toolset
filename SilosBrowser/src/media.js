@@ -9,10 +9,23 @@ function safeHttpUrl(u) {
 }
 function safeName(s) { return String(s || 'media').replace(/[^\w.\- ]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'media'; }
 
+/* A random, routable-looking IPv4 that avoids private and reserved ranges, for a
+   decoy X-Forwarded-For. Note: this only changes what a site logs as the forwarded
+   address; it does NOT hide the real connection IP. Use the proxy/VPN for that. */
+function randomIp() {
+  const bad = new Set([0, 10, 100, 127, 169, 172, 192, 198, 203]);
+  let a; do { a = 1 + Math.floor(Math.random() * 223); } while (bad.has(a));
+  const o = () => Math.floor(Math.random() * 256);
+  return a + '.' + o() + '.' + o() + '.' + (1 + Math.floor(Math.random() * 254));
+}
+
 function buildFfmpegArgs(url, outFile, opts) {
   opts = opts || {};
   const u = safeHttpUrl(url);
-  const args = ['-hide_banner', '-nostdin', '-y', '-protocol_whitelist', 'http,https,tcp,tls,crypto', '-i', u];
+  const pre = [];
+  if (opts.userAgent) pre.push('-user_agent', String(opts.userAgent));
+  if (opts.spoofIp) pre.push('-headers', 'X-Forwarded-For: ' + opts.spoofIp + '\r\nX-Real-IP: ' + opts.spoofIp + '\r\n');
+  const args = ['-hide_banner', '-nostdin', '-y', ...pre, '-protocol_whitelist', 'http,https,tcp,tls,crypto', '-i', u];
   if (opts.audioOnly) args.push('-vn', '-c:a', 'copy'); else args.push('-c', 'copy');
   args.push(outFile);
   return args;
@@ -27,6 +40,9 @@ function buildYtDlpArgs(pageUrl, opts) {
   if (opts.pathFile) args.push('--print-to-file', 'after_move:filepath', opts.pathFile);
   if (opts.audioOnly) args.push('-x', '--audio-format', opts.audioFormat || 'mp3');
   else args.push('-f', 'bv*+ba/b');
+  if (opts.proxy) args.push('--proxy', String(opts.proxy));          // route through the VPN/proxy so the site sees it, not you
+  if (opts.userAgent) args.push('--user-agent', String(opts.userAgent));
+  if (opts.spoofIp) args.push('--add-header', 'X-Forwarded-For:' + opts.spoofIp, '--add-header', 'X-Real-IP:' + opts.spoofIp);
   args.push('--', u);
   return args;
 }
@@ -63,4 +79,4 @@ function uniquePath(dir, base, ext, exists) {
   do { p = path.join(dir, safeName(base) + (n ? ' (' + n + ')' : '') + ext); n++; } while (exists(p) && n < 500);
   return p;
 }
-module.exports = { buildMixArgs, mixExt, parseProbe, parseClock, safeHttpUrl, safeName, buildFfmpegArgs, buildYtDlpArgs, parseProgress, uniquePath };
+module.exports = { buildMixArgs, mixExt, parseProbe, parseClock, safeHttpUrl, safeName, buildFfmpegArgs, buildYtDlpArgs, parseProgress, uniquePath, randomIp };
