@@ -410,6 +410,9 @@ function drawPanel() {
         h('div', { class: 'hint', text: 'Global mode is “' + ({ all: 'allow all', 'third-party': 'block third-party', none: 'block all' })[S.settings.cookieMode] + '”. Blocking is applied after a reload.' }),
         h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear this tab’s data and reload', onclick: () => call('site:clear') }), h('button', { class: 'btn dng', text: 'Block this site', onclick: () => { call('site:block', t.host); toast('Blocked ' + t.host); } }))));
     }
+    if (t.host && S.edition === 'drm') body.append(h('div', { class: 'sec' }, h('h3', { text: 'Protected video (DRM)' }),
+      sw('Allow protected video on ' + dom, 'Lets this site use the Widevine module to play protected video. Off by default. The page reloads when you change it.', !!S.drmAllowed, v => call('drm:site', t.host, v)),
+      h('div', { class: 'hint', text: 'Widevine module: ' + (S.drm ? S.drm.status + (S.drm.version ? ' ' + S.drm.version : '') : 'n/a') })));
     if (S.blockedSites.length) body.append(h('div', { class: 'sec' }, h('h3', { text: 'Blocked sites' }), S.blockedSites.map(s => h('div', { class: 'row' }, h('span', { text: s }), h('button', { class: 'btn', text: 'Unblock', onclick: () => call('site:unblock', s) })))));
   } else if (panel === 'vpn') {
     title.textContent = 'VPN and proxy'; const p = S.settings.proxy;
@@ -434,7 +437,8 @@ function drawPanel() {
     body.append(h('div', { class: 'sec' }, h('h3', { text: 'Record what is playing in this tab' }),
       rc ? [h('div', { class: 'hint', text: 'Recording ' + rc.name + ' · ' + fmt(rc.received) + '. Keep this tab in front.' }), h('button', { class: 'btn dng', text: 'Stop and save', onclick: () => call('rec:stop', rc.id) })]
         : [h('div', { class: 'hint', text: 'Saves what this tab shows and plays, exactly as you see and hear it, as a .webm file in Downloads. Works on pages and players the other options cannot save. Kept on your computer only. Protected (DRM) video records black or silent. Only record what you have the right to keep.' }),
-          h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Record video and sound', onclick: () => startRecording(false) }), h('button', { class: 'btn', text: 'Record sound only', onclick: () => startRecording(true) }))]));
+          h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Record video and sound', onclick: () => startRecording(false) }), h('button', { class: 'btn', text: 'Record sound only', onclick: () => startRecording(true) })),
+          S.edition === 'drm' ? null : h('div', { class: 'hint', text: 'To play protected (DRM) video such as Netflix, use \u201cSilos with DRM Enabled\u201d from nesiam.com/browser. This standard build does not include it.' })]));
     body.append(h('div', { class: 'hint', text: 'Only save media you have the right to keep. DRM-protected streams and sites whose terms forbid downloading are not supported and are your responsibility.' }));
     const biggest = k => S.media.filter(m => m.kind === k).sort((x, y) => (y.size || 0) - (x.size || 0))[0];
     const bv = biggest('video'), ba = biggest('audio');

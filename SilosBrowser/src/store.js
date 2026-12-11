@@ -31,6 +31,8 @@ const DEFAULTS = {
   hiddenTiles: [],
   blockedSites: [],
   siteRules: {},
+  drmSites: [],
+  drmNoticeShown: false,
   containers: [{ name: 'Work', color: '#2f6fed' }, { name: 'Personal', color: '#1f9d6b' }]
 };
 
@@ -48,6 +50,8 @@ class Store {
         hiddenTiles: Array.isArray(raw.hiddenTiles) ? raw.hiddenTiles : [],
         hostRules: raw.hostRules && typeof raw.hostRules === 'object' ? raw.hostRules : {},
         siteRules: raw.siteRules && typeof raw.siteRules === 'object' ? raw.siteRules : {},
+        drmSites: Array.isArray(raw.drmSites) ? raw.drmSites.filter(s => typeof s === 'string' && s.length < 100).slice(0, 200) : [],
+        drmNoticeShown: raw.drmNoticeShown === true,
         containers: Array.isArray(raw.containers) ? raw.containers : DEFAULTS.containers
       };
     } catch (e) { return JSON.parse(JSON.stringify(DEFAULTS)); }

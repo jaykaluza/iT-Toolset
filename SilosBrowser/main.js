@@ -18,10 +18,13 @@ const pendingBody = new Map();
 let hist = null;
 const { Store } = require('./src/store');
 
-const APP_NAME = 'Silos Browser';
+/* Two editions from one code base. The standard build is stock Electron with Widevine absent. The DRM edition is built on castLabs' Electron (ECS), which can install
+   Google's Widevine module, and is marked by "siloEdition": "drm" in package.json at build time (never by an environment variable or flag). */
+const DRM = (() => { try { return require('./package.json').siloEdition === 'drm'; } catch (e) { return false; } })();
+const APP_NAME = DRM ? 'Silos with DRM Enabled' : 'Silos Browser';
 app.setName(APP_NAME);
 /* The folder name stays as before so existing settings, bookmarks and history are kept after the rename. */
-if (!app.commandLine.hasSwitch('user-data-dir')) { try { app.setPath('userData', path.join(app.getPath('appData'), 'Silo Browser')); } catch (e) { /* ignore */ } }
+if (!app.commandLine.hasSwitch('user-data-dir')) { try { app.setPath('userData', path.join(app.getPath('appData'), DRM ? 'Silo Browser DRM' : 'Silo Browser')); } catch (e) { /* ignore */ } }
 /* Make start-up problems visible instead of silent, and keep a small log next to the settings. */
 function startupLog(line) { try { fs.appendFileSync(path.join(app.getPath('userData'), 'startup.log'), new Date().toISOString() + ' ' + line + '\n'); } catch (e) { /* ignore */ } }
 process.on('uncaughtException', err => { startupLog('uncaught: ' + (err && err.stack || err)); try { dialog.showErrorBox('Silos Browser hit an error', String(err && err.stack || err).slice(0, 1500) + '\n\nLog: ' + path.join(app.getPath('userData'), 'startup.log')); } catch (e) { /* ignore */ } });
@@ -368,13 +371,20 @@ function setTheme(p) {
   applyTheme(); store.save(); pushState();
 }
 
+/* DRM edition only: protected video needs the media-key permissions, granted per site and off by default. */
+const DRM_PERMS = new Set(['mediaKeySystem', 'protected-media-identifier']);
+const drmAllowedFor = host => DRM && !!host && ((store.data.drmSites || []).includes(policy.registrable(host)));
+function widevineInfo() {
+  try { const st = require('electron').components.status(); const c = Object.values(st).find(x => /widevine/i.test(x.title || '')); return c ? { status: c.status, version: c.version || '' } : { status: 'not installed yet', version: '' }; } catch (e) { return { status: 'unavailable', version: '' }; }
+}
+
 function configure(ses) {
   try { ses.protocol.handle('silo-empty', req => { const ext = (new URL(req.url).pathname.split('.').pop()) || 'txt'; const e = EMPTY[ext] || EMPTY.txt; return new Response(e[1], { headers: { 'content-type': e[0], 'access-control-allow-origin': '*' } }); }); } catch (e) { /* already set */ }
   const key = ses.storagePath || ses; if (configured.has(key)) return; configured.add(key);
   ses.setCertificateVerifyProc((req, cb) => { try { recordCert(req); } catch (e) { /* never block on bookkeeping */ } cb(-3); });
   cleanUserAgent(ses);
-  ses.setPermissionRequestHandler((wc, perm, cb) => { const t = byWc.get(wc.id); if (t) t.denied.add(perm); cb(perm === 'fullscreen' || perm === 'clipboard-sanitized-write'); });
-  ses.setPermissionCheckHandler((wc, perm) => perm === 'fullscreen' || perm === 'clipboard-sanitized-write');
+  ses.setPermissionRequestHandler((wc, perm, cb) => { const t = byWc.get(wc.id); if (DRM && DRM_PERMS.has(perm) && t && drmAllowedFor(t.topHost)) return cb(true); if (t) t.denied.add(perm); cb(perm === 'fullscreen' || perm === 'clipboard-sanitized-write'); });
+  ses.setPermissionCheckHandler((wc, perm) => { if (DRM && DRM_PERMS.has(perm)) { const t = wc && byWc.get(wc.id); return !!(t && drmAllowedFor(t.topHost)); } return perm === 'fullscreen' || perm === 'clipboard-sanitized-write'; });
   if (ses.setDevicePermissionHandler) ses.setDevicePermissionHandler(() => false);
   ses.setSpellCheckerEnabled && ses.setSpellCheckerEnabled(true);
 
@@ -765,6 +775,7 @@ function stateForUi() {
       const ci = containerInfo(t.container); const sens = t.container === 'iso' ? '' : labelOf(t.container); const proto = t.url.split(':')[0];
       return { id: t.id, title: t.special === 'newtab' ? 'New tab' : (t.title || t.url || 'New tab'), url: t.special === 'newtab' ? '' : t.url, loading: t.loading, canBack: t.wc.navigationHistory.canGoBack(), canForward: t.wc.navigationHistory.canGoForward(), container: t.container, containerLabel: ci.label, color: ci.color, secure: t.special ? 'internal' : proto === 'https' ? 'secure' : proto === 'http' ? 'insecure' : 'internal', blocked: t.blocked, mediaCount: t.media.size, proxied: !!(proxyRule() && (S().proxy.scope === 'all' || t.proxied)), denied: [...t.denied], host: t.topHost, siteRule: store.data.siteRules[policy.registrable(t.topHost)] || 'default', sens, m365: !!t.m365 || t.container === M365C, tokenCount: tokens.filter(x => x.tabId === t.id).length };
     }),
+    edition: DRM ? 'drm' : 'standard', drm: DRM ? widevineInfo() : null, drmSites: store.data.drmSites || [], drmAllowed: !!(active && drmAllowedFor(active.topHost)),
     media: active ? [...active.media.values()] : [],
     settings: Object.assign({}, S(), { proxy: Object.assign({}, S().proxy, { pass: S().proxy.pass ? '••••' : '' }) }),
     bookmarks: store.data.bookmarks, blockedSites: store.data.blockedSites, containers: store.data.containers, downloads: downloads.slice(0, 30).map(d => ({ id: d.id, name: d.name, state: d.state, received: d.received, total: d.total, path: d.path, error: d.error, kind: d.kind }))
@@ -808,6 +819,14 @@ handle('settings:set', patch => {
     applyProxyAll();
   }
   store.save(); pushState();
+});
+handle('drm:site', (host, on) => {
+  if (!DRM) return;
+  const reg = policy.registrable(host); if (!reg) return;
+  const l = store.data.drmSites || (store.data.drmSites = []); const i = l.indexOf(reg);
+  if (on === true && i < 0) l.push(reg); else if (on !== true && i >= 0) l.splice(i, 1);
+  store.save(); pushState();
+  const t = act(); if (t && !t.special && policy.registrable(t.topHost) === reg) t.wc.reload();
 });
 handle('site:rule', (host, rule) => { const reg = policy.registrable(host); if (!reg) return; if (rule === 'default') delete store.data.siteRules[reg]; else if (rule === 'allow' || rule === 'block') store.data.siteRules[reg] = rule; store.save(); pushState(); });
 handle('host:rule', (host, rule) => { host = String(host || '').toLowerCase(); if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(host)) return false; const r = store.data.hostRules = store.data.hostRules || {}; if (rule === 'block' || rule === 'redirect') r[host] = rule; else delete r[host]; store.save(); pushState(); return true; });
@@ -1077,9 +1096,11 @@ function createWindow() {
   win.webContents.once('did-finish-load', () => { createTab({}); });
 }
 
-for (const sw of ['disable-background-networking', 'disable-component-update', 'disable-sync', 'disable-domain-reliability', 'no-pings', 'disable-client-side-phishing-detection', 'disable-default-apps', 'no-default-browser-check', 'no-first-run']) app.commandLine.appendSwitch(sw);
+for (const sw of ['disable-background-networking', ...(DRM ? [] : ['disable-component-update']), 'disable-sync', 'disable-domain-reliability', 'no-pings', 'disable-client-side-phishing-detection', 'disable-default-apps', 'no-default-browser-check', 'no-first-run']) app.commandLine.appendSwitch(sw);
 app.commandLine.appendSwitch('disable-features', 'OptimizationHints,MediaRouter,Translate,InterestFeedContentSuggestions,CalculateNativeWinOcclusion');
-app.whenReady().then(() => {
+/* DRM edition: let castLabs' component updater install the Widevine module before the first window (waits at most 90 s, so an offline start still opens). */
+const widevineGate = () => !DRM ? null : Promise.race([require('electron').components.whenReady(), new Promise(r => setTimeout(r, 90000))]).catch(e => startupLog('widevine component: ' + (e && e.message || e)));
+app.whenReady().then(widevineGate).then(() => {
   if (!gotLock) return;
   startupLog('started ' + app.getVersion() + ' on ' + process.platform + ' ' + process.arch);
   store = new Store(app.getPath('userData'));
@@ -1088,6 +1109,8 @@ app.whenReady().then(() => {
   feeds = new Feeds(app.getPath('userData'));
   if (S().threatFeeds && Date.now() - (feeds.d.updated || 0) > 12 * 3600e3 && !TEST) setTimeout(() => { feeds.update(fetchFeed).catch(() => {}); }, 4000);
   applyDns(); buildMenu(); createWindow();
+  if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
+  if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
   if (TEST) global.__silo = { newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
