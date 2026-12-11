@@ -14,6 +14,9 @@ function h(tag, props, ...kids) {
   return e;
 }
 let S = null, panel = null;
+const upd = { current: '', latest: '', newer: false, canDownload: false, busy: false, msg: '' };
+function checkUpdates() { upd.busy = true; upd.msg = ''; drawPanel(); call('update:check').then(r => { upd.busy = false; Object.assign(upd, { newer: false, canDownload: false }, r); upd.msg = r.error ? r.error : r.note ? r.note : r.newer ? 'Version ' + r.latest + ' is available.' + (r.canDownload ? ' The download is checked against the release checksum before you run it.' : '') : 'You have the latest version (' + r.current + ').'; drawPanel(); }); }
+function downloadUpdate() { upd.msg = 'Downloading…'; upd.canDownload = false; drawPanel(); call('update:download').then(r => { upd.msg = r.msg; drawPanel(); }); }
 const call = (ch, ...a) => window.silo.invoke(ch, ...a).catch(err => toast(String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '')));
 let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 4000); }
 const active = () => S && S.tabs.find(t => t.id === S.activeId);
@@ -63,7 +66,7 @@ function render() {
   $('#mediabtn').classList.toggle('on', !!recording()); $('#mediabtn').title = recording() ? 'Recording this tab. Open to stop.' : 'Download audio or video';
   $('#vpn').classList.toggle('on', t.proxied);
   const bm = $('#bm'); bm.textContent = '';
-  if (!S.bookmarks.length) bm.append(h('span', { class: 'none', text: 'Bookmarks you add with ☆ appear here.' }));
+  if (!S.bookmarks.length) bm.append(h('span', { class: 'none', text: 'Bookmarks you add with ☆ appear here' }));
   for (const b of S.bookmarks) bm.append(h('a', { title: b.url, text: b.title || b.url, onclick: () => call('nav:go', S.activeId, b.url) }));
   const act = S.downloads.filter(d => d.state === 'progressing'), btn = $('#dlbtn');
   const known = act.filter(d => d.total > 0), avg = known.length ? Math.round(known.reduce((s, d) => s + dlPct(d), 0) / known.length) : 0;
@@ -538,6 +541,12 @@ function drawPanel() {
   } else if (panel === 'settings') {
     title.textContent = 'Settings'; const s = S.settings;
     body.append(
+      h('div', { class: 'sec' }, h('h3', { text: 'Updates' }),
+        h('div', { class: 'hint', text: 'You have version ' + (upd.current || S.version || '') + (S.edition === 'drm' ? ' (DRM edition)' : '') + '. Checking contacts GitHub, only when you press the button.' }),
+        h('div', { class: 'row' }, h('button', { class: 'btn', text: upd.busy ? 'Checking…' : 'Check for updates', onclick: checkUpdates }),
+          upd.canDownload ? h('button', { class: 'btn pri', text: 'Download ' + upd.latest, onclick: downloadUpdate }) : null,
+          upd.newer && !upd.canDownload ? h('button', { class: 'btn pri', text: 'Get ' + upd.latest + ' at nesiam.com', onclick: () => call('app:site') }) : null),
+        upd.msg ? h('div', { class: 'hint', text: upd.msg }) : null),
       h('div', { class: 'sec' }, h('h3', { text: 'Isolation' }), seg([[true, 'Strict: every tab sealed'], [false, 'Allow containers']].map(([v, l]) => [String(v), l]), String(s.strictIsolation), v => call('settings:set', { strictIsolation: v === 'true' })), h('div', { class: 'hint', text: s.strictIsolation ? 'Every tab is its own sealed silo and forgets everything when closed. You will need to sign in again each time.' : 'You can open tabs in named containers (Work, Personal) that keep sign-ins, shared only by tabs in the same container. Isolated tabs stay sealed.' })),
       h('div', { class: 'sec' }, h('h3', { text: 'Cookies' }), seg([['all', 'Allow all'], ['third-party', 'Block third-party'], ['none', 'Block all']], s.cookieMode, v => call('settings:set', { cookieMode: v })), h('div', { class: 'hint', text: 'Third-party cookies are the ones ad and tracking sites set from inside other pages. Per-site exceptions are under the shield button.' })),
       h('div', { class: 'sec' }, h('h3', { text: 'Security' }),

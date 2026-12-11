@@ -42,7 +42,7 @@ if (!gotLock) {
   app.whenReady().then(() => { dialog.showMessageBoxSync({ type: 'info', title: APP_NAME, message: 'Silos Browser is already running.', detail: 'Look for it in the taskbar or Task Manager. If no window is visible, end the "Silos Browser" process in Task Manager and open it again.' }); app.exit(0); });
 }
 
-const UI_TOP = 146;            // height of title row + tab strip + toolbar + bookmarks bar (see ui/ui.css)
+const UI_TOP = 114;            // height of title row (with the bookmarks) + tab strip + toolbar (see ui/ui.css)
 const PANEL_W = 380;           // width of the side panel when open
 const TEST = process.env.SILO_TEST === '1' && !app.isPackaged;   // test hooks never exist in an installed build
 
@@ -775,7 +775,7 @@ function stateForUi() {
       const ci = containerInfo(t.container); const sens = t.container === 'iso' ? '' : labelOf(t.container); const proto = t.url.split(':')[0];
       return { id: t.id, title: t.special === 'newtab' ? 'New tab' : (t.title || t.url || 'New tab'), url: t.special === 'newtab' ? '' : t.url, loading: t.loading, canBack: t.wc.navigationHistory.canGoBack(), canForward: t.wc.navigationHistory.canGoForward(), container: t.container, containerLabel: ci.label, color: ci.color, secure: t.special ? 'internal' : proto === 'https' ? 'secure' : proto === 'http' ? 'insecure' : 'internal', blocked: t.blocked, mediaCount: t.media.size, proxied: !!(proxyRule() && (S().proxy.scope === 'all' || t.proxied)), denied: [...t.denied], host: t.topHost, siteRule: store.data.siteRules[policy.registrable(t.topHost)] || 'default', sens, m365: !!t.m365 || t.container === M365C, tokenCount: tokens.filter(x => x.tabId === t.id).length };
     }),
-    edition: DRM ? 'drm' : 'standard', drm: DRM ? widevineInfo() : null, drmSites: store.data.drmSites || [], drmAllowed: !!(active && drmAllowedFor(active.topHost)),
+    version: app.getVersion(), edition: DRM ? 'drm' : 'standard', drm: DRM ? widevineInfo() : null, drmSites: store.data.drmSites || [], drmAllowed: !!(active && drmAllowedFor(active.topHost)),
     media: active ? [...active.media.values()] : [],
     settings: Object.assign({}, S(), { proxy: Object.assign({}, S().proxy, { pass: S().proxy.pass ? '••••' : '' }) }),
     bookmarks: store.data.bookmarks, blockedSites: store.data.blockedSites, containers: store.data.containers, downloads: downloads.slice(0, 30).map(d => ({ id: d.id, name: d.name, state: d.state, received: d.received, total: d.total, path: d.path, error: d.error, kind: d.kind }))
@@ -800,6 +800,48 @@ handle('menu:popup', (name, x, y) => {
   if (!win || !['Tab', 'Edit', 'View'].includes(name)) return;
   const it = (Menu.getApplicationMenu() || { items: [] }).items.find(i => i.label === name); if (!it || !it.submenu) return;
   it.submenu.popup({ window: win, x: Math.round(+x) || 0, y: Math.round(+y) || 0 });
+});
+/* Updates: only when the user asks. Reads GitHub's public release list, picks the newest release of THIS edition, and can download its Windows installer
+   into Downloads after checking it against the release's checksum file. It never runs the installer. */
+const UPDATE_REPO = 'jaykaluza/iT-Toolset';
+const UPD = DRM ? { prefix: 'browser-drm-v', exe: 'Silos-DRM-Setup.exe', sums: 'SHA256SUMS-drm.txt' } : { prefix: 'browser-v', exe: 'Silos-Browser-Setup.exe', sums: 'SHA256SUMS-windows.txt' };
+let updInfo = null;
+/* Test hook, never present in an installed build (TEST is false when packaged): point the check at a local mock of GitHub. */
+const UPD_API = TEST && process.env.SILO_UPDATE_API ? process.env.SILO_UPDATE_API : 'https://api.github.com';
+const UPD_DL = TEST && process.env.SILO_UPDATE_DL ? process.env.SILO_UPDATE_DL : 'https://github.com/' + UPDATE_REPO + '/releases/download/';
+const semver = v => String(v).split('.').map(n => parseInt(n, 10) || 0);
+const newer = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+handle('update:check', async () => {
+  const current = app.getVersion();
+  try {
+    const r = await (await appSession()).fetch(UPD_API + '/repos/' + UPDATE_REPO + '/releases?per_page=30', { credentials: 'omit', headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(20000) });
+    if (!r.ok) throw new Error('GitHub answered HTTP ' + r.status);
+    const list = (await r.json()).filter(x => x && !x.draft && !x.prerelease && typeof x.tag_name === 'string' && x.tag_name.startsWith(UPD.prefix) && /^\d+\.\d+\.\d+$/.test(x.tag_name.slice(UPD.prefix.length)));
+    list.sort((a, b) => newer(b.tag_name.slice(UPD.prefix.length), a.tag_name.slice(UPD.prefix.length)) ? 1 : -1);
+    const top = list[0]; if (!top) { updInfo = null; return { current, latest: current, newer: false, note: 'No published release found for this edition yet.' }; }
+    const latest = top.tag_name.slice(UPD.prefix.length), assets = Array.isArray(top.assets) ? top.assets : [];
+    const ok = u => typeof u === 'string' && u.startsWith(UPD_DL);
+    const exe = assets.find(a => a.name === UPD.exe && ok(a.browser_download_url)), sums = assets.find(a => a.name === UPD.sums && ok(a.browser_download_url));
+    updInfo = newer(latest, current) ? { latest, exe: exe && exe.browser_download_url, sums: sums && sums.browser_download_url, page: top.html_url } : null;
+    return { current, latest, newer: !!updInfo, canDownload: !!(updInfo && updInfo.exe && updInfo.sums && process.platform === 'win32'), page: 'https://nesiam.com/browser/' };
+  } catch (e) { return { current, error: 'Could not check: ' + String(e.message || e).slice(0, 160) }; }
+});
+handle('update:download', async () => {
+  if (!updInfo || !updInfo.exe || !updInfo.sums || process.platform !== 'win32') return { ok: false, msg: 'Nothing to download. Check for updates first.' };
+  const dir = app.getPath('downloads'); let out = path.join(dir, UPD.exe), n = 1; while (fs.existsSync(out)) out = path.join(dir, UPD.exe.replace(/\.exe$/, '') + '-' + (++n) + '.exe');
+  const rec = { id: ++dlSeq, name: 'Silos update ' + updInfo.latest, kind: 'file', state: 'progressing', received: 0, total: 100, path: out, error: '' }; downloads.unshift(rec); pushState();
+  const ses = await appSession(), ac = new AbortController(); rec.kill = () => { rec.cancelled = true; ac.abort(); };
+  try {
+    const sums = await (await ses.fetch(updInfo.sums, { credentials: 'omit', signal: AbortSignal.timeout(20000) })).text();
+    const line = sums.split(/\r?\n/).map(l => l.trim().match(/^([0-9a-f]{64})\s+\*?(.+)$/i)).find(m => m && m[2] === UPD.exe);
+    if (!line) throw new Error('The release has no checksum for ' + UPD.exe + '. Download cancelled.');
+    await fetchToFile(ses, updInfo.exe, out, f => { rec.received = Math.round(f * 100); pushState(); }, ac.signal);
+    const got = require('crypto').createHash('sha256').update(fs.readFileSync(out)).digest('hex');
+    if (got.toLowerCase() !== line[1].toLowerCase()) { removeAll(out); throw new Error('The download does not match the release checksum. It was deleted.'); }
+    rec.state = 'completed'; rec.received = rec.total = 100; rec.kill = null; pushState();
+    toUi('toast', 'Update ' + updInfo.latest + ' downloaded and verified. Close Silos, then run ' + path.basename(out) + ' from Downloads.');
+    return { ok: true, msg: 'Saved to Downloads as ' + path.basename(out) + ' (checksum matches). Close Silos and run it.' };
+  } catch (e) { rec.state = rec.cancelled ? 'cancelled' : 'interrupted'; rec.error = String(e.message || e); rec.kill = null; removeAll(out); pushState(); return { ok: false, msg: rec.error }; }
 });
 handle('app:site', () => { shell.openExternal('https://nesiam.com'); });
 handle('chrome:colors', (bg, fg) => {
@@ -1096,6 +1138,7 @@ function toolbarMenuTemplate(params) {
 }
 function createWindow() {
   win = new BrowserWindow({ width: 1280, height: 820, minWidth: 720, minHeight: 480, title: APP_NAME, backgroundColor: '#f2f5f8', ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#0d6a8c', symbolColor: '#ffffff', height: 28 } } : {}), show: !TEST || process.env.MTL_SHOW === '1', webPreferences: { preload: path.join(__dirname, 'preload-ui.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  win.setTitle(APP_NAME); win.on('page-title-updated', e => e.preventDefault());
   win.loadFile(path.join(__dirname, 'ui', 'index.html')).catch(err => { startupLog('ui load failed: ' + err); dialog.showErrorBox('Silos Browser could not load its window', String(err)); });
   win.webContents.on('render-process-gone', (e, d) => startupLog('ui process gone: ' + d.reason));
   win.once('ready-to-show', () => { if (win && !win.isVisible()) win.show(); });

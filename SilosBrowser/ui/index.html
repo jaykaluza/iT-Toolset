@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="ui.css">
 </head>
 <body>
-<div id="titlerow"><a id="brand" href="#" title="Click to get the latest Silos Browser at nesiam.com">Silos</a><span id="brandsep" aria-hidden="true">|</span><button class="mnu" data-m="Tab">Tab</button><button class="mnu" data-m="Edit">Edit</button><button class="mnu" data-m="View">View</button></div>
+<div id="titlerow"><a id="brand" href="#" title="Click to get the latest Silos Browser at nesiam.com">Silos</a><span id="brandsep" class="sep" aria-hidden="true">|</span><button class="mnu" data-m="Tab">Tab</button><button class="mnu" data-m="Edit">Edit</button><button class="mnu" data-m="View">View</button><span id="brandsep2" class="sep" aria-hidden="true">|</span><div id="bm" aria-label="Bookmarks"></div></div>
 <div id="tabstrip" role="tablist" aria-label="Tabs"><div id="tabs"></div>
   <button id="newtab" class="ibtn" title="New isolated tab (Ctrl+T)" aria-label="New isolated tab">+</button>
   <button id="newtabIn" class="ibtn" title="Choose where the new tab opens: isolated or a container" aria-label="New tab in a container" style="min-width:22px;padding:0 3px">&#9662;</button>
@@ -33,7 +33,6 @@
   <button id="thmbtn" class="ibtn" title="Theme: colors, light and dark" aria-label="Theme"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg></button>
   <button id="setbtn" class="ibtn" title="Settings" aria-label="Settings">&#9881;</button>
 </div>
-<div id="bm" aria-label="Bookmarks"></div>
 <aside id="panel" hidden><div id="phead"><h2 id="ptitle"></h2><button id="pclose" class="ibtn" aria-label="Close panel">&times;</button></div><div id="pbody"></div></aside>
 <div id="toast" role="status" hidden></div>
 <script src="ui.js"></script>
