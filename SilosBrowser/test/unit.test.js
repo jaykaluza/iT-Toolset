@@ -131,7 +131,7 @@ test('history and daily report', () => {
   H.record({ host: 'x.example', thirdParty: true, sent: 100, cookie: true }); H.record({ host: 'x.example', thirdParty: true, sent: 50 });
   const rd = H.reportDays(); assert.equal(rd[0].day, '2026-12-08'); assert.equal(rd[0].totals.sent, 150); assert.equal(rd[0].rows[0].requests, 2);
   H.flush(); const H2 = new History(dir, () => now); assert.equal(H2.pages.length, 3); assert.equal(H2.reportDays()[0].totals.sent, 150);
-  assert.equal((fs.statSync(H.file).mode & 0o077), 0, 'private file');
+  if (process.platform !== 'win32') assert.equal((fs.statSync(H.file).mode & 0o077), 0, 'private file'); // Windows has no 0600 modes
   H2.clearReportDay('2026-12-08'); assert.equal(H2.reportDays().length, 0); assert.equal(H2.pages.length, 3);
   H2.clearPagesDay('2026-12-07'); assert.equal(H2.pages.length, 2); H2.removePage(H2.pages[0].id); assert.equal(H2.pages.length, 1);
   now = new Date(2027, 5, 1).getTime(); H2.prune(90); assert.equal(H2.pages.length, 0);

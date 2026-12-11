@@ -55,6 +55,7 @@
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
       "artifactName": "Silos-Browser-Setup.exe"
     },
     "portable": {
