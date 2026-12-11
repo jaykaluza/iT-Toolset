@@ -80,5 +80,8 @@ Link & page safety panel: lists the page's invisible frames by host, can outline
 ## Certificates
 The page-safety panel shows the site's TLS certificate: who it was issued to, by whom, validity, fingerprint. For known brands (DocuSign, Microsoft, PayPal, ...) it checks that the certificate names the same company ("Identity verified"), flags a brand address whose certificate names someone else, and notes brand-new or free domain-only certificates on look-alike pages. A padlock alone proves nothing about the company; many real sites (Google) use domain-only certificates, which is shown as normal for them.
 
+## Record what is playing in a tab
+In the audio/video panel, "Record video and sound" (or "Record sound only") saves what the tab in front shows and plays, as you see and hear it, to a .webm file in Downloads. It works where the other save options cannot (embedded players, canvas players). Nothing leaves your computer. Protected (DRM) video records black or silent. Keep the tab in front while recording. Only record what you have the right to keep. If ffmpeg is installed, the file is tidied afterwards so players can show its length and seek.
+
 ## Theme colors
 The Theme button (and View > Theme) switches between light, dark and match-my-PC, and offers 11 accent colors. The colors and their names are original. They are inspired by the translucent, candy-colored look of late-1990s consumer electronics, and are not copies of any company's palette, product names, logos or patterned designs. Silos Browser is not affiliated with or endorsed by any manufacturer.

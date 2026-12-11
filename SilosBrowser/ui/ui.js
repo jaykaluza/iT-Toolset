@@ -59,6 +59,7 @@ function render() {
   const starred = S.bookmarks.some(b => b.url === t.url); $('#star').textContent = starred ? '★' : '☆'; $('#star').classList.toggle('on', starred);
   const bl = t.blocked.requests + t.blocked.cookies; $('#shieldn').textContent = bl ? String(Math.min(bl, 99)) : '';
   $('#median').textContent = t.mediaCount ? String(t.mediaCount) : '';
+  $('#mediabtn').classList.toggle('on', !!recording()); $('#mediabtn').title = recording() ? 'Recording this tab. Open to stop.' : 'Download audio or video';
   $('#vpn').classList.toggle('on', t.proxied);
   const bm = $('#bm'); bm.textContent = '';
   if (!S.bookmarks.length) bm.append(h('span', { class: 'none', text: 'Bookmarks you add with ☆ appear here.' }));
@@ -283,6 +284,7 @@ function drawM365(body, title) {
 let toolsInfo = null, lastFinished = null;
 const dlPct = d => d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0;
 function dlItem(d) {
+  if (d.kind === 'record' && d.state === 'progressing') return h('div', { class: 'item' }, h('b', { text: d.name }), h('div', { class: 'hint', text: 'Recording · ' + fmt(d.received) }), h('div', { class: 'row' }, h('button', { class: 'btn dng', text: 'Stop and save', onclick: () => call('rec:stop', d.id) })));
   const pct = dlPct(d);
   return h('div', { class: 'item' }, h('b', { text: d.name }),
     h('div', { class: 'hint', text: d.state === 'completed' ? 'Done' + (d.total > 100 ? ' · ' + fmt(d.total) : '') : d.state === 'cancelled' ? 'Cancelled. Partial data was removed.' : d.state === 'progressing' ? (d.kind === 'media' ? (d.total > 0 ? pct + '%' : 'Working…') : fmt(d.received) + (d.total > 0 ? ' of ' + fmt(d.total) + ' (' + pct + '%)' : '')) : d.state }),
@@ -298,6 +300,27 @@ function dlStrip() {
   return h('div', { class: 'dlstrip' }, h('h3', { text: busy.length ? 'Saving…' : 'Recent' }), [...busy, ...rest].map(dlItem),
     h('button', { class: 'btn', text: 'All downloads', onclick: () => openPanel('downloads') }));
 }
+/* ---- record what the tab in front shows and plays ---- */
+const recorders = new Map();
+async function startRecording(audioOnly) {
+  let id;
+  try { id = (await window.silo.invoke('rec:begin', S.activeId, !!audioOnly)).id; } catch (err) { toast(String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '')); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { max: 30 } }, audio: true }); } catch (err) { call('rec:end', id, false); toast('Could not capture this tab (' + (err && err.name || 'error') + ').'); return; }
+  const out = audioOnly ? new MediaStream(stream.getAudioTracks()) : stream;
+  if (audioOnly) stream.getVideoTracks().forEach(tr => tr.stop());
+  if (!out.getAudioTracks().length && audioOnly) { stream.getTracks().forEach(tr => tr.stop()); call('rec:end', id, false); toast('This tab is not playing any sound.'); return; }
+  const mime = (audioOnly ? ['audio/webm;codecs=opus'] : ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']).find(m => MediaRecorder.isTypeSupported(m));
+  const mr = new MediaRecorder(out, mime ? { mimeType: mime, videoBitsPerSecond: 6000000 } : {});
+  let chain = Promise.resolve();
+  mr.ondataavailable = e => { if (e.data && e.data.size) chain = chain.then(async () => { await window.silo.invoke('rec:chunk', id, await e.data.arrayBuffer()); }).catch(() => {}); };
+  mr.onstop = () => { stream.getTracks().forEach(tr => tr.stop()); recorders.delete(id); chain.then(() => window.silo.invoke('rec:end', id, true)).catch(() => {}); };
+  stream.getTracks().forEach(tr => tr.addEventListener('ended', () => { if (mr.state !== 'inactive') mr.stop(); }));
+  recorders.set(id, mr); mr.start(1000); toast('Recording. Keep this tab in front, then press Stop and save.');
+}
+window.silo.on('rec:stop', id => { const mr = recorders.get(id); if (mr && mr.state !== 'inactive') mr.stop(); });
+const recording = () => S && S.downloads.find(d => d.kind === 'record' && d.state === 'progressing');
+
 function started() { toast('Download started. Progress is shown here and on the download button.'); }
 /* ---- mix audio and video ---- */
 const mix = { video: null, audio: null, mode: 'replace', volume: 100, extra: { video: [], audio: [] } };
@@ -407,6 +430,11 @@ function drawPanel() {
   } else if (panel === 'media') {
     title.textContent = 'Audio and video';
     const strip = dlStrip(); if (strip) body.append(strip);
+    const rc = recording();
+    body.append(h('div', { class: 'sec' }, h('h3', { text: 'Record what is playing in this tab' }),
+      rc ? [h('div', { class: 'hint', text: 'Recording ' + rc.name + ' · ' + fmt(rc.received) + '. Keep this tab in front.' }), h('button', { class: 'btn dng', text: 'Stop and save', onclick: () => call('rec:stop', rc.id) })]
+        : [h('div', { class: 'hint', text: 'Saves what this tab shows and plays, exactly as you see and hear it, as a .webm file in Downloads. Works on pages and players the other options cannot save. Kept on your computer only. Protected (DRM) video records black or silent. Only record what you have the right to keep.' }),
+          h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Record video and sound', onclick: () => startRecording(false) }), h('button', { class: 'btn', text: 'Record sound only', onclick: () => startRecording(true) }))]));
     body.append(h('div', { class: 'hint', text: 'Only save media you have the right to keep. DRM-protected streams and sites whose terms forbid downloading are not supported and are your responsibility.' }));
     const biggest = k => S.media.filter(m => m.kind === k).sort((x, y) => (y.size || 0) - (x.size || 0))[0];
     const bv = biggest('video'), ba = biggest('audio');

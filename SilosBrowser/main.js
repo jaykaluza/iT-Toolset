@@ -967,6 +967,60 @@ handle('media:mix', req => {
 });
 handle('media:page', audioOnly => { const t = act(); if (t && /^https?:/i.test(t.url)) startMedia(t.id, { mode: 'page', url: t.url, audioOnly: !!audioOnly }); else throw new Error('Open a web page first'); });
 handle('download:cancel', id => { cancelRecord(downloads.find(x => x.id === id)); });
+
+/* ---------- record what a tab shows and plays ----------
+   The toolbar window asks for a capture of the tab in front (picture and the tab's own sound), encodes it with MediaRecorder and sends the
+   pieces here to be written to a .webm file. Only the toolbar window can start it, only for the active tab, and only once per request:
+   web pages have their own sessions, so they can never ask for a screen or tab capture. Nothing is sent over the network. */
+const recs = new Map();                  // id -> { rec, fd, bytes }
+let pendingCapture = null;               // { tabId, at } set by rec:begin, consumed by the capture handler below
+function setupCapture() {
+  session.defaultSession.setDisplayMediaRequestHandler((request, cb) => {
+    const p = pendingCapture; pendingCapture = null;
+    const t = p && tabs.get(p.tabId);
+    const fromToolbar = !!(win && request.frame && request.frame === win.webContents.mainFrame);
+    if (!fromToolbar || !t || Date.now() - p.at > 15000) { cb(); return; }
+    cb({ video: t.wc.mainFrame, audio: t.wc.mainFrame });
+  }, { useSystemPicker: false });
+}
+function finishRecording(id, ok) {
+  const r = recs.get(id); if (!r) return;
+  recs.delete(id); try { fs.closeSync(r.fd); } catch (e) { /* already closed */ }
+  const rec = r.rec; rec.kill = null; rec.received = r.bytes; rec.total = r.bytes;
+  if (!ok || r.bytes < 1) { rec.state = 'failed'; rec.error = rec.error || 'Nothing was recorded.'; removeAll(rec.path); } else if (rec.state === 'progressing') { rec.state = 'completed'; remuxRecording(rec); }
+  pushState();
+}
+/* A browser-recorded .webm has no duration or seek index. If ffmpeg is installed, rewrite the file without re-encoding so players can show the length and seek. */
+function remuxRecording(rec) {
+  try {
+    const ff = tools.resolve('ffmpeg', S().ffmpegPath, path.join(app.getPath('userData'), 'tools')); if (!ff.ok) return;
+    const tmp = rec.path + '.fix.webm';
+    const child = spawn(ff.path, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', rec.path, '-c', 'copy', tmp], { shell: false, windowsHide: true, stdio: 'ignore' });
+    child.on('error', () => removeAll(tmp));
+    child.on('close', code => { try { if (code === 0 && fs.existsSync(tmp) && fs.statSync(tmp).size > 0) { fs.renameSync(tmp, rec.path); rec.total = fs.statSync(rec.path).size; pushState(); } else removeAll(tmp); } catch (e) { removeAll(tmp); } });
+  } catch (e) { /* the unfixed file is still fine to play */ }
+}
+handle('rec:begin', (tabId, audioOnly) => {
+  const t = tabs.get(tabId);
+  if (!t || t.id !== activeId || t.special) throw new Error('Open the page you want to record and keep it in front.');
+  if ([...recs.values()].length) throw new Error('A recording is already running. Stop it first.');
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  const out = media.uniquePath(app.getPath('downloads'), (audioOnly ? 'sound-' : 'video-') + media.safeName(policy.hostOf(t.url) || 'page') + '-' + stamp, '.webm', fs.existsSync);
+  const fd = fs.openSync(out, 'w');
+  const rec = { id: ++dlSeq, name: path.basename(out), kind: 'record', state: 'progressing', received: 0, total: 0, path: out, error: '', started: Date.now() };
+  rec.kill = () => toUi('rec:stop', rec.id);      // ask the toolbar to stop its recorder cleanly so the file is finished
+  rec.cleanup = () => removeAll(out);
+  downloads.unshift(rec); recs.set(rec.id, { rec, fd, bytes: 0 });
+  pendingCapture = { tabId, at: Date.now() };
+  pushState(); return { id: rec.id };
+});
+handle('rec:chunk', (id, buf) => {
+  const r = recs.get(id); if (!r) return false;
+  const b = Buffer.from(buf); if (b.length > 64 * 1024 * 1024) throw new Error('chunk too large');
+  fs.writeSync(r.fd, b); r.bytes += b.length; r.rec.received = r.bytes; pushState(); return true;
+});
+handle('rec:end', (id, ok) => finishRecording(id, ok !== false));
+handle('rec:stop', id => { const r = recs.get(id); if (r) toUi('rec:stop', id); });
 handle('download:show', id => {
   const d = downloads.find(x => x.id === id);
   if (d && d.path && fs.existsSync(d.path)) { shell.showItemInFolder(d.path); return 'file'; }
@@ -1029,7 +1083,7 @@ app.whenReady().then(() => {
   if (!gotLock) return;
   startupLog('started ' + app.getVersion() + ' on ' + process.platform + ' ' + process.arch);
   store = new Store(app.getPath('userData'));
-  applyTheme();
+  applyTheme(); setupCapture();
   hist = new History(app.getPath('userData')); hist.prune(S().historyDays);
   feeds = new Feeds(app.getPath('userData'));
   if (S().threatFeeds && Date.now() - (feeds.d.updated || 0) > 12 * 3600e3 && !TEST) setTimeout(() => { feeds.update(fetchFeed).catch(() => {}); }, 4000);
