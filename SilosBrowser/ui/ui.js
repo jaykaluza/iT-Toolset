@@ -92,6 +92,7 @@ function render() {
   if (!S.bookmarks.length) bm.append(h('span', { class: 'none', text: 'Bookmarks you add with ☆ appear here' }));
   for (const b of S.bookmarks) bm.append(h('a', { title: b.url, text: b.title || b.url, onclick: () => call('nav:go', S.activeId, b.url) }));
   fitBm();
+  const up = $('#updpill'); up.hidden = !S.update; if (S.update) { up.textContent = 'Update ' + S.update.latest; Object.assign(upd, { latest: S.update.latest, newer: true, canDownload: !!S.update.canDownload }); }
   const act = S.downloads.filter(d => d.state === 'progressing'), btn = $('#dlbtn');
   const known = act.filter(d => d.total > 0), avg = known.length ? Math.round(known.reduce((s, d) => s + dlPct(d), 0) / known.length) : 0;
   btn.classList.toggle('dl', act.length > 0); btn.classList.toggle('indet', act.length > 0 && !known.length); btn.style.setProperty('--p', String(avg));
@@ -567,7 +568,8 @@ function drawPanel() {
     title.textContent = 'Settings'; const s = S.settings;
     body.append(
       h('div', { class: 'sec' }, h('h3', { text: 'Updates' }),
-        h('div', { class: 'hint', text: 'You have version ' + (upd.current || S.version || '') + (S.edition === 'drm' ? ' (DRM edition)' : '') + '. Checking contacts GitHub, only when you press the button.' }),
+        h('div', { class: 'hint', text: 'You have version ' + (upd.current || S.version || '') + (S.edition === 'drm' ? ' (DRM edition)' : '') + '. Checking contacts GitHub and sends no personal data.' }),
+        sw('Tell me at start-up when a new version is out', 'Looks once each time the browser starts. Turn it off and it only checks when you press the button.', s.updateNotify !== false, v => call('settings:set', { updateNotify: v })),
         h('div', { class: 'row' }, h('button', { class: 'btn', text: upd.busy ? 'Checking…' : 'Check for updates', onclick: checkUpdates }),
           upd.canDownload ? h('button', { class: 'btn pri', text: 'Download ' + upd.latest, onclick: downloadUpdate }) : null,
           upd.newer && !upd.canDownload ? h('button', { class: 'btn pri', text: 'Get ' + upd.latest + ' at nesiam.com', onclick: () => call('app:site') }) : null),
@@ -605,6 +607,7 @@ $('#thmbtn').onclick = () => openPanel('theme'); $('#shield').onclick = () => op
 $('#pclose').onclick = closePanel;
 window.silo.on('state', s => { S = s; render(); });
 window.silo.on('toast', toast);
+$('#updpill').addEventListener('click', () => { if (!S.panelOpen || panel !== 'settings') openPanel('settings'); });
 window.silo.on('focus-address', () => $('#addr').focus());
 window.silo.on('open-panel', n => { if (!S.panelOpen || panel !== n) openPanel(n); });
 window.silo.invoke('state').then(s => { S = s; render(); });

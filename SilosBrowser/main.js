@@ -780,7 +780,7 @@ function stateForUi() {
       const ci = containerInfo(t.container); const sens = t.container === 'iso' ? '' : labelOf(t.container); const proto = t.url.split(':')[0];
       return { id: t.id, title: t.special === 'newtab' ? 'New tab' : (t.title || t.url || 'New tab'), url: t.special === 'newtab' ? '' : t.url, loading: t.loading, canBack: t.wc.navigationHistory.canGoBack(), canForward: t.wc.navigationHistory.canGoForward(), container: t.container, containerLabel: ci.label, color: ci.color, secure: t.special ? 'internal' : proto === 'https' ? 'secure' : proto === 'http' ? 'insecure' : 'internal', blocked: t.blocked, mediaCount: t.media.size, proxied: !!(proxyRule() && (S().proxy.scope === 'all' || t.proxied)), denied: [...t.denied], host: t.topHost, siteRule: store.data.siteRules[policy.registrable(t.topHost)] || 'default', sens, m365: !!t.m365 || t.container === M365C, tokenCount: tokens.filter(x => x.tabId === t.id).length };
     }),
-    version: app.getVersion(), edition: DRM ? 'drm' : 'standard', drm: DRM ? widevineInfo() : null, drmSites: store.data.drmSites || [], drmAllowed: !!(active && drmAllowedFor(active.topHost)),
+    version: app.getVersion(), update: updNotice, edition: DRM ? 'drm' : 'standard', drm: DRM ? widevineInfo() : null, drmSites: store.data.drmSites || [], drmAllowed: !!(active && drmAllowedFor(active.topHost)),
     media: active ? [...active.media.values()] : [],
     settings: Object.assign({}, S(), { proxy: Object.assign({}, S().proxy, { pass: S().proxy.pass ? '••••' : '' }) }),
     bookmarks: store.data.bookmarks, blockedSites: store.data.blockedSites, containers: store.data.containers, downloads: downloads.slice(0, 30).map(d => ({ id: d.id, name: d.name, state: d.state, received: d.received, total: d.total, path: d.path, error: d.error, kind: d.kind }))
@@ -816,7 +816,8 @@ const UPD_API = TEST && process.env.SILO_UPDATE_API ? process.env.SILO_UPDATE_AP
 const UPD_DL = TEST && process.env.SILO_UPDATE_DL ? process.env.SILO_UPDATE_DL : 'https://github.com/' + UPDATE_REPO + '/releases/download/';
 const semver = v => String(v).split('.').map(n => parseInt(n, 10) || 0);
 const newer = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
-handle('update:check', async () => {
+let updNotice = null;   // set when a newer release of this edition exists; shown as a button in the top row
+async function doUpdateCheck() {
   const current = app.getVersion();
   try {
     const r = await (await appSession()).fetch(UPD_API + '/repos/' + UPDATE_REPO + '/releases?per_page=30', { credentials: 'omit', headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(20000) });
@@ -828,9 +829,11 @@ handle('update:check', async () => {
     const ok = u => typeof u === 'string' && u.startsWith(UPD_DL);
     const exe = assets.find(a => a.name === UPD.exe && ok(a.browser_download_url)), sums = assets.find(a => a.name === UPD.sums && ok(a.browser_download_url));
     updInfo = newer(latest, current) ? { latest, exe: exe && exe.browser_download_url, sums: sums && sums.browser_download_url, page: top.html_url } : null;
+    updNotice = updInfo ? { latest, canDownload: !!(exe && sums && process.platform === 'win32') } : null;
     return { current, latest, newer: !!updInfo, canDownload: !!(updInfo && updInfo.exe && updInfo.sums && process.platform === 'win32'), page: 'https://nesiam.com/browser/' };
   } catch (e) { return { current, error: 'Could not check: ' + String(e.message || e).slice(0, 160) }; }
-});
+}
+handle('update:check', async () => { const r = await doUpdateCheck(); pushState(); return r; });
 handle('update:download', async () => {
   if (!updInfo || !updInfo.exe || !updInfo.sums || process.platform !== 'win32') return { ok: false, msg: 'Nothing to download. Check for updates first.' };
   const dir = app.getPath('downloads'); let out = path.join(dir, UPD.exe), n = 1; while (fs.existsSync(out)) out = path.join(dir, UPD.exe.replace(/\.exe$/, '') + '-' + (++n) + '.exe');
@@ -859,7 +862,7 @@ handle('bookmark:remove', url => { store.data.bookmarks = store.data.bookmarks.f
 handle('settings:set', patch => {
   const s = S(); const p = patch || {};
   if (['all', 'third-party', 'none'].includes(p.cookieMode)) s.cookieMode = p.cookieMode;
-  for (const k of ['keepHistory', 'strictIsolation', 'httpsOnly', 'blockTrackers', 'warnRiskyLinks', 'threatCheck', 'threatFeeds', 'hideAds', 'protectM365', 'speedDial']) if (typeof p[k] === 'boolean') s[k] = p[k];
+  for (const k of ['keepHistory', 'strictIsolation', 'httpsOnly', 'blockTrackers', 'warnRiskyLinks', 'threatCheck', 'threatFeeds', 'hideAds', 'protectM365', 'speedDial', 'updateNotify']) if (typeof p[k] === 'boolean') s[k] = p[k];
   if (policy.SEARCH[p.searchEngine]) s.searchEngine = p.searchEngine;
   if ([7, 30, 90, 365].includes(p.historyDays)) { s.historyDays = p.historyDays; if (hist) hist.prune(s.historyDays); }
   if (p.keepHistory === false && hist) hist.flush();
@@ -1169,6 +1172,8 @@ app.whenReady().then(widevineGate).then(() => {
   feeds = new Feeds(app.getPath('userData'));
   if (S().threatFeeds && Date.now() - (feeds.d.updated || 0) > 12 * 3600e3 && !TEST) setTimeout(() => { feeds.update(fetchFeed).catch(() => {}); }, 4000);
   applyDns(); createWindow(); buildMenu();
+  // Once per start, a few seconds after the window opens: look for a newer release of this edition (setting: Settings > Updates).
+  if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
   if (TEST) global.__silo = { newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };

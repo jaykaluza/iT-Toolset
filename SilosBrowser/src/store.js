@@ -10,6 +10,7 @@ const DEFAULTS = {
     blockTrackers: true,
     warnRiskyLinks: true,
     hideAds: true,
+    updateNotify: true,
     speedDial: true,
     protectM365: true,
     threatCheck: true,
