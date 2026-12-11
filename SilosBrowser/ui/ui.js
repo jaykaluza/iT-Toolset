@@ -20,8 +20,29 @@ const active = () => S && S.tabs.find(t => t.id === S.activeId);
 const fmt = n => n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n > 1e3 ? (n / 1e3).toFixed(0) + ' KB' : n + ' B';
 
 /* ---------- main render ---------- */
+/* Theme: accent colors with a shade for light and one for dark (every pair checked for WCAG contrast). Light/dark itself is switched by the main process (nativeTheme).
+   The colors and names are original: inspired by the translucent, candy-colored look of late-1990s consumer electronics, but not copies of any company's palette or product names. */
+const THEME_ACCENTS = [
+  { id: 'lagoon', label: 'Lagoon', light: ['#00798f', '#ffffff'], dark: ['#4fc3d9', '#04232b'] },
+  { id: 'cobalt', label: 'Cobalt', light: ['#2f5fc4', '#ffffff'], dark: ['#7da6ff', '#0a1f4d'] },
+  { id: 'orchid', label: 'Orchid', light: ['#8a3fc0', '#ffffff'], dark: ['#c79bff', '#2a0f45'] },
+  { id: 'clementine', label: 'Clementine', light: ['#c2410c', '#ffffff'], dark: ['#ffa05c', '#3a1600'] },
+  { id: 'pistachio', label: 'Pistachio', light: ['#4d7c0f', '#ffffff'], dark: ['#a3e04a', '#14260a'] },
+  { id: 'raspberry', label: 'Raspberry', light: ['#c2185b', '#ffffff'], dark: ['#ff7fb0', '#3d0a20'] },
+  { id: 'eucalyptus', label: 'Eucalyptus', light: ['#3f7a6a', '#ffffff'], dark: ['#8fd1bd', '#0c2a22'] },
+  { id: 'slate', label: 'Slate', light: ['#4b5563', '#ffffff'], dark: ['#a9b4c4', '#14181f'] },
+  { id: 'midnight', label: 'Midnight', light: ['#3730a3', '#ffffff'], dark: ['#9aa0ff', '#14123d'] },
+  { id: 'garnet', label: 'Garnet', light: ['#9f1239', '#ffffff'], dark: ['#ff8a9f', '#3a0714'] },
+  { id: 'frost', label: 'Frost', light: ['#4f7391', '#ffffff'], dark: ['#a9c8e0', '#0f2233'] }
+];
+const darkMq = matchMedia('(prefers-color-scheme: dark)'); const isDark = () => darkMq.matches;
+function themeOf() { const t = (S && S.settings && S.settings.theme) || {}; return { mode: ['system', 'light', 'dark'].includes(t.mode) ? t.mode : 'system', accent: THEME_ACCENTS.some(a => a.id === t.accent) ? t.accent : 'lagoon' }; }
+function applyTheme() { const a = THEME_ACCENTS.find(x => x.id === themeOf().accent); const c = isDark() ? a.dark : a.light; const r = document.documentElement.style; r.setProperty('--accent', c[0]); r.setProperty('--accent-ink', c[1]); }
+darkMq.addEventListener('change', () => { applyTheme(); if (S && S.panelOpen && panel === 'theme') drawPanel(); });
+
 function render() {
   if (!S) return;
+  applyTheme();
   const strip = $('#tabs'); strip.textContent = '';
   for (const t of S.tabs) {
     strip.append(h('div', { class: 'tab', role: 'tab', 'aria-selected': String(t.id === S.activeId), title: t.title + ' · ' + t.containerLabel, onclick: () => call('tab:activate', t.id), onauxclick: e => { if (e.button === 1) call('tab:close', t.id); }, oncontextmenu: e => { e.preventDefault(); e.stopPropagation(); call('tab:menu', t.id); } },
@@ -474,6 +495,13 @@ function drawPanel() {
     body.append(mixSection());
     if (!S.downloads.length) body.append(h('div', { class: 'hint', text: 'Nothing downloaded in this session.' }));
     for (const d of S.downloads) body.append(dlItem(d));
+  } else if (panel === 'theme') {
+    title.textContent = 'Theme'; const th = themeOf();
+    body.append(
+      h('div', { class: 'sec' }, h('h3', { text: 'Appearance' }), seg([['system', 'Match my PC'], ['light', 'Light'], ['dark', 'Dark']], th.mode, v => call('settings:set', { theme: { mode: v } }))),
+      h('div', { class: 'sec' }, h('h3', { text: 'Color' }),
+        h('div', { class: 'swatches', role: 'group', 'aria-label': 'Accent color' }, THEME_ACCENTS.map(a => h('button', { type: 'button', class: 'swatch', title: a.label, 'aria-label': a.label, 'aria-pressed': String(a.id === th.accent), style: 'background:' + (isDark() ? a.dark[0] : a.light[0]), onclick: () => call('settings:set', { theme: { accent: a.id } }) }, a.id === th.accent ? '\u2713' : ''))),
+        h('div', { class: 'hint', text: 'Selected: ' + THEME_ACCENTS.find(a => a.id === th.accent).label + '. Colors the tab strip, buttons and highlights. Light and dark also apply to the new-tab page and to websites that follow your preference.' })));
   } else if (panel === 'settings') {
     title.textContent = 'Settings'; const s = S.settings;
     body.append(
@@ -504,7 +532,7 @@ $('#addr').addEventListener('keydown', e => { if (e.key === 'Enter') { call('nav
 $('#go').onclick = () => { call('nav:go', S.activeId, $('#addr').value); $('#addr').blur(); };
 $('#addr').addEventListener('focus', e => e.target.select());
 $('#star').onclick = () => call('bookmark:toggle');
-$('#shield').onclick = () => openPanel('site'); $('#vpn').onclick = () => openPanel('vpn'); $('#mediabtn').onclick = () => openPanel('media'); $('#privbtn').onclick = () => openPanel('privacy'); $('#histbtn').onclick = () => openPanel('history'); $('#inspbtn').onclick = () => openPanel('inspect'); $('#cirbtn').onclick = () => openPanel('circles'); $('#tokbtn').onclick = () => openPanel('m365'); $('#pinbtn').onclick = () => { const b = $('#pinbtn'); b.classList.remove('pinpop'); void b.offsetWidth; b.classList.add('pinpop'); call('pin:toggle').then(r => { if (r === false) toast('Open a website first, then pin it.'); else toast(r ? 'Pinned. It now shows on the new-tab page.' : 'Unpinned.'); }); }; $('#thrbtn').onclick = () => openPanel('threat'); $('#fsbtn').onclick = () => call('window:fullscreen'); $('#dlbtn').onclick = () => openPanel('downloads'); $('#setbtn').onclick = () => openPanel('settings');
+$('#thmbtn').onclick = () => openPanel('theme'); $('#shield').onclick = () => openPanel('site'); $('#vpn').onclick = () => openPanel('vpn'); $('#mediabtn').onclick = () => openPanel('media'); $('#privbtn').onclick = () => openPanel('privacy'); $('#histbtn').onclick = () => openPanel('history'); $('#inspbtn').onclick = () => openPanel('inspect'); $('#cirbtn').onclick = () => openPanel('circles'); $('#tokbtn').onclick = () => openPanel('m365'); $('#pinbtn').onclick = () => { const b = $('#pinbtn'); b.classList.remove('pinpop'); void b.offsetWidth; b.classList.add('pinpop'); call('pin:toggle').then(r => { if (r === false) toast('Open a website first, then pin it.'); else toast(r ? 'Pinned. It now shows on the new-tab page.' : 'Unpinned.'); }); }; $('#thrbtn').onclick = () => openPanel('threat'); $('#fsbtn').onclick = () => call('window:fullscreen'); $('#dlbtn').onclick = () => openPanel('downloads'); $('#setbtn').onclick = () => openPanel('settings');
 $('#pclose').onclick = closePanel;
 window.silo.on('state', s => { S = s; render(); });
 window.silo.on('toast', toast);

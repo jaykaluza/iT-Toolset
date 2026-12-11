@@ -2,7 +2,7 @@
 const path = require('path');
 const fs = require('fs');
 const { spawn, spawnSync } = require('child_process');
-const { clipboard, app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, safeStorage, nativeImage, net } = require('electron');
+const { clipboard, app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, safeStorage, nativeImage, net, nativeTheme } = require('electron');
 const policy = require('./src/policy');
 const media = require('./src/media');
 const report = require('./src/report');
@@ -355,6 +355,17 @@ async function resolvesToPrivate(ses, host) {
   if (rebindCache.size > 500) rebindCache.clear();
   rebindCache.set(host, { priv, exp: Date.now() + 30e3 });
   return priv;
+}
+
+/* Theme: light, dark or follow the PC. nativeTheme drives prefers-color-scheme for the toolbar, the internal pages and websites alike. */
+const THEME_MODES = ['system', 'light', 'dark'], THEME_ACCENTS = [['lagoon', 'Lagoon'], ['cobalt', 'Cobalt'], ['orchid', 'Orchid'], ['clementine', 'Clementine'], ['pistachio', 'Pistachio'], ['raspberry', 'Raspberry'], ['eucalyptus', 'Eucalyptus'], ['slate', 'Slate'], ['midnight', 'Midnight'], ['garnet', 'Garnet'], ['frost', 'Frost']];
+function applyTheme() { const th = S().theme || {}; nativeTheme.themeSource = THEME_MODES.includes(th.mode) ? th.mode : 'system'; }
+/* One place that validates and stores a theme change; the settings panel and the View menu both use it. */
+function setTheme(p) {
+  const s = S(); s.theme = Object.assign({ mode: 'system', accent: 'lagoon' }, s.theme);
+  if (THEME_MODES.includes(p.mode)) s.theme.mode = p.mode;
+  if (THEME_ACCENTS.some(a => a[0] === p.accent)) s.theme.accent = p.accent;
+  applyTheme(); store.save(); pushState();
 }
 
 function configure(ses) {
@@ -785,6 +796,7 @@ handle('settings:set', patch => {
   if (p.keepHistory === false && hist) hist.flush();
   if (['off', 'cloudflare', 'quad9'].includes(p.secureDns)) { s.secureDns = p.secureDns; applyDns(); }
   for (const k of ['ytdlpPath', 'ffmpegPath']) if (typeof p[k] === 'string' && p[k].length < 400) s[k] = p[k].trim();
+  if (p.theme && typeof p.theme === 'object') setTheme(p.theme);
   if (p.proxy) {
     const q = p.proxy;
     if (typeof q.enabled === 'boolean') s.proxy.enabled = q.enabled;
@@ -983,7 +995,7 @@ function buildMenu() {
       { label: 'What am I sending? (inspector)', accelerator: ctrl + '+Shift+E', click: () => toUi('open-panel', 'inspect') },
       { type: 'separator' }, { role: 'quit' }] },
     { role: 'editMenu' },
-    { label: 'View', submenu: [{ label: 'Developer tools for this tab', accelerator: 'F12', click: go(t => t.wc.toggleDevTools()) }, { label: 'Full screen', accelerator: process.platform === 'darwin' ? 'Ctrl+Cmd+F' : 'F11', click: () => toggleFullscreen() }, { label: 'Zoom in', accelerator: ctrl + '+=', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() + .5)) }, { label: 'Zoom out', accelerator: ctrl + '+-', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() - .5)) }, { label: 'Reset zoom', accelerator: ctrl + '+0', click: go(t => t.wc.setZoomLevel(0)) }] }
+    { label: 'View', submenu: [{ label: 'Theme', submenu: [{ label: 'Theme panel\u2026', click: () => toUi('open-panel', 'theme') }, { type: 'separator' }, { label: 'Match my PC', click: () => setTheme({ mode: 'system' }) }, { label: 'Light', click: () => setTheme({ mode: 'light' }) }, { label: 'Dark', click: () => setTheme({ mode: 'dark' }) }, { type: 'separator' }, ...THEME_ACCENTS.map(([id, label]) => ({ label, click: () => setTheme({ accent: id }) }))] }, { type: 'separator' }, { label: 'Developer tools for this tab', accelerator: 'F12', click: go(t => t.wc.toggleDevTools()) }, { label: 'Full screen', accelerator: process.platform === 'darwin' ? 'Ctrl+Cmd+F' : 'F11', click: () => toggleFullscreen() }, { label: 'Zoom in', accelerator: ctrl + '+=', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() + .5)) }, { label: 'Zoom out', accelerator: ctrl + '+-', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() - .5)) }, { label: 'Reset zoom', accelerator: ctrl + '+0', click: go(t => t.wc.setZoomLevel(0)) }] }
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
 }
@@ -1017,6 +1029,7 @@ app.whenReady().then(() => {
   if (!gotLock) return;
   startupLog('started ' + app.getVersion() + ' on ' + process.platform + ' ' + process.arch);
   store = new Store(app.getPath('userData'));
+  applyTheme();
   hist = new History(app.getPath('userData')); hist.prune(S().historyDays);
   feeds = new Feeds(app.getPath('userData'));
   if (S().threatFeeds && Date.now() - (feeds.d.updated || 0) > 12 * 3600e3 && !TEST) setTimeout(() => { feeds.update(fetchFeed).catch(() => {}); }, 4000);

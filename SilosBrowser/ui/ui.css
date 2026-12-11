@@ -5,7 +5,7 @@ body{background:var(--bg);color:var(--ink);font:13px/1.4 system-ui,-apple-system
 button,input,select{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 /* heights here must match UI_TOP in main.js: 38 + 48 + 32 = 118 */
-#tabstrip{height:38px;display:flex;align-items:flex-end;gap:2px;padding:6px 8px 0;background:var(--bg)}
+#tabstrip{height:38px;display:flex;align-items:flex-end;gap:2px;padding:6px 8px 0;background:color-mix(in srgb,var(--accent) 22%,var(--bg))}
 #tabs{display:flex;gap:2px;min-width:0;flex:0 1 auto;overflow:hidden}
 .tab{display:flex;align-items:center;gap:6px;height:32px;min-width:60px;max-width:210px;flex:1 1 170px;padding:0 6px 0 10px;background:var(--tab);border-radius:8px 8px 0 0;cursor:default;border:1px solid transparent;border-bottom:0;position:relative}
 .tab[aria-selected=true]{background:var(--tabon);border-color:var(--line)}
@@ -121,3 +121,5 @@ select.field{width:100%;margin:4px 0;padding:8px;border:1px solid var(--line);bo
 .hacts{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center}
 
 .sitem{margin-top:6px;padding-top:6px;border-top:1px solid rgba(229,72,77,.3)}.sitem:first-of-type{border-top:0}.whose{opacity:.95}.todo{font-weight:600;margin-top:2px}.sens.low{border-color:var(--line);background:var(--line)}
+
+.swatches{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}.swatch{width:38px;height:38px;border-radius:50%;border:3px solid transparent;cursor:pointer;color:#fff;font-size:17px;font-weight:700;text-shadow:0 0 3px rgba(0,0,0,.65);box-shadow:0 0 0 1px var(--line)}.swatch[aria-pressed=true]{border-color:var(--ink)}.swatch:hover{transform:scale(1.08)}

@@ -19,6 +19,7 @@ const DEFAULTS = {
     keepHistory: true,
     historyDays: 90,
     secureDns: 'off',
+    theme: { mode: 'system', accent: 'lagoon' },
     proxy: { enabled: false, rule: '', user: '', pass: '', scope: 'all', killSwitch: true },
     ytdlpPath: 'yt-dlp',
     ffmpegPath: 'ffmpeg'
