@@ -37,7 +37,8 @@ const THEME_ACCENTS = [
 ];
 const darkMq = matchMedia('(prefers-color-scheme: dark)'); const isDark = () => darkMq.matches;
 function themeOf() { const t = (S && S.settings && S.settings.theme) || {}; return { mode: ['system', 'light', 'dark'].includes(t.mode) ? t.mode : 'system', accent: THEME_ACCENTS.some(a => a.id === t.accent) ? t.accent : 'lagoon' }; }
-function applyTheme() { const a = THEME_ACCENTS.find(x => x.id === themeOf().accent); const c = isDark() ? a.dark : a.light; const r = document.documentElement.style; r.setProperty('--accent', c[0]); r.setProperty('--accent-ink', c[1]); }
+function pushChrome() { const cs = getComputedStyle(document.documentElement), a = cs.getPropertyValue('--accent').trim(), k = cs.getPropertyValue('--accent-ink').trim(); if (a + k !== pushChrome.last) { pushChrome.last = a + k; call('chrome:colors', a, k); } }
+function applyTheme() { const a = THEME_ACCENTS.find(x => x.id === themeOf().accent); const c = isDark() ? a.dark : a.light; const r = document.documentElement.style; r.setProperty('--accent', c[0]); r.setProperty('--accent-ink', c[1]); pushChrome(); }
 darkMq.addEventListener('change', () => { applyTheme(); if (S && S.panelOpen && panel === 'theme') drawPanel(); });
 
 function render() {
@@ -564,6 +565,8 @@ $('#addr').addEventListener('keydown', e => { if (e.key === 'Enter') { call('nav
 $('#go').onclick = () => { call('nav:go', S.activeId, $('#addr').value); $('#addr').blur(); };
 $('#addr').addEventListener('focus', e => e.target.select());
 $('#star').onclick = () => call('bookmark:toggle');
+$('#brand').onclick = e => { e.preventDefault(); call('app:site'); };
+document.querySelectorAll('.mnu').forEach(b => { b.onclick = () => { const r = b.getBoundingClientRect(); call('menu:popup', b.dataset.m, r.left, r.bottom); }; });
 $('#thmbtn').onclick = () => openPanel('theme'); $('#shield').onclick = () => openPanel('site'); $('#vpn').onclick = () => openPanel('vpn'); $('#mediabtn').onclick = () => openPanel('media'); $('#privbtn').onclick = () => openPanel('privacy'); $('#histbtn').onclick = () => openPanel('history'); $('#inspbtn').onclick = () => openPanel('inspect'); $('#cirbtn').onclick = () => openPanel('circles'); $('#tokbtn').onclick = () => openPanel('m365'); $('#pinbtn').onclick = () => { const b = $('#pinbtn'); b.classList.remove('pinpop'); void b.offsetWidth; b.classList.add('pinpop'); call('pin:toggle').then(r => { if (r === false) toast('Open a website first, then pin it.'); else toast(r ? 'Pinned. It now shows on the new-tab page.' : 'Unpinned.'); }); }; $('#thrbtn').onclick = () => openPanel('threat'); $('#fsbtn').onclick = () => call('window:fullscreen'); $('#dlbtn').onclick = () => openPanel('downloads'); $('#setbtn').onclick = () => openPanel('settings');
 $('#pclose').onclick = closePanel;
 window.silo.on('state', s => { S = s; render(); });

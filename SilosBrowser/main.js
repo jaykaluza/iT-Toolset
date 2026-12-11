@@ -42,7 +42,7 @@ if (!gotLock) {
   app.whenReady().then(() => { dialog.showMessageBoxSync({ type: 'info', title: APP_NAME, message: 'Silos Browser is already running.', detail: 'Look for it in the taskbar or Task Manager. If no window is visible, end the "Silos Browser" process in Task Manager and open it again.' }); app.exit(0); });
 }
 
-const UI_TOP = 118;            // height of tab strip + toolbar + bookmarks bar (see ui/ui.css)
+const UI_TOP = 146;            // height of title row + tab strip + toolbar + bookmarks bar (see ui/ui.css)
 const PANEL_W = 380;           // width of the side panel when open
 const TEST = process.env.SILO_TEST === '1' && !app.isPackaged;   // test hooks never exist in an installed build
 
@@ -795,6 +795,17 @@ handle('nav:go', (id, text) => { const t = tabs.get(id); if (t) openUrl(t, Strin
 handle('nav:back', id => { const t = tabs.get(id); if (t && t.wc.navigationHistory.canGoBack()) t.wc.navigationHistory.goBack(); });
 handle('nav:forward', id => { const t = tabs.get(id); if (t && t.wc.navigationHistory.canGoForward()) t.wc.navigationHistory.goForward(); });
 handle('nav:reload', id => { const t = tabs.get(id); if (t) { if (t.loading) t.wc.stop(); else t.wc.reload(); } });
+/* One slim row replaces the system title bar and menu bar. The menus are still the native ones (so shortcuts keep working); the row only pops them open. */
+handle('menu:popup', (name, x, y) => {
+  if (!win || !['Tab', 'Edit', 'View'].includes(name)) return;
+  const it = (Menu.getApplicationMenu() || { items: [] }).items.find(i => i.label === name); if (!it || !it.submenu) return;
+  it.submenu.popup({ window: win, x: Math.round(+x) || 0, y: Math.round(+y) || 0 });
+});
+handle('app:site', () => { shell.openExternal('https://nesiam.com'); });
+handle('chrome:colors', (bg, fg) => {
+  const ok = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+  if (process.platform === 'win32' && win && ok(bg) && ok(fg)) { try { win.setTitleBarOverlay({ color: bg, symbolColor: fg, height: 28 }); } catch (e) { /* ignore */ } }
+});
 handle('panel', open => { panelOpen = !!open; layout(); pushState(); });
 handle('bookmark:toggle', () => { const t = act(); if (!t || !t.url) return; const i = store.data.bookmarks.findIndex(b => b.url === t.url); if (i >= 0) store.data.bookmarks.splice(i, 1); else store.data.bookmarks.push({ title: (t.title || t.url).slice(0, 80), url: t.url }); store.save(); pushState(); });
 handle('bookmark:remove', url => { store.data.bookmarks = store.data.bookmarks.filter(b => b.url !== url); store.save(); pushState(); });
@@ -1071,6 +1082,7 @@ function buildMenu() {
     { label: 'View', submenu: [{ label: 'Theme', submenu: [{ label: 'Theme panel\u2026', click: () => toUi('open-panel', 'theme') }, { type: 'separator' }, { label: 'Match my PC', click: () => setTheme({ mode: 'system' }) }, { label: 'Light', click: () => setTheme({ mode: 'light' }) }, { label: 'Dark', click: () => setTheme({ mode: 'dark' }) }, { type: 'separator' }, ...THEME_ACCENTS.map(([id, label]) => ({ label, click: () => setTheme({ accent: id }) }))] }, { type: 'separator' }, { label: 'Developer tools for this tab', accelerator: 'F12', click: go(t => t.wc.toggleDevTools()) }, { label: 'Full screen', accelerator: process.platform === 'darwin' ? 'Ctrl+Cmd+F' : 'F11', click: () => toggleFullscreen() }, { label: 'Zoom in', accelerator: ctrl + '+=', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() + .5)) }, { label: 'Zoom out', accelerator: ctrl + '+-', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() - .5)) }, { label: 'Reset zoom', accelerator: ctrl + '+0', click: go(t => t.wc.setZoomLevel(0)) }] }
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
+  if (win && process.platform === 'win32') win.setMenuBarVisibility(false);
 }
 
 /* Right-click menu for the toolbar: cut / copy / paste in text boxes, plus "Paste and go" in the address bar. */
@@ -1083,7 +1095,7 @@ function toolbarMenuTemplate(params) {
   return items;
 }
 function createWindow() {
-  win = new BrowserWindow({ width: 1280, height: 820, minWidth: 720, minHeight: 480, title: APP_NAME, backgroundColor: '#f2f5f8', show: !TEST || process.env.MTL_SHOW === '1', webPreferences: { preload: path.join(__dirname, 'preload-ui.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  win = new BrowserWindow({ width: 1280, height: 820, minWidth: 720, minHeight: 480, title: APP_NAME, backgroundColor: '#f2f5f8', ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#0d6a8c', symbolColor: '#ffffff', height: 28 } } : {}), show: !TEST || process.env.MTL_SHOW === '1', webPreferences: { preload: path.join(__dirname, 'preload-ui.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   win.loadFile(path.join(__dirname, 'ui', 'index.html')).catch(err => { startupLog('ui load failed: ' + err); dialog.showErrorBox('Silos Browser could not load its window', String(err)); });
   win.webContents.on('render-process-gone', (e, d) => startupLog('ui process gone: ' + d.reason));
   win.once('ready-to-show', () => { if (win && !win.isVisible()) win.show(); });
@@ -1108,7 +1120,7 @@ app.whenReady().then(widevineGate).then(() => {
   hist = new History(app.getPath('userData')); hist.prune(S().historyDays);
   feeds = new Feeds(app.getPath('userData'));
   if (S().threatFeeds && Date.now() - (feeds.d.updated || 0) > 12 * 3600e3 && !TEST) setTimeout(() => { feeds.update(fetchFeed).catch(() => {}); }, 4000);
-  applyDns(); buildMenu(); createWindow();
+  applyDns(); createWindow(); buildMenu();
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
   if (TEST) global.__silo = { newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };

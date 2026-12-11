@@ -24,6 +24,6 @@ const { _electron: electron } = require('playwright'); const http = require('htt
   chk('direct media download saved', d2 && d2.state === 'completed' && d2.path && fs.existsSync(d2.path), JSON.stringify(d2));
   await win.click('#pclose'); await win.click('#mediabtn'); await new Promise(r => setTimeout(r, 1500)); const txt = await win.textContent('#pbody'); chk('media panel shows video tools section', /Video tools/.test(txt) && /yt-dlp: ready/.test(txt), txt.slice(txt.indexOf('Video tools') - 20, txt.indexOf('Video tools') + 220));
   await win.evaluate(() => window.silo.on && 0); const tb = await win.evaluate(() => { const t = document.getElementById('toast'); t.textContent = 'x'; t.hidden = false; const r = t.getBoundingClientRect(); return r.top + r.height; });
-  chk('toast sits inside the toolbar area (not hidden behind the page)', tb < 118, String(tb));
+  chk('toast sits inside the toolbar area (not hidden behind the page)', tb < 146, String(tb));
   await app.close(); srv.close(); process.exit(fails ? 1 : 0);
 })().catch(e => { console.error('ERR', e); process.exit(2); });
