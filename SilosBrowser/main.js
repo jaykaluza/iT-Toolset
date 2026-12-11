@@ -361,14 +361,18 @@ async function resolvesToPrivate(ses, host) {
 }
 
 /* Theme: light, dark or follow the PC. nativeTheme drives prefers-color-scheme for the toolbar, the internal pages and websites alike. */
-const THEME_MODES = ['system', 'light', 'dark'], THEME_ACCENTS = [['lagoon', 'Lagoon'], ['cobalt', 'Cobalt'], ['orchid', 'Orchid'], ['clementine', 'Clementine'], ['pistachio', 'Pistachio'], ['raspberry', 'Raspberry'], ['eucalyptus', 'Eucalyptus'], ['slate', 'Slate'], ['midnight', 'Midnight'], ['garnet', 'Garnet'], ['frost', 'Frost']];
-function applyTheme() { const th = S().theme || {}; nativeTheme.themeSource = THEME_MODES.includes(th.mode) ? th.mode : 'system'; }
+const THEME_MODES = ['system', 'light', 'dark'], THEME_ACCENTS = [['lagoon', 'Lagoon'], ['cobalt', 'Cobalt'], ['orchid', 'Orchid'], ['clementine', 'Clementine'], ['pistachio', 'Pistachio'], ['raspberry', 'Raspberry'], ['eucalyptus', 'Eucalyptus'], ['slate', 'Slate'], ['midnight', 'Midnight'], ['garnet', 'Garnet'], ['frost', 'Frost'], ['original', 'Original']];
+function applyTheme() { const th = S().theme || {}; nativeTheme.themeSource = THEME_MODES.includes(th.mode) ? th.mode : 'system'; paintPages(); }
+/* The page area is white or dark to match the chosen mode (before a page paints and wherever it sets no color of its own). */
+function paintPages() { const bg = nativeTheme.shouldUseDarkColors ? '#14181f' : '#ffffff'; try { if (win && !win.isDestroyed()) win.setBackgroundColor(bg); if (typeof tabs !== 'undefined') tabs.forEach(t => { try { t.view.setBackgroundColor(bg); } catch (e) { /* ignore */ } }); } catch (e) { /* ignore */ } }
+nativeTheme.on('updated', () => paintPages());
+const EDGE = () => (((S().theme || {}).accent === 'original') ? 0 : 3);   // colored frame around the page
 /* One place that validates and stores a theme change; the settings panel and the View menu both use it. */
 function setTheme(p) {
   const s = S(); s.theme = Object.assign({ mode: 'system', accent: 'lagoon' }, s.theme);
   if (THEME_MODES.includes(p.mode)) s.theme.mode = p.mode;
   if (THEME_ACCENTS.some(a => a[0] === p.accent)) s.theme.accent = p.accent;
-  applyTheme(); store.save(); pushState();
+  applyTheme(); layout(); store.save(); pushState();
 }
 
 /* DRM edition only: protected video needs the media-key permissions, granted per site and off by default. */
@@ -504,6 +508,7 @@ function createTab(opts) {
   const ses = session.fromPartition(part); configure(ses);
   const view = new WebContentsView({ webPreferences: { partition: part, sandbox: true, preload: path.join(__dirname, 'guard-preload.js'), contextIsolation: true, nodeIntegration: false, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false, safeDialogs: true, spellcheck: true, devTools: true } });
   const wc = view.webContents;
+  try { view.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#14181f' : '#ffffff'); } catch (e) { /* ignore */ }
   const tab = { lastInput: 0, id, view, wc, ses, container, part, url: '', topHost: '', title: 'New tab', loading: false, traffic: new report.Traffic(), media: new Map(), blocked: { requests: 0, cookies: 0 }, denied: new Set(), httpOk: new Set(), allowRisk: new Set(), proxied: !!opts.proxied, upgradedFrom: '', special: '' };
   tabs.set(id, tab); byWc.set(wc.id, tab);
   if (tab.proxied) applyProxyTo(ses, tab);
@@ -626,7 +631,7 @@ let htmlFs = false, winWasFs = false;
 function toggleFullscreen() { if (win && !htmlFs) win.setFullScreen(!win.isFullScreen()); }
 function layout() {
   if (!win) return; const [w, h] = win.getContentSize(); const pw = panelOpen ? PANEL_W : 0;
-  tabs.forEach(t => t.view.setBounds(htmlFs && t.id === activeId ? { x: 0, y: 0, width: w, height: h } : { x: 0, y: UI_TOP, width: Math.max(100, w - pw), height: Math.max(100, h - UI_TOP) }));
+  tabs.forEach(t => t.view.setBounds(htmlFs && t.id === activeId ? { x: 0, y: 0, width: w, height: h } : { x: EDGE(), y: UI_TOP, width: Math.max(100, w - pw - 2 * EDGE()), height: Math.max(100, h - UI_TOP - EDGE()) }));
 }
 
 /* ---------- downloads ---------- */

@@ -36,14 +36,37 @@ const THEME_ACCENTS = [
   { id: 'slate', label: 'Slate', light: ['#4b5563', '#ffffff'], dark: ['#a9b4c4', '#14181f'] },
   { id: 'midnight', label: 'Midnight', light: ['#3730a3', '#ffffff'], dark: ['#9aa0ff', '#14123d'] },
   { id: 'garnet', label: 'Garnet', light: ['#9f1239', '#ffffff'], dark: ['#ff8a9f', '#3a0714'] },
+  { id: 'original', label: 'Original', light: ['#0d6a8c', '#ffffff'], dark: ['#4cb3d4', '#06222c'] },
   { id: 'frost', label: 'Frost', light: ['#4f7391', '#ffffff'], dark: ['#a9c8e0', '#0f2233'] }
 ];
 const darkMq = matchMedia('(prefers-color-scheme: dark)'); const isDark = () => darkMq.matches;
 function themeOf() { const t = (S && S.settings && S.settings.theme) || {}; return { mode: ['system', 'light', 'dark'].includes(t.mode) ? t.mode : 'system', accent: THEME_ACCENTS.some(a => a.id === t.accent) ? t.accent : 'lagoon' }; }
-function pushChrome() { const cs = getComputedStyle(document.documentElement), a = cs.getPropertyValue('--accent').trim(), k = cs.getPropertyValue('--accent-ink').trim(); if (a + k !== pushChrome.last) { pushChrome.last = a + k; call('chrome:colors', a, k); } }
-function applyTheme() { const a = THEME_ACCENTS.find(x => x.id === themeOf().accent); const c = isDark() ? a.dark : a.light; const r = document.documentElement.style; r.setProperty('--accent', c[0]); r.setProperty('--accent-ink', c[1]); pushChrome(); }
+function pushChrome() { const cs = getComputedStyle(document.documentElement), a = cs.getPropertyValue('--bar').trim(), k = cs.getPropertyValue('--bar-ink').trim(); if (a + k !== pushChrome.last) { pushChrome.last = a + k; call('chrome:colors', a, k); } }
+function applyTheme() { const a = THEME_ACCENTS.find(x => x.id === themeOf().accent); const c = isDark() ? a.dark : a.light; const r = document.documentElement.style; r.setProperty('--accent', c[0]); r.setProperty('--accent-ink', c[1]); const orig = a.id === 'original'; const O = { '--bar': 'var(--bg)', '--bar-ink': 'var(--ink)', '--tabbg': 'var(--tab)', '--chrome': 'var(--panel)', '--barhi': 'color-mix(in srgb,var(--ink) 12%,var(--bg))' }; for (const k in O) { if (orig) r.setProperty(k, O[k]); else r.removeProperty(k); } pushChrome(); }
 darkMq.addEventListener('change', () => { applyTheme(); if (S && S.panelOpen && panel === 'theme') drawPanel(); });
 
+/* Bookmarks that do not fit in the top row move into a dropdown behind a \u00bb button. */
+function closeBmMore() { const m = document.getElementById('bmmore'); if (m) m.remove(); }
+function fitBm() {
+  const bm = document.getElementById('bm'); if (!bm) return; closeBmMore();
+  const old = bm.querySelector('.more'); if (old) old.remove();
+  const links = [...bm.querySelectorAll('a')]; links.forEach(a => { a.style.display = ''; }); if (!links.length) return;
+  const room = bm.clientWidth; let cut = links.length;
+  for (let i = 0; i < links.length; i++) if (links[i].offsetLeft - bm.offsetLeft + links[i].offsetWidth > room) { cut = i; break; }
+  if (cut === links.length) return;
+  // leave space for the button, then hide whatever no longer fits
+  while (cut > 0 && links[cut - 1].offsetLeft - bm.offsetLeft + links[cut - 1].offsetWidth > room - 34) cut--;
+  const hidden = S.bookmarks.slice(cut); links.slice(cut).forEach(a => { a.style.display = 'none'; });
+  bm.append(h('button', { class: 'more', type: 'button', title: hidden.length + ' more bookmark' + (hidden.length === 1 ? '' : 's'), 'aria-label': 'More bookmarks', 'aria-haspopup': 'true', onclick: e => {
+    if (document.getElementById('bmmore')) return closeBmMore();
+    const r = e.currentTarget.getBoundingClientRect();
+    const m = h('div', { id: 'bmmore', role: 'menu' }, hidden.map(b => h('a', { role: 'menuitem', title: b.url, text: b.title || b.url, onclick: () => { closeBmMore(); call('nav:go', S.activeId, b.url); } })));
+    m.style.left = Math.max(4, Math.min(r.left, innerWidth - 344)) + 'px'; document.body.append(m);
+  } }, '\u00bb'));
+}
+addEventListener('resize', () => { if (typeof S !== 'undefined' && S) fitBm(); });
+document.addEventListener('mousedown', e => { if (!e.target.closest || (!e.target.closest('#bmmore') && !e.target.closest('#bm .more'))) closeBmMore(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeBmMore(); });
 function render() {
   if (!S) return;
   applyTheme();
@@ -68,6 +91,7 @@ function render() {
   const bm = $('#bm'); bm.textContent = '';
   if (!S.bookmarks.length) bm.append(h('span', { class: 'none', text: 'Bookmarks you add with ☆ appear here' }));
   for (const b of S.bookmarks) bm.append(h('a', { title: b.url, text: b.title || b.url, onclick: () => call('nav:go', S.activeId, b.url) }));
+  fitBm();
   const act = S.downloads.filter(d => d.state === 'progressing'), btn = $('#dlbtn');
   const known = act.filter(d => d.total > 0), avg = known.length ? Math.round(known.reduce((s, d) => s + dlPct(d), 0) / known.length) : 0;
   btn.classList.toggle('dl', act.length > 0); btn.classList.toggle('indet', act.length > 0 && !known.length); btn.style.setProperty('--p', String(avg));
@@ -225,14 +249,14 @@ let cirData = null, vaultData = null, vaultText = '';
 function loadCircles(f) { if (pressed && f !== true) return; Promise.all([call('guard:get'), call('vault:get')]).then(([g, v]) => { if (panel === 'circles') { const j = JSON.stringify([g, v]); if (j !== (cirData && cirData._j)) { g._j = j; cirData = g; vaultData = v; schedulePanel(); } } }); }
 const LABCOL = { public: '#7c8798', internal: '#2f6fed', confidential: '#f5a524', restricted: '#e5484d' };
 function drawCircles(body, title) {
-  title.textContent = 'Containers, labels & guard';
+  title.textContent = 'Containers & guard';
   if (!cirData) { body.append(h('div', { class: 'hint', text: 'Loading…' })); return; }
   const g = cirData, v = vaultData;
   body.append(h('div', { class: 'hint', text: 'Every tab is a sealed silo. Tabs in the same container share sign-ins and can pass things to each other through an encrypted vault. No page can add itself to a container: only you can, here. Anything that tries is logged below.' }));
   if (g.strict) body.append(h('div', { class: 'warn warn' }, 'Containers are off (strict mode). Microsoft 365 sign-in is still protected automatically.'), h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Allow containers', onclick: () => call('settings:set', { strictIsolation: false }).then(loadCircles) })));
-  body.append(h('div', { class: 'sh big', text: 'Containers and sensitivity labels' }));
-  for (const c of g.containers) body.append(h('div', { class: 'rescard' }, h('div', { class: 'row' }, h('span', { class: 'cdot', style: 'background:' + c.color }), h('b', { text: c.name }), h('span', { class: 'hint', text: c.tabs + (c.tabs === 1 ? ' tab' : ' tabs') })),
-    h('select', { class: 'field', 'aria-label': 'Label for ' + c.name, onchange: e => call('container:label', c.name, e.target.value).then(loadCircles) }, Object.entries(g.labels).map(([k, l]) => h('option', { value: k, selected: k === c.label, text: l.name }))), h('div', { class: 'hint', text: g.labels[c.label].rule })));
+  body.append(h('div', { class: 'sh big', text: 'Containers' }));
+  for (const c of g.containers) body.append(h('div', { class: 'rescard' }, h('div', { class: 'row' }, h('span', { class: 'cdot', style: 'background:' + c.color }), h('b', { text: c.name }), h('span', { class: 'hint', text: c.tabs + (c.tabs === 1 ? ' tab' : ' tabs') }))
+  ));
   body.append(h('div', { class: 'sh big', text: 'Which tab is in which container' }), h('div', { class: 'hint', text: 'Moving a tab reopens its page in the chosen container (a new session). Pick "Isolated" to seal it on its own.' }));
   for (const t of g.tabs) body.append(h('div', { class: 'item' }, h('div', { class: 'hrow' }, h('b', { text: (t.title || t.url || 'New tab').slice(0, 34) })), h('select', { class: 'field', 'aria-label': 'Container for ' + t.title, onchange: e => call('tab:join', t.id, e.target.value).then(() => setTimeout(loadCircles, 400)).catch(err => toast(String(err.message || err).replace(/^Error invoking.*Error: /, ''))) }, [h('option', { value: 'iso', selected: t.container === 'iso', text: 'Isolated (own silo)' }), ...g.containers.map(c => h('option', { value: c.name, selected: t.container === c.name, text: c.name }))])));
   body.append(h('div', { class: 'sh big', text: 'Encrypted vault' }));
@@ -536,8 +560,9 @@ function drawPanel() {
     body.append(
       h('div', { class: 'sec' }, h('h3', { text: 'Appearance' }), seg([['system', 'Match my PC'], ['light', 'Light'], ['dark', 'Dark']], th.mode, v => call('settings:set', { theme: { mode: v } }))),
       h('div', { class: 'sec' }, h('h3', { text: 'Color' }),
-        h('div', { class: 'swatches', role: 'group', 'aria-label': 'Accent color' }, THEME_ACCENTS.map(a => h('button', { type: 'button', class: 'swatch', title: a.label, 'aria-label': a.label, 'aria-pressed': String(a.id === th.accent), style: 'background:' + (isDark() ? a.dark[0] : a.light[0]), onclick: () => call('settings:set', { theme: { accent: a.id } }) }, a.id === th.accent ? '\u2713' : ''))),
-        h('div', { class: 'hint', text: 'Selected: ' + THEME_ACCENTS.find(a => a.id === th.accent).label + '. Colors the tab strip, buttons and highlights. Light and dark also apply to the new-tab page and to websites that follow your preference.' })));
+        h('div', { class: 'swatches', role: 'group', 'aria-label': 'Accent color' }, THEME_ACCENTS.filter(a => a.id !== 'original').map(a => h('button', { type: 'button', class: 'swatch', title: a.label, 'aria-label': a.label, 'aria-pressed': String(a.id === th.accent), style: 'background:' + (isDark() ? a.dark[0] : a.light[0]), onclick: () => call('settings:set', { theme: { accent: a.id } }) }, a.id === th.accent ? '\u2713' : ''))),
+        h('div', { class: 'hint', text: 'Selected: ' + THEME_ACCENTS.find(a => a.id === th.accent).label + '. Colors the top row, tab strip, toolbar, side panels and the frame around the page. Light and dark also set the page background, the new-tab page and websites that follow your preference.' }),
+        h('button', { type: 'button', class: 'btn', style: 'margin-top:10px', onclick: () => call('settings:set', { theme: { mode: 'system', accent: 'original' } }) }, 'Reset to original colors')));
   } else if (panel === 'settings') {
     title.textContent = 'Settings'; const s = S.settings;
     body.append(
