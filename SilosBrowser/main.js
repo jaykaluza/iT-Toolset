@@ -26,6 +26,13 @@ if (!app.commandLine.hasSwitch('user-data-dir')) { try { app.setPath('userData',
 function startupLog(line) { try { fs.appendFileSync(path.join(app.getPath('userData'), 'startup.log'), new Date().toISOString() + ' ' + line + '\n'); } catch (e) { /* ignore */ } }
 process.on('uncaughtException', err => { startupLog('uncaught: ' + (err && err.stack || err)); try { dialog.showErrorBox('Silos Browser hit an error', String(err && err.stack || err).slice(0, 1500) + '\n\nLog: ' + path.join(app.getPath('userData'), 'startup.log')); } catch (e) { /* ignore */ } });
 process.on('unhandledRejection', err => startupLog('rejection: ' + (err && err.stack || err)));
+/* Refuse to run with launch flags that open a debugging port or switch off browser safety checks (a tampered shortcut could add them).
+   Unpackaged runs (development, tests) are exempt because Playwright and the test harness need them. */
+const BAD_FLAGS = /^--(remote-debugging-|remote-allow-origins|inspect|debug|js-flags|load-extension|disable-web-security|ignore-certificate-errors|host-resolver-rules|unsafely-treat-insecure-origin-as-secure|allow-file-access-from-files|renderer-cmd-prefix|utility-cmd-prefix|gpu-launcher|browser-subprocess-path|disable-site-isolation-trials)/i;
+const badFlag = process.argv.slice(1).find(a => BAD_FLAGS.test(a));
+/* Only a purpose-built pentest variant (package.json "siloPentest": true, set by scripts/pentest/build-variants.ps1, never in a release) may keep them. */
+const PENTEST_BUILD = (() => { try { return require('./package.json').siloPentest === true; } catch (e) { return false; } })();
+if (app.isPackaged && badFlag && !PENTEST_BUILD) { startupLog('refused to start with ' + badFlag.split('=')[0]); process.exit(2); }
 if (process.argv.includes('--disable-gpu') || process.argv.includes('--safe-mode')) app.disableHardwareAcceleration();
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -34,7 +41,7 @@ if (!gotLock) {
 
 const UI_TOP = 118;            // height of tab strip + toolbar + bookmarks bar (see ui/ui.css)
 const PANEL_W = 380;           // width of the side panel when open
-const TEST = process.env.SILO_TEST === '1';
+const TEST = process.env.SILO_TEST === '1' && !app.isPackaged;   // test hooks never exist in an installed build
 
 let win = null, store = null;
 let seq = 0, activeId = 0, panelOpen = false;
@@ -338,6 +345,18 @@ function recordTraffic(d, extra) {
   tab.traffic.record(ev); if (hist && S().keepHistory) hist.record(ev);
 }
 
+/* A host name that looks public can still point at your own machine or network (DNS rebinding, or an attacker's name that resolves to 127.0.0.1).
+   Resolve it with the browser's own resolver (so the connection that follows reuses the same answer) and report whether any address is private. */
+const rebindCache = new Map();
+async function resolvesToPrivate(ses, host) {
+  const hit = rebindCache.get(host); if (hit && hit.exp > Date.now()) return hit.priv;
+  let priv = false;
+  try { const r = await ses.resolveHost(host); priv = (r.endpoints || []).some(e => policy.isPrivateHost(e.address)); } catch (e) { priv = false; /* cannot resolve: the load fails on its own */ }
+  if (rebindCache.size > 500) rebindCache.clear();
+  rebindCache.set(host, { priv, exp: Date.now() + 30e3 });
+  return priv;
+}
+
 function configure(ses) {
   try { ses.protocol.handle('silo-empty', req => { const ext = (new URL(req.url).pathname.split('.').pop()) || 'txt'; const e = EMPTY[ext] || EMPTY.txt; return new Response(e[1], { headers: { 'content-type': e[0], 'access-control-allow-origin': '*' } }); }); } catch (e) { /* already set */ }
   const key = ses.storagePath || ses; if (configured.has(key)) return; configured.add(key);
@@ -357,6 +376,7 @@ function configure(ses) {
     if (tab && (secrets.size || (tab.threat && tab.threat.verdict === 'danger')) && m365Request(d, tab, bodyTextOf(d))) return cb({ cancel: true });
     /* A page from the internet may not reach into your computer or local network. */
     if (tab && d.resourceType !== 'mainFrame' && policy.isPrivateHost(u.hostname) && !policy.isPrivateHost(topHostOf(d.webContentsId, d))) { tab.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'internet pages may not reach your own network'); return cb({ cancel: true }); }
+    const proceed = () => {
     if (S().httpsOnly && !(tab && tab.httpOk.has(u.hostname))) {
       const up = policy.upgradeUrl(d.url);
       if (up) { if (tab && d.resourceType === 'mainFrame') tab.upgradedFrom = d.url; return cb({ redirectURL: up }); }
@@ -368,6 +388,15 @@ function configure(ses) {
     const tracker = S().blockTrackers && d.resourceType !== 'mainFrame' && policy.hostMatches(u.hostname, policy.TRACKERS);
     if (blockedByUser || tracker) { if (tab) tab.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, blockedByUser ? 'site you blocked' : 'known tracker'); return cb({ cancel: true }); }
     cb({});
+    };
+    if (tab && d.resourceType !== 'mainFrame' && !require('net').isIP(u.hostname.replace(/^\[|\]$/g, '')) && !policy.isPrivateHost(topHostOf(d.webContentsId, d))) {
+      resolvesToPrivate(ses, u.hostname).then(priv => {
+        if (priv) { tab.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'internet pages may not reach your own network (this name points inside it)'); return cb({ cancel: true }); }
+        proceed();
+      });
+      return;
+    }
+    proceed();
   });
   ses.webRequest.onBeforeSendHeaders((d, cb) => {
     const h = Object.assign({}, d.requestHeaders); const tab = byWc.get(d.webContentsId);
