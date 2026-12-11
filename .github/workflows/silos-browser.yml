@@ -19,8 +19,11 @@ jobs:
       - run: npm test
       - name: Package all platforms
         run: |
-          npx electron-packager . "Silos Browser" --platform=win32,linux,darwin --arch=x64,arm64 --out=dist --overwrite --prune=true --ignore="^/(e2e|test|\.github|dist)"
+          npx electron-packager . "Silos Browser" --platform=win32,linux,darwin --arch=x64,arm64 --out=dist --overwrite --prune=true --ignore="^/(e2e|test|scripts|\.github|dist)"
           rm -rf "dist/Silos Browser-win32-arm64" "dist/Silos Browser-linux-arm64"
+          # Turn off RunAsNode / NODE_OPTIONS / --inspect and turn on cookie encryption + asar-only loading
+          # on the packaged binaries (darwin is left until it is tested on a real Mac).
+          node scripts/harden-fuses.js "dist/Silos Browser-win32-x64/Silos Browser.exe" "dist/Silos Browser-linux-x64/Silos Browser"
           mkdir -p out
           for d in dist/*/; do n=$(basename "$d"); (cd "$d" && zip -qry9 "$GITHUB_WORKSPACE/SilosBrowser/out/${n// /-}.zip" .); done
           (cd out && sha256sum *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)

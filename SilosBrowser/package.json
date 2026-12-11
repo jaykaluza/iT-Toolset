@@ -6,13 +6,15 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test test/unit.test.js",
-    "dist": "electron-packager . \"Silos Browser\" --out=dist --overwrite --prune=true --ignore=\"^/(e2e|test|dist)\"",
-    "dist:win": "electron-builder --win nsis portable --x64 --publish never"
+    "dist": "electron-packager . \"Silos Browser\" --out=dist --overwrite --prune=true --ignore=\"^/(e2e|test|scripts|dist)\"",
+    "dist:win": "electron-builder --win nsis portable --x64 --publish never",
+    "harden": "node scripts/harden-fuses.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "devDependencies": {
+    "@electron/fuses": "^1.8.0",
     "@electron/packager": "^20.3.1",
     "electron": "^45.6.1",
     "electron-builder": "^25.1.8",
@@ -57,6 +59,13 @@
     },
     "portable": {
       "artifactName": "Silos-Browser-Portable.exe"
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true
     }
   },
   "dependencies": {
