@@ -1,0 +1,50 @@
+# "Silos with DRM Enabled": Windows build on castLabs' Electron (ECS) so Widevine can be installed. Separate tag series, so the standard release is untouched.
+# Push a tag like browser-drm-v0.1.3. VMP signing (castLabs EVS) runs only when the repository secrets EVS_ACCOUNT_NAME and EVS_PASSWD exist.
+# Secrets live only in GitHub repository secrets. The EVS command and variable names below follow castLabs' docs and are untested here.
+name: silos-browser-drm-release
+on:
+  push:
+    tags: ['browser-drm-v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  ECS_TAG: 'v45.5.0+wvcus'
+  ECS_VERSION: '45.5.0'
+jobs:
+  windows-drm:
+    runs-on: windows-latest
+    defaults: { run: { working-directory: SilosBrowser } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install
+      - run: npm test
+      - name: Install castLabs Electron (ECS)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\ecs" | Out-Null
+          Set-Content "$env:RUNNER_TEMP\ecs\package.json" ('{"name":"ecs","version":"0.0.0","private":true,"devDependencies":{"electron":"github:castlabs/electron-releases#' + $env:ECS_TAG + '"}}')
+          Push-Location "$env:RUNNER_TEMP\ecs"; npm install --no-audit --no-fund; node node_modules\electron\install.js; Pop-Location
+          "ECS_DIST=$env:RUNNER_TEMP\ecs\node_modules\electron\dist" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
+      - name: Package (unpacked, fuses applied)
+        run: npx electron-builder --win dir --x64 --publish never --config electron-builder.drm.js --config.extraMetadata.siloEdition=drm
+      - name: VMP-sign with castLabs EVS (skipped without secrets)
+        shell: pwsh
+        env: { EVS_ACCOUNT_NAME: '${{ secrets.EVS_ACCOUNT_NAME }}', EVS_PASSWD: '${{ secrets.EVS_PASSWD }}' }
+        run: |
+          if (-not $env:EVS_ACCOUNT_NAME) { Write-Host '::warning::No EVS secrets: the build is NOT VMP-signed, so protected video on strict services may not play.'; exit 0 }
+          pip install --upgrade castlabs-evs
+          python -m castlabs_evs.vmp sign-pkg out\win-unpacked
+      - name: Installers from the signed folder
+        run: npx electron-builder --win nsis portable --x64 --publish never --prepackaged out\win-unpacked --config electron-builder.drm.js --config.extraMetadata.siloEdition=drm
+      - name: Checksums and upload
+        shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          $tag = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { 'manual-drm' }
+          Get-ChildItem out\Silos-DRM-*.exe | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Out-File -Encoding ascii out\SHA256SUMS-drm.txt
+          Get-Content out\SHA256SUMS-drm.txt
+          gh release view $tag *> $null; if ($LASTEXITCODE -ne 0) { gh release create $tag --title "Silos with DRM Enabled $tag" --notes "Windows only. Builds on castLabs Electron so Widevine can be installed. Check SHA256SUMS-drm.txt against your download. See nesiam.com/browser." }
+          gh release upload $tag out\Silos-DRM-Setup.exe out\Silos-DRM-Portable.exe out\SHA256SUMS-drm.txt --clobber
