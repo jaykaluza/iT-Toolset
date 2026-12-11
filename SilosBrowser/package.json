@@ -1,6 +1,6 @@
 {
   "name": "silo-browser",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Browser where every tab is an isolated silo",
   "main": "main.js",
   "scripts": {
@@ -17,7 +17,7 @@
     "@electron/fuses": "^1.8.0",
     "@electron/packager": "^20.3.1",
     "electron": "^45.6.1",
-    "electron-builder": "^25.1.8",
+    "electron-builder": "^26.18.0",
     "qrcode": "^1.5.4"
   },
   "productName": "Silos Browser",
