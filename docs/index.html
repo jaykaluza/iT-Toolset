@@ -537,22 +537,6 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
         </div>
       </div>
     </div>
-    <div class="tool" id="silosBrowserCard">
-      <div class="icon" aria-hidden="true">
-        <!-- a browser window split into sealed cells; outlines only, like the icons above -->
-        <svg width="34" height="34" viewBox="0 0 32 32" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="4" y="6" width="24" height="20" rx="3"/>
-          <path d="M4 12h24M13 12v14"/></svg>
-      </div>
-      <div class="info">
-        <h3>Silos Browser</h3>
-        <div class="muted">A web browser where every tab is a sealed silo. See what each site sends, get plain-language warnings about fake logins and risky links, and keep work sign-ins in separate containers.</div>
-        <div class="meta">Windows, Mac, Linux · unsigned, check the SHA-256</div>
-      </div>
-      <div class="tool-actions">
-        <a class="run" href="/browser/" style="display:inline-block;width:auto;padding:7px 12px;text-align:center;text-decoration:none;box-sizing:border-box">DOWNLOAD</a>
-      </div>
-    </div>
     <div class="tool">
       <div class="icon" aria-hidden="true">
         <!-- a directory tree with traffic arrows; outlines only, like the icons above -->
@@ -597,6 +581,22 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
         </div>
       </div>
     </div>
+    <div class="tool" id="silosBrowserCard" style="--c:#5f6368">
+      <div class="icon" aria-hidden="true">
+        <!-- a browser window split into sealed cells; outlines only, like the icons above -->
+        <svg width="34" height="34" viewBox="0 0 32 32" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="6" width="24" height="20" rx="3"/>
+          <path d="M4 12h24M13 12v14"/></svg>
+      </div>
+      <div class="info">
+        <h3>My Silos Browser</h3>
+        <div class="muted">A web browser where every tab is a sealed silo. See what each site sends and get plain-language warnings about fake logins. <a href="/browser/" id="silosMore" style="font-weight:700;color:inherit">More</a></div>
+        <div class="meta">Windows, Mac, Linux · unsigned, check the SHA-256</div>
+      </div>
+      <div class="tool-actions">
+        <a class="run" href="/browser/" style="display:inline-block;width:auto;padding:7px 12px;text-align:center;text-decoration:none;box-sizing:border-box">DOWNLOAD</a>
+      </div>
+    </div>
     </div>
     <p class="none hidden" id="noMatch">No app matches your search.</p>
     </div>
@@ -624,10 +624,13 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
       <figure class="card" style="--i:8" data-i="8"><button type="button" class="wb" data-app="My Active Directory Traffic" data-view="Overview" data-note="Domain controllers, DNS servers and the protocols that need attention (made-up demo domain)" data-src="shots/adtraffic-overview.png" aria-label="My Active Directory Traffic: Overview"><img src="shots/adtraffic-overview.png" alt="My Active Directory Traffic, Overview: Domain controllers, DNS servers and the protocols that need attention (made-up demo domain)" decoding="async"></button><span class="tag">My Active Directory Traffic · Overview</span></figure>
       <figure class="card" style="--i:9" data-i="9"><button type="button" class="wb" data-app="My DHCP" data-view="Live capture" data-note="Who is asking for an address and which server answers (made-up demo data)" data-src="shots/dhcp-capture.png" aria-label="My DHCP: Live capture"><img src="shots/dhcp-capture.png" alt="My DHCP, Live capture: Who is asking for an address and which server answers (made-up demo data)" decoding="async"></button><span class="tag">My DHCP · Live capture</span></figure>
       <figure class="card" style="--i:10" data-i="10"><button type="button" class="wb" data-app="My Connections" data-view="Blocked" data-note="Apps and addresses you blocked, and the attempts the firewall stopped (made-up demo data)" data-src="shots/connections-blocked.png" aria-label="My Connections: Blocked"><img src="shots/connections-blocked.png" alt="My Connections, Blocked: Apps and addresses you blocked, and the attempts the firewall stopped (made-up demo data)" decoding="async"></button><span class="tag">My Connections · Blocked</span></figure>
+      <figure class="card" style="--i:11" data-i="11"><button type="button" class="wb" data-app="Silos Browser" data-view="Fake sign-in caught" data-note="A fake Microsoft sign-in page flagged in plain language (made-up demo page)" data-src="shots/silos-fake-login-warning.jpg" aria-label="Silos Browser: Fake sign-in caught"><img src="shots/silos-fake-login-warning.jpg" alt="Silos Browser, Fake sign-in caught: A fake Microsoft sign-in page flagged in plain language (made-up demo page)" decoding="async"></button><span class="tag">Silos Browser · Fake sign-in caught</span></figure>
+      <figure class="card" style="--i:12" data-i="12"><button type="button" class="wb" data-app="Silos Browser" data-view="Privacy report" data-note="Every site a page sent data to, with Block and Redirect (made-up demo page)" data-src="shots/silos-privacy-report.jpg" aria-label="Silos Browser: Privacy report"><img src="shots/silos-privacy-report.jpg" alt="Silos Browser, Privacy report: Every site a page sent data to, with Block and Redirect (made-up demo page)" decoding="async"></button><span class="tag">Silos Browser · Privacy report</span></figure>
+      <figure class="card" style="--i:13" data-i="13"><button type="button" class="wb" data-app="Silos Browser" data-view="Speed dial" data-note="Pinned and most visited sites on the new tab page (made-up demo sites)" data-src="shots/silos-speed-dial.jpg" aria-label="Silos Browser: Speed dial"><img src="shots/silos-speed-dial.jpg" alt="Silos Browser, Speed dial: Pinned and most visited sites on the new tab page (made-up demo sites)" decoding="async"></button><span class="tag">Silos Browser · Speed dial</span></figure>
   </div>
   <button type="button" class="nav prev" id="prev" aria-label="Previous screenshot">&#8249;</button>
   <button type="button" class="nav next" id="next" aria-label="Next screenshot">&#8250;</button>
-  <div class="dots" id="dots"><button type="button" data-d="0" aria-label="Screenshot 1"></button><button type="button" data-d="1" aria-label="Screenshot 2"></button><button type="button" data-d="2" aria-label="Screenshot 3"></button><button type="button" data-d="3" aria-label="Screenshot 4"></button><button type="button" data-d="4" aria-label="Screenshot 5"></button><button type="button" data-d="5" aria-label="Screenshot 6"></button><button type="button" data-d="6" aria-label="Screenshot 7"></button><button type="button" data-d="7" aria-label="Screenshot 8"></button><button type="button" data-d="8" aria-label="Screenshot 9"></button><button type="button" data-d="9" aria-label="Screenshot 10"></button><button type="button" data-d="10" aria-label="Screenshot 11"></button></div>
+  <div class="dots" id="dots"><button type="button" data-d="0" aria-label="Screenshot 1"></button><button type="button" data-d="1" aria-label="Screenshot 2"></button><button type="button" data-d="2" aria-label="Screenshot 3"></button><button type="button" data-d="3" aria-label="Screenshot 4"></button><button type="button" data-d="4" aria-label="Screenshot 5"></button><button type="button" data-d="5" aria-label="Screenshot 6"></button><button type="button" data-d="6" aria-label="Screenshot 7"></button><button type="button" data-d="7" aria-label="Screenshot 8"></button><button type="button" data-d="8" aria-label="Screenshot 9"></button><button type="button" data-d="9" aria-label="Screenshot 10"></button><button type="button" data-d="10" aria-label="Screenshot 11"></button><button type="button" data-d="11" aria-label="Screenshot 12"></button><button type="button" data-d="12" aria-label="Screenshot 13"></button><button type="button" data-d="13" aria-label="Screenshot 14"></button></div>
 </div>
 
 <dialog id="zoom" aria-label="Enlarged screenshot">
@@ -737,14 +740,15 @@ const SPOTLIGHTS = [
   [2, 'My Network: your network in 3D', 'Finds every device around you and shows the traffic moving between them. Hover a connection to see what it is and whether it looks risky.'],
   [3, 'My Disk: every drive, how full and how healthy', 'Shows what is on each disk and how healthy it is. Resize a drive, check it for errors, ransomware and viruses, or repair Windows.'],
   [4, 'My Active Directory Traffic: every call to your domain', 'Shows each call this PC makes to domain controllers and DNS, plus every other protocol and broadcast. Unsafe ones are marked, with how to fix them and what may break.'],
-  [5, 'My DHCP: who hands out your addresses?', 'Shows your DHCP servers, the addresses they offer and every DHCP message on the network. Unknown servers are flagged, and you can renew this PC’s address.']
+  [5, 'My DHCP: who hands out your addresses?', 'Shows your DHCP servers, the addresses they offer and every DHCP message on the network. Unknown servers are flagged, and you can renew this PC’s address.'],
+  [6, 'My Silos Browser: every tab sealed', 'A browser that keeps each tab in its own sealed silo, shows every site a page sends data to, and warns you in plain words about fake sign-in pages. Free for Windows, Mac and Linux.']
 ];
 function spotlight() {
   let i = 0;
   try { i = (+localStorage.getItem('spotlight-next') || 0) % SPOTLIGHTS.length; localStorage.setItem('spotlight-next', i + 1); } catch (e) { i = Math.floor(Math.random() * SPOTLIGHTS.length); }
-  const [n, title, text] = SPOTLIGHTS[i], t = TOOLS[n];
+  const [n, title, text] = SPOTLIGHTS[i], t = TOOLS[n] || {exe: 'Silos Browser', name: 'My Silos Browser', browser: true};
   $('#spotTitle').textContent = title;
-  $('#spotWhere').textContent = `${t.exe} · Windows`;
+  $('#spotWhere').textContent = t.browser ? 'Silos Browser · Windows, Mac, Linux' : `${t.exe} · Windows`;
   $('#spotText').textContent = text;
   $('#spotLink').dataset.jump = n;
   $('#spotLink').textContent = `Go to ${t.name}`;
@@ -938,7 +942,7 @@ $('#logoHome').addEventListener('click', e => { e.preventDefault(); location.rel
 // The apps page: each card gets a line naming its file, the sidebar one dropdown per type of app listing the apps of that type
 // (click one to jump to its card), and the search box filters them.
 // The types, in sidebar order, and each app's types (an app can have several). A new type or app: add it here.
-const TYPES = ['Security', 'Hardware', 'Active Directory', 'Azure + O365', 'Linux', 'Virtualization'];
+const TYPES = ['Security', 'Hardware', 'Active Directory', 'Azure + O365', 'Linux', 'Virtualization', 'Utility'];
 const APP_TYPES = {
   'My Connections': ['Security'],
   'My Security': ['Security'],
@@ -947,6 +951,9 @@ const APP_TYPES = {
   'My Active Directory Traffic': ['Active Directory', 'Security'],
   'My DHCP': ['Active Directory', 'Security']
 };
+// apps that are downloads rather than run-in-place tools: they get a card and a type, but no RUN button
+const EXTRAS = [{name: 'My Silos Browser', row: $('#silosBrowserCard'), types: ['Utility'], jumps: []}];
+const ALL = TOOLS.concat(EXTRAS);
 const jumpTo = t => {
   t.row.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth', block: 'start'});
   t.row.classList.remove('flash'); void t.row.offsetWidth; t.row.classList.add('flash');
@@ -959,7 +966,7 @@ for (const t of TOOLS) {
   t.jumps = [];
 }
 for (const type of TYPES) {
-  const apps = TOOLS.filter(t => t.types.includes(type));
+  const apps = ALL.filter(t => t.types.includes(type));
   const box = document.createElement('details'), head = document.createElement('summary'), list = document.createElement('div');
   box.className = 'cat'; list.className = 'cat-list';
   head.innerHTML = '<span></span><span class="n"></span>';
@@ -975,19 +982,20 @@ for (const type of TYPES) {
   box.append(head, list);
   $('#jumps').append(box);
 }
-document.addEventListener('click', e => { const a = e.target.closest('[data-jump]'); if (a) { e.preventDefault(); jumpTo(TOOLS[+a.dataset.jump]); } });
+document.addEventListener('click', e => { const a = e.target.closest('[data-jump]'); if (a) { e.preventDefault(); jumpTo(ALL[+a.dataset.jump]); } });
 const filterApps = () => {
   const q = $('#appSearch').value.trim().toLowerCase();
   let shown = 0;
-  for (const t of TOOLS) {
+  for (const t of ALL) {
     const hit = !q || t.row.querySelector('.info').textContent.toLowerCase().includes(q);
     t.row.classList.toggle('hidden', !hit); for (const b of t.jumps) b.classList.toggle('hidden', !hit);
     if (hit) shown++;
   }
-  $('#count').innerHTML = shown === TOOLS.length ? `Displaying <b>${shown}</b> apps` : `Displaying <b>${shown}</b> ${shown === 1 ? 'app' : 'apps'} out of <b>${TOOLS.length}</b>`;
+  $('#count').innerHTML = shown === ALL.length ? `Displaying <b>${shown}</b> apps` : `Displaying <b>${shown}</b> ${shown === 1 ? 'app' : 'apps'} out of <b>${ALL.length}</b>`;
   $('#noMatch').classList.toggle('hidden', shown > 0);
 };
 $('#appSearch').addEventListener('input', filterApps);
+filterApps();
 $('#appReset').onclick = () => { $('#appSearch').value = ''; filterApps(); document.querySelectorAll('#jumps .cat[open]').forEach(d => d.open = false); };   // clears the search and closes the type dropdowns
 // the page colour, Blue or Red, remembered in this browser
 const setColour = c => {
@@ -1008,7 +1016,7 @@ if ('IntersectionObserver' in window) {
       setTimeout(() => { e.target.style.transitionDelay = ''; }, 1500);   // so RUN and hover don't wait later
     }
   }, {rootMargin: '0px 0px -8% 0px'});
-  for (const t of TOOLS) seen.observe(t.row);
+  for (const t of ALL) seen.observe(t.row);
 }
 
 const closeMenus = () => document.querySelectorAll('.more-menu').forEach(m => { m.classList.add('hidden'); m.previousElementSibling.setAttribute('aria-expanded', 'false'); });
