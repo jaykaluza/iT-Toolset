@@ -8,6 +8,8 @@ A simple desktop browser (Electron) where every tab is its own sealed silo.
     npm test           # unit tests
     NODE_PATH=$(npm root -g) xvfb-run -a node e2e/smoke.js   # end-to-end (needs playwright)
 
+Security testing: see [PENTEST.md](PENTEST.md) for the attack tools, the procedure and the findings log.
+
 ## What it does
 - **Isolation (your choice in Settings):** *Strict* (default) makes every tab sealed, with no sharing at all. *Allow containers* adds optional Work/Personal containers that keep sign-ins. Details: each new tab is *Isolated* (in-memory storage, erased when the tab closes). Optional named containers (Work, Personal, your own) share sign-ins only among tabs you open in them. A hostile tab cannot read the cookies, storage or tokens of another tab, e.g. your Office 365 tab in Work.
 - **Walled off from your machine and network:** a page from the internet cannot make requests to your computer (localhost) or local network (192.168.x, 10.x, router, printers, cloud-metadata addresses). Popups open as their own new silo. Clipboard reading, USB/serial/Bluetooth and similar device access are denied.
