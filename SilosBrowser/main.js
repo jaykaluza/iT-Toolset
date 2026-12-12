@@ -567,7 +567,10 @@ function wireTab(tab) {
     if (p.mediaType === 'video' || p.mediaType === 'audio') items.push({ label: 'Download this ' + p.mediaType, click: () => { tab.ses.downloadURL(p.srcURL); } }, { type: 'separator' });
     if (p.selectionText) items.push({ role: 'copy' });
     if (p.isEditable) items.push({ role: 'paste' });
-    items.push({ label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }, { label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
+    const zl = wc.getZoomLevel(), zp = Math.round(Math.pow(1.2, zl) * 100);
+    items.push({ label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }, { type: 'separator' },
+      { label: 'Zoom in', click: () => wc.setZoomLevel(Math.min(5, wc.getZoomLevel() + .5)) }, { label: 'Zoom out', click: () => wc.setZoomLevel(Math.max(-5, wc.getZoomLevel() - .5)) }, { label: 'Reset zoom (' + zp + '%)', enabled: zl !== 0, click: () => wc.setZoomLevel(0) },
+      { type: 'separator' }, { label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
     Menu.buildFromTemplate(items).popup({ window: win });
   });
 }
