@@ -11,6 +11,7 @@ const { History } = require('./src/history');
 const inspect = require('./src/inspect');
 require('electron').protocol.registerSchemesAsPrivileged([{ scheme: 'silo-empty', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, bypassCSP: true } }]);
 const siteinfo = require('./src/siteinfo'), circles = require('./src/circles'), certsLib = require('./src/certs'), m365 = require('./src/m365');
+const providers = require('./src/trusted');
 const phish = require('./src/phish'), qr = require('./src/qr'), imginfo = require('./src/imginfo'), emailc = require('./src/emailcheck'), { Feeds } = require('./src/feeds');
 let feeds = null; const scanResults = []; let resSeq = 0;
 const insp = new inspect.Inspector(300);
@@ -42,7 +43,7 @@ if (!gotLock) {
   app.whenReady().then(() => { dialog.showMessageBoxSync({ type: 'info', title: APP_NAME, message: 'Silos Browser is already running.', detail: 'Look for it in the taskbar or Task Manager. If no window is visible, end the "Silos Browser" process in Task Manager and open it again.' }); app.exit(0); });
 }
 
-const UI_TOP = 114;            // height of title row (with the bookmarks) + tab strip + toolbar (see ui/ui.css)
+const UI_TOP = 105;            // height of title row (with the bookmarks) + tab strip + toolbar (see ui/ui.css)
 const PANEL_W = 380;           // width of the side panel when open
 const TEST = process.env.SILO_TEST === '1' && !app.isPackaged;   // test hooks never exist in an installed build
 if (TEST && process.env.SILO_DOWNLOADS) app.setPath('downloads', process.env.SILO_DOWNLOADS);   // tests save into a scratch folder
@@ -110,7 +111,7 @@ async function fillMissingIcons(origins) {
   } catch (e) { /* offline or proxy trouble: letter tiles stay */ } finally { iconFillBusy = false; }
 }
 function speedDialTiles() {
-  const pins = (store.data.pins || []).map(p => ({ url: p.url, title: p.title, pinned: true }));
+  const pins = (store.data.pins || []).map(p => ({ url: p.url, title: cleanTitle(p.title, p.url), pinned: true }));
   const seen = new Set(pins.map(p => originOf(p.url))); const hidden = store.data.hiddenTiles || [];
   const rest = (S().speedDialVisited === true && hist && S().keepHistory ? hist.mostVisited(60, [...seen, ...hidden]) : []);
   return pins.concat(rest).slice(0, 120);   // only the sites you pinned (always kept); most visited sites are added only if the user switches that on. The page shows what fits and hides the rest behind a button
@@ -368,14 +369,29 @@ function hideAds(tab) {
 }
 /* ---- containers, labels, vault, guard, Microsoft 365 protection ---- */
 const vault = new circles.Vault(); const tokens = []; const secrets = new Map(); const guardLog = []; const m365log = []; let guardSeen = 0, tokSeq = 0, logSeq = 0;
-const M365C = 'Microsoft 365';
+const M365C = 'Microsoft 365', GOOGLEC = 'Google';
 const labelOf = name => { const c = store.data.containers.find(x => x.name === name); return circles.labelOf(c && c.label); };
 const cookieModeFor = tab => (tab && tab.container !== 'iso' && labelOf(tab.container) === 'restricted' && S().cookieMode === 'all') ? 'third-party' : S().cookieMode;
 function noteGuard(tab, kind, detail, extra) {
   const now = Date.now(); if (guardLog.some(g => g.tabId === tab.id && g.kind === kind && g.detail === String(detail || '').slice(0, 160) && now - g.t < 5000)) return null;
   const e = Object.assign({ id: ++logSeq, t: now, tabId: tab.id, host: tab.topHost || policy.hostOf(tab.url) || '', container: tab.container, kind, detail: String(detail || '').slice(0, 160), text: circles.GUARD_TEXT[kind] || kind }, extra || {});
-  guardLog.unshift(e); if (guardLog.length > 100) guardLog.pop(); pushState(); return e;
+  if (CROSS_TAB.has(kind)) {   // what the Containers & guard panel shows for it
+    const blockedKind = kind === 'popup' || kind === 'popup-restricted';
+    e.status = blockedKind ? 'blocked' : kind === 'popup-trusted' ? 'trusted' : 'contained'; e.risk = circles.CROSS_RISK[kind] || '';
+    e.tabTitle = (tab.title && tab.title !== 'New tab' ? tab.title : e.host) || 'A tab'; e.containerName = tab.container === 'iso' ? 'Isolated' : tab.container;
+    e.target = extra && extra.url ? policy.hostOf(extra.url) : '';
+    e.what = kind === 'popup-trusted' ? 'open ' + (e.target || 'a new tab') + ' in a new tab, without a click' : blockedKind ? (e.target && e.target !== e.host ? 'open ' + e.target + ' in a new tab' : 'open a new tab') + ', without a click' : 'reach other tabs of ' + (e.host || 'its site') + ' in this container';
+  }
+  guardLog.unshift(e); if (guardLog.length > 100) guardLog.pop(); pushState();
+  /* A page that tried to open a tab by itself and was stopped: the tab shakes and says so. Harmless same-site channels (BroadcastChannel, SharedWorker, which sites like Microsoft sign-in use all the time) are only listed in Containers & guard, with no alert. */
+  if (e.status === 'blocked' && now - (tab.lastShake || 0) > 3000) {
+    tab.lastShake = now;
+    toUi('tab-shake', { id: tab.id, gid: e.id, kind, host: e.host, canOpen: !!(extra && extra.canOpen), status: e.status, what: e.what });
+  }
+  return e;
 }
+// (window.open is left out: when it is blocked the popup rule reports it, with the address, right after)
+const CROSS_TAB = new Set(['popup', 'popup-restricted', 'popup-trusted', 'broadcast', 'sharedworker']);
 function noteM365(tab, kind, level, text, detail, open) {
   const e = { id: ++logSeq, t: Date.now(), tabId: tab ? tab.id : 0, host: tab ? (tab.topHost || policy.hostOf(tab.url)) : '', kind, level, text, detail: detail || {} };
   m365log.unshift(e); if (m365log.length > 80) m365log.pop(); if (tab) tab.m365 = true; pushState();
@@ -427,11 +443,17 @@ function m365Nav(tab, url) {
   if (m365.deviceCodeUrl(url)) noteM365(tab, 'device-code', 'warn', 'This is the Microsoft "enter a code" page. Attackers send people a code and ask them to type it here; that signs the attacker in as you. Only continue if YOU started a sign-in on a device you control.', {}, true);
 }
 function m365Protect(tab, url, e) {
-  if (!S().protectM365 || tab.container === M365C || !m365.isEntryUrl(url)) return false;
-  if (!store.data.containers.some(c => c.name === M365C)) { store.data.containers.push({ name: M365C, color: '#d83b01', label: 'confidential' }); store.save(); }
-  if (e) e.preventDefault(); const old = tab; const nt = createTab({ url, container: M365C, force: true, proxied: old.proxied });
-  noteM365(nt, 'protected', 'info', 'Microsoft sign-in detected. This tab was moved into the "' + M365C + '" container (label: ' + circles.LABELS[labelOf(M365C)].name + ') before you signed in, so your tokens are kept apart from every other tab.', {});
-  if (old.special === 'newtab' || !old.url) setTimeout(() => { if (tabs.has(old.id)) closeTab(old.id); }, 0); return true;
+  /* Microsoft 365 and Google sign-ins are moved, before the sign-in starts, into a container of their own ("Microsoft 365", "Google"). */
+  const ms = m365.isEntryUrl(url), goog = !ms && providers.isGoogleEntryUrl(url);
+  const dest = ms ? M365C : goog ? GOOGLEC : '';
+  if (!dest || tab.container === dest || (ms && !S().protectM365) || (goog && S().protectGoogle === false)) return false;
+  if (!store.data.containers.some(c => c.name === dest)) { store.data.containers.push({ name: dest, color: ms ? '#d83b01' : '#1a73e8', label: 'confidential' }); store.save(); }
+  if (e) e.preventDefault(); const old = tab; const nt = createTab({ url, container: dest, force: true, proxied: old.proxied });
+  if (ms) noteM365(nt, 'protected', 'info', 'Microsoft sign-in detected. This tab was moved into the "' + M365C + '" container (label: ' + circles.LABELS[labelOf(M365C)].name + ') before you signed in, so your tokens are kept apart from every other tab.', {});
+  else toUi('toast', 'Google sign-in detected. Opened in its own "' + GOOGLEC + '" container, apart from your other tabs.');
+  /* The tab you typed the address into has shown nothing yet (a new tab, or one that never reached a web page): close it so no blank tab is left behind. A tab that already shows a site stays, so Back still works. */
+  const shownNothing = old.special === 'newtab' || !old.url || !/^https?:/i.test(old.wc.getURL() || '');
+  if (shownNothing) setTimeout(() => { if (tabs.has(old.id)) closeTab(old.id); }, 0); return true;
 }
 /* Per-host rules from the privacy report. Apply to everything a page loads, never to the page you navigate to yourself. */
 const NEUTRAL = { image: 'silo-empty://x/e.gif', script: 'silo-empty://x/e.js', stylesheet: 'silo-empty://x/e.css', subFrame: 'silo-empty://x/e.html', xhr: 'silo-empty://x/e.txt', ping: 'silo-empty://x/e.txt', other: 'silo-empty://x/e.txt' };
@@ -494,7 +516,7 @@ async function resolvesToPrivate(ses, host) {
 }
 
 /* Theme: light, dark or follow the PC. nativeTheme drives prefers-color-scheme for the toolbar, the internal pages and websites alike. */
-const THEME_MODES = ['system', 'light', 'dark'], THEME_ACCENTS = [['lagoon', 'Lagoon'], ['cobalt', 'Cobalt'], ['orchid', 'Orchid'], ['clementine', 'Clementine'], ['pistachio', 'Pistachio'], ['raspberry', 'Raspberry'], ['eucalyptus', 'Eucalyptus'], ['slate', 'Slate'], ['midnight', 'Midnight'], ['garnet', 'Garnet'], ['frost', 'Frost'], ['original', 'Original']];
+const THEME_MODES = ['system', 'light', 'dark'], THEME_ACCENTS = [['lagoon', 'Lagoon'], ['cobalt', 'Cobalt'], ['orchid', 'Orchid'], ['clementine', 'Clementine'], ['pistachio', 'Pistachio'], ['raspberry', 'Raspberry'], ['eucalyptus', 'Eucalyptus'], ['slate', 'Slate'], ['midnight', 'Midnight'], ['garnet', 'Garnet'], ['frost', 'Frost'], ['lemon', 'Lemon'], ['brightblue', 'Bright blue'], ['vividgreen', 'Vivid green'], ['original', 'Original']];
 function applyTheme() { const th = S().theme || {}; nativeTheme.themeSource = THEME_MODES.includes(th.mode) ? th.mode : 'system'; paintPages(); }
 /* The page area is white or dark to match the chosen mode (before a page paints and wherever it sets no color of its own). */
 function paintPages() { const bg = nativeTheme.shouldUseDarkColors ? '#14181f' : '#ffffff'; try { if (win && !win.isDestroyed()) win.setBackgroundColor(bg); if (typeof tabs !== 'undefined') tabs.forEach(t => { try { t.view.setBackgroundColor(bg); } catch (e) { /* ignore */ } }); } catch (e) { /* ignore */ } }
@@ -636,8 +658,9 @@ function containerInfo(name) { if (name === 'iso') return { label: 'Isolated', c
 
 function createTab(opts) {
   opts = opts || {};
-  const id = ++seq; const container = (!store.data.settings.strictIsolation || opts.force) && opts.container && (opts.container === 'iso' || store.data.containers.some(c => c.name === opts.container)) ? opts.container : 'iso';
-  const part = container === 'iso' ? 'silo-iso-' + id + '-' + Date.now() : 'persist:silo-c-' + slug(container);
+  const id = ++seq; const container = opts.container && (opts.container === 'iso' || store.data.containers.some(c => c.name === opts.container)) ? opts.container : 'iso';
+  const cobj = container === 'iso' ? null : store.data.containers.find(c => c.name === container);
+  const part = container === 'iso' ? 'silo-iso-' + id + '-' + Date.now() : 'persist:silo-c-' + slug(cobj && cobj.pslug || container);   // pslug keeps a renamed container's saved sign-ins
   const ses = session.fromPartition(part); configure(ses);
   const view = new WebContentsView({ webPreferences: { partition: part, sandbox: true, preload: path.join(__dirname, 'guard-preload.js'), contextIsolation: true, nodeIntegration: false, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false, safeDialogs: true, spellcheck: true, devTools: true } });
   const wc = view.webContents;
@@ -653,14 +676,16 @@ function createTab(opts) {
   return tab;
 }
 
+/* A page with no title of its own (a plain-text page, a bare file) is named after its site, never left with the previous page's title or the default "New tab". */
+const cleanTitle = (title, url) => { const t = String(title || '').trim(), bare = String(url || '').replace(/^https?:\/\//i, ''); return t && t !== 'New tab' && t !== url && t !== bare && t !== bare.replace(/\/$/, '') ? t : (policy.hostOf(url) || String(url || '')).replace(/^www\./, '') || 'New tab'; };
 function wireTab(tab) {
   const wc = tab.wc;
-  const upd = () => { tab.title = wc.getTitle() || tab.title; if (hist && S().keepHistory && /^https?:/i.test(tab.url)) hist.setTitle(tab.url, tab.title); pushState(); };
+  const upd = () => { tab.title = /^https?:/i.test(tab.url || '') ? cleanTitle(wc.getTitle(), tab.url) : (wc.getTitle() || tab.title); if (hist && S().keepHistory && /^https?:/i.test(tab.url)) hist.setTitle(tab.url, tab.title); pushState(); };
   wc.on('page-title-updated', upd);
   wc.on('did-start-loading', () => { tab.loading = true; pushState(); });
   wc.on('did-stop-loading', () => { tab.loading = false; pushState(); });
   wc.on('did-start-navigation', (e, url, isInPlace, isMain) => { if (isMain && !isInPlace && !String(url).startsWith('data:')) { tab.traffic = new report.Traffic(); tab.blocked = { requests: 0, cookies: 0 }; } });
-  wc.on('did-navigate', (e, url) => { if (!url.startsWith('data:')) { tab.special = ''; tab.url = url; tab.topHost = policy.hostOf(url); tab.media.clear(); tab.blocked = { requests: 0, cookies: 0 }; if (hist && S().keepHistory && /^https?:/i.test(url)) hist.addPage({ url, title: wc.getTitle() }); } pushState(); });
+  wc.on('did-navigate', (e, url) => { if (!url.startsWith('data:')) { tab.special = ''; tab.url = url; if (/^https?:/i.test(url)) tab.title = cleanTitle(wc.getTitle(), url); tab.topHost = policy.hostOf(url); tab.media.clear(); tab.blocked = { requests: 0, cookies: 0 }; if (hist && S().keepHistory && /^https?:/i.test(url)) hist.addPage({ url, title: wc.getTitle() }); } pushState(); });
   wc.on('did-navigate-in-page', (e, url, isMain) => { if (isMain && !url.startsWith('data:')) { tab.url = url; if (hist && S().keepHistory && /^https?:/i.test(url)) hist.addPage({ url, title: wc.getTitle() }); pushState(); } });
   /* full screen requested by a page (video player button) */
   wc.on('enter-html-full-screen', () => { if (tab.id !== activeId || !win) return; htmlFs = true; winWasFs = win.isFullScreen(); if (!winWasFs) win.setFullScreen(true); layout(); pushState(); });
@@ -686,6 +711,9 @@ function wireTab(tab) {
   wc.setWindowOpenHandler(({ url }) => {
     if (!/^https?:/i.test(url)) return { action: 'deny' };
     const byUser = Date.now() - tab.lastInput < 2500; const strict = tab.container !== 'iso' && labelOf(tab.container) === 'restricted';
+    /* a well-known sign-in provider opening its own page (single sign-on hand-offs lose the click): let it through, in the same container, and only list it. A Restricted container never does this. */
+    const provider = !byUser && !strict ? providers.legitHandoff(tab.topHost || policy.hostOf(tab.url), url) : '';
+    if (provider) { noteGuard(tab, 'popup-trusted', url, { url, provider }); createTab({ url, container: tab.container, proxied: tab.proxied }); return { action: 'deny' }; }
     if (!byUser || strict) { noteGuard(tab, strict ? 'popup-restricted' : 'popup', url, { url, canOpen: true }); toUi('toast', 'A page tried to open a new tab by itself. Blocked. See Containers & guard.'); return { action: 'deny' }; }
     createTab({ url, container: tab.container, proxied: tab.proxied }); return { action: 'deny' };
   });
@@ -693,7 +721,7 @@ function wireTab(tab) {
     const items = [];
     if (p.linkURL) items.push({ label: 'Open link in new silo tab', click: () => createTab({ url: p.linkURL, container: 'iso', proxied: tab.proxied }) }, { label: 'Open link in this container', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied }) }, { label: 'Copy link address', click: () => require('electron').clipboard.writeText(p.linkURL) }, { type: 'separator' });
     if (tab.container !== 'iso') { const lab = labelOf(tab.container);
-      if (p.selectionText) items.push({ label: 'Send selection to ' + tab.container + ' vault (' + circles.LABELS[lab].name + ')', click: () => { vault.put(tab.container, lab, p.selectionText, { from: tab.topHost }); toUi('toast', 'Stored encrypted in the ' + tab.container + ' vault. Only tabs in this container can paste it.'); } });
+      if (p.selectionText) items.push({ label: 'Send selection to ' + tab.container + ' vault', click: () => { vault.put(tab.container, lab, p.selectionText, { from: tab.topHost }); toUi('toast', 'Stored encrypted in the ' + tab.container + ' vault. Only tabs in this container can paste it.'); } });
       const its = vault.list(tab.container); if (p.isEditable && its.length) items.push({ label: 'Paste from ' + tab.container + ' vault', submenu: its.slice(0, 8).map(i => ({ label: i.preview.slice(0, 40) || '(empty)', click: () => { const v = vault.get(tab.container, i.id); if (v != null) tab.wc.insertText(v); } })) }); }
     if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Check this link\u2019s safety', click: () => { const lr = analyzeText(p.linkURL, 'link you right-clicked'); autoFollow(lr); toUi('hold-result', { ids: [lr.id], text: p.linkURL }); } });
     if (p.mediaType === 'image' && p.srcURL) items.push({ label: 'Save image as\u2026', click: () => saveImageAs(tab, p.srcURL) }, { label: 'Analyze image / read QR code', click: async () => { try { const ir = imageReport(await fetchImageBuf(tab, p.srcURL), 'image on ' + (tab.topHost || 'page')); toUi('hold-result', { ids: [ir.id], text: /^https?:/i.test(p.srcURL) ? p.srcURL : '' }); } catch (er) { toUi('toast', 'Could not read that image: ' + er.message); } } }, { type: 'separator' });
@@ -766,8 +794,41 @@ function openUrl(tab, input) {
   tab.upgradedFrom = ''; tab.url = url; wc.loadURL(url).catch(() => {}); pushState();
 }
 
+/* Background tabs: a tab you have not looked at for a minute is frozen (Chromium's own page freeze: its scripts, timers and animations stop and it uses almost no CPU).
+   Its page stays exactly as it was and wakes the instant you open it. Tabs that are playing sound, being recorded or still loading are never frozen. */
+const FREEZE_AFTER_MS = 60 * 1000;
+function cdp(t, method, params) {
+  const d = t.wc.debugger;
+  try { if (!d.isAttached()) d.attach('1.3'); } catch (e) { return Promise.resolve(false); }
+  return d.sendCommand(method, params || {}).then(() => true, () => false);
+}
+function freeze(t) {
+  if (t.frozen || t.wc.isDestroyed()) return;
+  t.frozen = true;   // set first so a quick switch back always thaws
+  cdp(t, 'Page.enable').then(ok => ok && cdp(t, 'Page.setWebLifecycleState', { state: 'frozen' })).then(ok => { if (!ok) t.frozen = false; });
+}
+function thaw(t) {
+  if (!t.frozen) return;
+  t.frozen = false;
+  if (t.wc.isDestroyed()) return;
+  cdp(t, 'Page.setWebLifecycleState', { state: 'active' });
+}
+function freezeSweep() {
+  if (S().freezeBackground === false) return;
+  const now = Date.now();
+  for (const t of tabs.values()) {
+    if (t.id === activeId || t.frozen || t.special || t.wc.isDestroyed()) continue;
+    if (now - (t.lastActive || 0) < FREEZE_AFTER_MS) continue;
+    if (t.loading || t.wc.isCurrentlyAudible() || t.wc.isLoading()) continue;
+    if (t.wc.isBeingCaptured && t.wc.isBeingCaptured()) continue;
+    freeze(t);
+  }
+}
+setInterval(freezeSweep, 15000).unref();
 function activate(id) {
   const t = tabs.get(id); if (!t) return;
+  const prev = tabs.get(activeId); if (prev) prev.lastActive = Date.now();
+  thaw(t); t.lastActive = Date.now();
   activeId = id;
   tabs.forEach(x => x.view.setVisible(x.id === id));
   layout(); t.wc.focus && 0; pushState();
@@ -775,7 +836,7 @@ function activate(id) {
 function closeTab(id) {
   const t = tabs.get(id); if (!t) return;
   const order = [...tabs.keys()]; const idx = order.indexOf(id);
-  tabs.delete(id); byWc.delete(t.wc.id);
+  tabs.delete(id); byWc.delete(t.wc.id); thaw(t);
   try { win.contentView.removeChildView(t.view); } catch (e) { /* gone */ }
   if (t.container !== 'iso' && circles.LABELS[labelOf(t.container)].wipeOnClose && ![...tabs.values()].some(x => x.container === t.container)) vault.wipe(t.container);
   if (t.container === 'iso') { t.ses.clearStorageData().catch(() => {}); t.ses.clearCache().catch(() => {}); }
@@ -907,7 +968,7 @@ async function runTogether(rec, tab, req, ffPath, spoofIp) {
 function startMedia(tabId, req) {
   const tab = tabs.get(tabId); const dir = app.getPath('downloads');
   const audioOnly = !!req.audioOnly;
-  if (req.mode === 'direct') { tab.ses.downloadURL(media.safeHttpUrl(req.url)); return; }
+  if (req.mode === 'direct') { tab.ses.downloadURL(media.safeHttpUrl(req.url)); return true; }
   /* Hide the real address on downloads: route yt-dlp through the VPN/proxy so the site sees
      the proxy and not you; give every tool the browser's own User-Agent (ffmpeg otherwise
      announces itself as "Lavf/..."); and add a random decoy X-Forwarded-For. The decoy only
@@ -917,13 +978,13 @@ function startMedia(tabId, req) {
   const spoofIp = media.randomIp();
   /* ffmpeg streaming cannot be guaranteed to send https through the proxy, so it would leak
      the real IP while the proxy is on. Block only that case; yt-dlp and 'together' route safely. */
-  if (req.mode === 'stream' && onProxy) { toUi('toast', 'The streaming (ffmpeg) download cannot be guaranteed to go through your VPN/proxy, so it is blocked while the proxy is on. Use the standard "Download video/audio" option to stay hidden.'); return; }
+  if (req.mode === 'stream' && onProxy) { toUi('toast', 'The streaming (ffmpeg) download cannot be guaranteed to go through your VPN/proxy, so it is blocked while the proxy is on. Use the standard "Download video/audio" option to stay hidden.'); return false; }
   const toolDir = path.join(app.getPath('userData'), 'tools');
   const ff = tools.resolve('ffmpeg', S().ffmpegPath, toolDir), yt = tools.resolve('yt-dlp', S().ytdlpPath, toolDir);
   const need = (req.mode === 'stream' || req.mode === 'together') ? (ff.ok ? null : 'ffmpeg') : (yt.ok ? null : 'yt-dlp');
-  if (need) { toUi('toast', need + ' is not installed yet. Press “Install video tools” in this panel.'); toUi('open-panel', 'media'); return; }
+  if (need) { toUi('toast', need + ' is not installed yet. Press “Install video tools” in this panel.'); toUi('open-panel', 'media'); return false; }
   const rec = { id: ++dlSeq, name: 'Preparing…', kind: 'media', state: 'progressing', received: 0, total: 100, path: '', error: '' }; downloads.unshift(rec);
-  if (req.mode === 'together') { rec.name = 'Preparing…'; pushState(); runTogether(rec, tab, req, ff.path, spoofIp); return; }
+  if (req.mode === 'together') { rec.name = 'Preparing…'; pushState(); runTogether(rec, tab, req, ff.path, spoofIp); return true; }
   try {
     if (req.mode === 'stream') {
       const out = media.uniquePath(dir, 'stream-' + Date.now(), audioOnly ? '.m4a' : '.mp4', fs.existsSync); rec.name = path.basename(out); rec.path = out; rec.cleanup = () => removeAll(out);
@@ -945,6 +1006,7 @@ function startMedia(tabId, req) {
     }
   } catch (err) { rec.state = 'failed'; rec.error = err.message; }
   pushState();
+  return true;
 }
 
 /* ---------- state sync with the UI ---------- */
@@ -1114,7 +1176,7 @@ handle('zoom:pop', (x, y) => {
   if (!win) return;
   if (zoomWin && !zoomWin.isDestroyed()) { zoomWin.close(); return; }          // second click closes it
   x = Number(x); y = Number(y); if (!isFinite(x) || !isFinite(y)) return;
-  const cb = win.getContentBounds(), W = 76, H = 250;
+  const cb = win.getContentBounds(), W = 76, H = 284;
   zoomWin = new BrowserWindow({ parent: win, x: Math.round(cb.x + x - W / 2), y: Math.round(cb.y + y + 4), width: W, height: H, frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, show: false, alwaysOnTop: false, backgroundColor: '#ffffff',
     webPreferences: { preload: path.join(__dirname, 'ui', 'zoom-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   const z = zoomWin; z.setMenuBarVisibility(false);
@@ -1211,12 +1273,15 @@ handle('bookmark:remove', url => { store.data.bookmarks = store.data.bookmarks.f
 handle('settings:set', patch => {
   const s = S(); const p = patch || {};
   if (['all', 'third-party', 'none'].includes(p.cookieMode)) s.cookieMode = p.cookieMode;
-  for (const k of ['keepHistory', 'strictIsolation', 'httpsOnly', 'blockTrackers', 'warnRiskyLinks', 'threatCheck', 'threatFeeds', 'hideAds', 'protectM365', 'speedDialVisited', 'updateNotify']) if (typeof p[k] === 'boolean') s[k] = p[k];
+  for (const k of ['keepHistory', 'httpsOnly', 'blockTrackers', 'warnRiskyLinks', 'threatCheck', 'threatFeeds', 'hideAds', 'protectM365', 'protectGoogle', 'speedDialVisited', 'updateNotify', 'freezeBackground']) if (typeof p[k] === 'boolean') s[k] = p[k];
+  if (p.freezeBackground === false) for (const t of tabs.values()) thaw(t);
   if (policy.SEARCH[p.searchEngine]) s.searchEngine = p.searchEngine;
   if ([7, 30, 90, 365].includes(p.historyDays)) { s.historyDays = p.historyDays; if (hist) hist.prune(s.historyDays); }
   if (p.keepHistory === false && hist) hist.flush();
   if (['off', 'cloudflare', 'quad9'].includes(p.secureDns)) { s.secureDns = p.secureDns; applyDns(); }
   for (const k of ['ytdlpPath', 'ffmpegPath']) if (typeof p[k] === 'string' && p[k].length < 400) s[k] = p[k].trim();
+  if (typeof p.recVideoFormat === 'string') s.recVideoFormat = media.recFormat('video', p.recVideoFormat);
+  if (typeof p.recSoundFormat === 'string') s.recSoundFormat = media.recFormat('audio', p.recSoundFormat);
   if (p.theme && typeof p.theme === 'object') setTheme(p.theme);
   if (p.proxy) {
     const q = p.proxy;
@@ -1243,8 +1308,8 @@ handle('host:rule', (host, rule) => { host = String(host || '').toLowerCase(); i
 handle('site:block', host => { const h = policy.registrable(host); if (h && !store.data.blockedSites.includes(h)) { store.data.blockedSites.push(h); store.save(); pushState(); } });
 handle('site:unblock', host => { store.data.blockedSites = store.data.blockedSites.filter(x => x !== host); store.save(); pushState(); });
 handle('site:clear', () => { const t = act(); if (t) { t.ses.clearStorageData().catch(() => {}); t.wc.reload(); } });
-handle('container:add', (name, color) => { name = String(name || '').trim().slice(0, 24); if (!name || name.toLowerCase() === 'isolated' || store.data.containers.some(c => c.name.toLowerCase() === name.toLowerCase())) throw new Error('Pick a different name'); store.data.containers.push({ name, color: COLORS.includes(color) ? color : COLORS[2] }); store.save(); pushState(); });
-handle('media:download', req => { const t = act(); if (!t) return; startMedia(t.id, { mode: ['direct', 'stream', 'page', 'together'].includes(req.mode) ? req.mode : 'page', url: String(req.url || ''), videoUrl: String(req.videoUrl || ''), audioUrl: String(req.audioUrl || ''), audioOnly: !!req.audioOnly }); });
+handle('container:add', (name, color) => { name = String(name || '').trim().slice(0, 24); if (!name || ['isolated', 'iso'].includes(name.toLowerCase()) || store.data.containers.some(c => c.name.toLowerCase() === name.toLowerCase())) throw new Error('Pick a different name'); store.data.containers.push({ name, color: COLORS.includes(color) ? color : COLORS[2] }); store.save(); pushState(); });
+handle('media:download', req => { const t = act(); if (!t) return { ok: false }; return { ok: startMedia(t.id, { mode: ['direct', 'stream', 'page', 'together'].includes(req.mode) ? req.mode : 'page', url: String(req.url || ''), videoUrl: String(req.videoUrl || ''), audioUrl: String(req.audioUrl || ''), audioOnly: !!req.audioOnly }) }; });
 handle('threat:get', () => { const t = tabs.get(activeId); if (t) t.threatPending = false; const pg = t && t.threat ? Object.assign({}, t.threat, { frames: (t.threat.frames || []).map(f => Object.assign({ rule: hostRuleOf(f.host) }, f)) }) : null; return { page: pg, results: scanResults.slice(0, 20), feeds: feeds ? feeds.status() : { updated: 0, lists: [] } }; });
 handle('check:run', text => { text = String(text || '').trim().slice(0, 4000); if (!text) return null; const em = /^(mailto:)?([^\s@<>]{1,64}@[^\s@<>]{3,253})$/i.exec(text); if (em) return emailCheck(em[2], '', 'typed or pasted'); const r = analyzeText(text, 'typed or pasted'); autoFollow(r); return r; });
 handle('threat:check', text => { text = String(text || '').trim().slice(0, 4000); if (!text) return null; return analyzeText(text, 'typed or pasted'); });
@@ -1275,20 +1340,50 @@ ipcMain.on('hold:check', async (e, a) => {
   if (ids.length) toUi('hold-result', { ids, text });
 });
 ipcMain.on('guard:attempt', (e, a) => { const tab = byWc.get(e.sender.id); if (!tab || !a || typeof a.kind !== 'string') return; if (!['broadcast', 'sharedworker', 'clipboard', 'screen', 'window.open'].includes(a.kind)) return; noteGuard(tab, a.kind, a.detail); });
-handle('guard:get', () => { guardSeen = guardLog.length ? guardLog[0].id : guardSeen; pushState(); return { log: guardLog.slice(0, 40), labels: circles.LABELS, containers: store.data.containers.map(c => ({ name: c.name, color: c.color, label: circles.labelOf(c.label), tabs: [...tabs.values()].filter(t => t.container === c.name).length })), tabs: [...tabs.values()].map(t => ({ id: t.id, title: t.title, url: t.url, container: t.container })), strict: !!S().strictIsolation, protectM365: S().protectM365 !== false }; });
-handle('guard:open', id => { const g = guardLog.find(x => x.id === id); if (g && g.url && /^https?:/i.test(g.url)) createTab({ url: g.url, container: 'iso' }); });
+handle('guard:get', () => { guardSeen = guardLog.length ? guardLog[0].id : guardSeen; pushState(); return { log: guardLog.slice(0, 40), labels: circles.LABELS, containers: store.data.containers.map(c => ({ name: c.name, color: c.color, label: circles.labelOf(c.label), tabs: [...tabs.values()].filter(t => t.container === c.name).length })), tabs: [...tabs.values()].map(t => ({ id: t.id, title: t.title, url: t.url, container: t.container })), protectM365: S().protectM365 !== false, protectGoogle: S().protectGoogle !== false }; });
+/* Allow a blocked attempt once: its page opens in a new isolated tab (never joining the container). Lives only in memory, so everything resets when the browser closes. */
+handle('guard:set', (id, status) => {
+  const g = guardLog.find(x => x.id === id);
+  if (!g || status !== 'allowed' || g.status !== 'blocked' || !g.canOpen || !/^https?:/i.test(g.url || '')) return { ok: false };
+  createTab({ url: g.url, container: 'iso' }); g.status = 'allowed'; g.decidedAt = Date.now(); pushState();
+  return { ok: true };
+});
 handle('guard:clear', () => { guardLog.length = 0; pushState(); });
+/* Rename a container. Its saved sign-ins stay (the storage folder keeps its old name inside the profile), open tabs and stored vault items move with it. */
+handle('container:rename', (from, to) => {
+  const c = store.data.containers.find(x => x.name === from); to = String(to || '').trim().slice(0, 24);
+  if (!c || from === M365C || from === GOOGLEC) return { ok: false, msg: from === M365C || from === GOOGLEC ? 'The ' + from + ' container keeps its name (Silos finds it by name).' : 'That container no longer exists.' };
+  if (!to) return { ok: false, msg: 'Give the container a name.' };
+  if (to === from) return { ok: true };
+  if (['isolated', 'iso'].includes(to.toLowerCase()) || to.toLowerCase() === M365C.toLowerCase() || to.toLowerCase() === GOOGLEC.toLowerCase() || store.data.containers.some(x => x !== c && x.name.toLowerCase() === to.toLowerCase())) return { ok: false, msg: 'Pick a different name.' };
+  c.pslug = c.pslug || slug(from); c.name = to;
+  for (const t of tabs.values()) if (t.container === from) t.container = to;
+  vault.rename(from, to); store.save(); pushState(); return { ok: true };
+});
+/* Delete a container: ask first (a native box a page cannot reach), close its tabs, erase its saved sign-ins and site data, forget it. */
+handle('container:delete', async name => {
+  const c = store.data.containers.find(x => x.name === name); if (!c) return { ok: false, msg: 'That container no longer exists.' };
+  const open = [...tabs.values()].filter(t => t.container === name);
+  const ok = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Delete container', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Delete container', message: 'Delete the container "' + name + '"?',
+    detail: 'This signs you out of every site in it and erases its cookies, saved site data and stored vault items.' + (open.length ? ' Its ' + open.length + (open.length === 1 ? ' open tab' : ' open tabs') + ' will be closed.' : '') + (name === M365C ? ' It is created again the next time you sign in to Microsoft 365.' : name === GOOGLEC ? ' It is created again the next time you sign in to Google.' : '') + ' This cannot be undone.' }) === 0;
+  if (!ok) return { ok: false, cancelled: true };
+  const pn = slug(c.pslug || name);
+  for (const t of open) closeTab(t.id);
+  vault.wipe(name);
+  try { const ses = session.fromPartition('persist:silo-c-' + pn); await ses.clearStorageData(); await ses.clearCache(); await ses.clearAuthCache(); } catch (e) { /* nothing stored */ }
+  try { fs.rmSync(path.join(app.getPath('userData'), 'Partitions', 'silo-c-' + pn), { recursive: true, force: true }); } catch (e) { /* in use: it is empty anyway */ }
+  store.data.containers = store.data.containers.filter(x => x !== c); store.save(); pushState(); return { ok: true };
+});
 handle('container:label', (name, label) => { const c = store.data.containers.find(x => x.name === name); if (!c || !circles.LABELS[label]) return false; c.label = label; store.save(); pushState(); return true; });
 function moveTabTo(id, container) {
   const t = tabs.get(id); if (!t || t.container === container) return;
-  if (container !== 'iso' && S().strictIsolation && container !== M365C) { S().strictIsolation = false; store.save(); toUi('toast', 'Containers turned on.'); }
   const url = t.special ? '' : t.url; createTab({ url: url || undefined, container, force: true, proxied: t.proxied }); closeTab(id);
 }
 function tabMenuTemplate(id) {
   const t = tabs.get(id); if (!t) return [];
   const mk = (label, c) => ({ label, type: 'radio', checked: t.container === c, click: () => moveTabTo(id, c) });
   return [
-    { label: 'Move to container', submenu: [mk('Isolated (own sealed silo)', 'iso'), { type: 'separator' }, ...store.data.containers.map(c => mk(c.name + ' (' + circles.LABELS[circles.labelOf(c.label)].name + ')', c.name))] },
+    { label: 'Move to container', submenu: [mk('Isolated (own sealed silo)', 'iso'), { type: 'separator' }, ...store.data.containers.map(c => mk(c.name, c.name))] },
     { type: 'separator' },
     { label: 'Reload', click: () => t.wc.reload() },
     { label: 'Close tab', click: () => closeTab(id) },
@@ -1296,17 +1391,17 @@ function tabMenuTemplate(id) {
   ];
 }
 function newTabMenuTemplate() {
-  const open = c => { if (c !== 'iso' && S().strictIsolation && c !== M365C) { S().strictIsolation = false; store.save(); toUi('toast', 'Containers turned on.'); } createTab({ container: c, force: true }); };
+  const open = c => { createTab({ container: c, force: true }); };
   return [
     { label: 'Open a new tab in:', enabled: false }, { type: 'separator' },
     { label: 'Isolated: sealed, forgets everything when closed', click: () => open('iso') },
-    ...store.data.containers.map(c => ({ label: c.name + '  (' + circles.LABELS[circles.labelOf(c.label)].name + '): keeps its sign-ins', click: () => open(c.name) })),
+    ...store.data.containers.map(c => ({ label: c.name + ': keeps its sign-ins', click: () => open(c.name) })),
     { type: 'separator' }, { label: 'Add container\u2026', click: () => toUi('add-container') }
   ];
 }
 handle('tab:newmenu', () => { Menu.buildFromTemplate(newTabMenuTemplate()).popup({ window: win }); });
 handle('tab:menu', id => { const tpl = tabMenuTemplate(id); if (tpl.length) Menu.buildFromTemplate(tpl).popup({ window: win }); });
-handle('tab:join', (id, container) => { const t = tabs.get(id); if (!t) return false; if (container !== 'iso' && !store.data.containers.some(c => c.name === container)) return false; if (container !== 'iso' && S().strictIsolation && container !== M365C) throw new Error('Turn on "Allow containers" in Settings first'); if (t.container === container) return true; const url = t.special ? '' : t.url; createTab({ url: url || undefined, container, force: true, proxied: t.proxied }); closeTab(id); return true; });
+handle('tab:join', (id, container) => { const t = tabs.get(id); if (!t) return false; if (container !== 'iso' && !store.data.containers.some(c => c.name === container)) return false; if (t.container === container) return true; const url = t.special ? '' : t.url; createTab({ url: url || undefined, container, force: true, proxied: t.proxied }); closeTab(id); return true; });
 const vaultCtx = () => { const t = tabs.get(activeId); if (!t || t.container === 'iso') return null; return { t, c: t.container, label: labelOf(t.container) }; };
 handle('vault:get', () => { const x = vaultCtx(); if (!x) return { container: null }; return { container: x.c, label: x.label, rule: circles.LABELS[x.label].rule, items: vault.list(x.c) }; });
 handle('vault:putSelection', async () => { const x = vaultCtx(); if (!x) return { error: 'This tab is not in a container.' }; const sel = String(await x.t.wc.executeJavaScriptInIsolatedWorld(1004, [{ code: 'String(getSelection()).slice(0,20000)' }]).catch(() => '') || ''); if (!sel.trim()) return { error: 'Select some text on the page first.' }; vault.put(x.c, x.label, sel, { from: x.t.topHost }); return { ok: true }; });
@@ -1315,7 +1410,7 @@ handle('vault:paste', id => { const x = vaultCtx(); if (!x) return false; const 
 handle('vault:remove', id => { const x = vaultCtx(); if (x) vault.remove(x.c, id); });
 handle('m365:get', () => ({ tokens: tokens.slice(0, 40), log: m365log.slice(0, 40), protect: S().protectM365 !== false, container: M365C, activeId, tabs: [...tabs.values()].filter(t => t.m365).map(t => ({ id: t.id, title: t.title, container: t.container })) }));
 handle('m365:clear', () => { tokens.length = 0; secrets.clear(); m365log.length = 0; pushState(); });
-handle('pin:toggle', () => { const t = tabs.get(activeId); if (!t || !/^https?:/i.test(t.url || '')) return false; const pins = store.data.pins = store.data.pins || []; const i = pins.findIndex(p => p.url === t.url); if (i >= 0) pins.splice(i, 1); else if (pins.length >= 100) { toUi('toast', 'Speed dial is full (100 pinned sites). Unpin one first.'); return false; } else pins.push({ url: t.url, title: t.title || policy.hostOf(t.url) }); store.save(); for (const x of tabs.values()) if (x.special === 'newtab') x.wc.loadURL(newTabPage()); pushState(); return i < 0; });
+handle('pin:toggle', () => { const t = tabs.get(activeId); if (!t || !/^https?:/i.test(t.url || '')) return false; const pins = store.data.pins = store.data.pins || []; const i = pins.findIndex(p => p.url === t.url); if (i >= 0) pins.splice(i, 1); else if (pins.length >= 100) { toUi('toast', 'Speed dial is full (100 pinned sites). Unpin one first.'); return false; } else pins.push({ url: t.url, title: cleanTitle(t.title, t.url) }); store.save(); for (const x of tabs.values()) if (x.special === 'newtab') x.wc.loadURL(newTabPage()); pushState(); return i < 0; });
 handle('pin:remove', url => { store.data.pins = (store.data.pins || []).filter(p => p.url !== url); store.save(); for (const x of tabs.values()) if (x.special === 'newtab') x.wc.loadURL(newTabPage()); pushState(); });
 const geoBusy = new Set();
 handle('inspect:geo', async ip => {
@@ -1408,7 +1503,7 @@ handle('media:mix', req => {
   runTool(rec, ff.path, media.buildMixArgs(v, a, out, { mode, videoHasAudio: pv.hasAudio, volume: (Number(req.volume) || 100) / 100 }), l => { const t = media.parseClock(l); if (t !== null && total) { rec.received = Math.min(99, Math.round(t / total * 100)); pushState(); } });
   return { ok: true };
 });
-handle('media:page', audioOnly => { const t = act(); if (t && /^https?:/i.test(t.url)) startMedia(t.id, { mode: 'page', url: t.url, audioOnly: !!audioOnly }); else throw new Error('Open a web page first'); });
+handle('media:page', audioOnly => { const t = act(); if (t && /^https?:/i.test(t.url)) return { ok: startMedia(t.id, { mode: 'page', url: t.url, audioOnly: !!audioOnly }) }; throw new Error('Open a web page first, then try again.'); });
 handle('download:cancel', id => { cancelRecord(downloads.find(x => x.id === id)); });
 
 /* ---------- record what a tab shows and plays ----------
@@ -1430,7 +1525,20 @@ function finishRecording(id, ok) {
   const r = recs.get(id); if (!r) return;
   recs.delete(id); try { fs.closeSync(r.fd); } catch (e) { /* already closed */ }
   const rec = r.rec; rec.kill = null; rec.received = r.bytes; rec.total = r.bytes;
-  if (!ok || r.bytes < 1) { rec.state = 'failed'; rec.error = rec.error || 'Nothing was recorded.'; removeAll(rec.path); } else if (rec.state === 'progressing') { rec.state = 'completed'; remuxRecording(rec); }
+  if (!ok || r.bytes < 1) { rec.state = 'failed'; rec.error = rec.error || 'Nothing was recorded.'; removeAll(rec.path); } else if (rec.state === 'progressing') { if (rec.format && rec.format !== 'webm') convertRecording(rec); else { rec.state = 'completed'; remuxRecording(rec); } }
+  pushState();
+}
+/* The recording is a .webm; make the format the user chose (MKV, MP4, MOV, MP3 or M4A) from it. If that fails, the .webm is kept and the list says so. */
+function convertRecording(rec) {
+  const src = rec.path, fmt = rec.format, dest = media.uniquePath(path.dirname(src), path.basename(src, '.webm'), '.' + fmt, fs.existsSync);
+  const ff = tools.resolve('ffmpeg', S().ffmpegPath, path.join(app.getPath('userData'), 'tools'));
+  const keep = msg => { rec.state = 'failed'; rec.error = msg + ' The recording was kept as ' + path.basename(src) + '.'; rec.path = src; rec.name = path.basename(src); };
+  if (!ff.ok) { keep('ffmpeg could not be found.'); return; }
+  const secs = Math.max(1, (Date.now() - rec.started) / 1000);
+  rec.kind = 'media'; rec.state = 'progressing'; rec.received = 0; rec.total = 100; rec.name = 'Making ' + path.basename(dest); rec.path = dest;
+  rec.cleanup = () => { if (rec.state === 'completed') removeAll(src); else removeAll(dest); };   // done: drop the .webm; cancelled: drop the half-made file and keep the .webm
+  rec.finish = code => { if (code === 0 && fs.existsSync(dest) && fs.statSync(dest).size > 0) { rec.name = path.basename(dest); } else { removeAll(dest); keep('Could not make a ' + fmt.toUpperCase() + ' file.'); } };
+  runTool(rec, ff.path, media.buildRecordArgs(src, dest, fmt, rec.audioOnly), l => { const t = media.parseClock(l); if (t !== null) { rec.received = Math.min(99, Math.round(t / secs * 100)); pushState(); } });
   pushState();
 }
 /* A browser-recorded .webm has no duration or seek index. If ffmpeg is installed, rewrite the file without re-encoding so players can show the length and seek. */
@@ -1443,14 +1551,16 @@ function remuxRecording(rec) {
     child.on('close', code => { try { if (code === 0 && fs.existsSync(tmp) && fs.statSync(tmp).size > 0) { fs.renameSync(tmp, rec.path); rec.total = fs.statSync(rec.path).size; pushState(); } else removeAll(tmp); } catch (e) { removeAll(tmp); } });
   } catch (e) { /* the unfixed file is still fine to play */ }
 }
-handle('rec:begin', (tabId, audioOnly) => {
+handle('rec:begin', (tabId, audioOnly, format) => {
   const t = tabs.get(tabId);
   if (!t || t.id !== activeId || t.special) throw new Error('Open the page you want to record and keep it in front.');
   if ([...recs.values()].length) throw new Error('A recording is already running. Stop it first.');
+  format = media.recFormat(audioOnly ? 'audio' : 'video', format);
+  if (format !== 'webm' && !tools.resolve('ffmpeg', S().ffmpegPath, path.join(app.getPath('userData'), 'tools')).ok) { toUi('open-panel', 'media'); throw new Error('Saving as ' + format.toUpperCase() + ' needs ffmpeg. Press \u201cInstall video tools\u201d in this panel (or pick WebM), then record again.'); }
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
   const out = media.uniquePath(app.getPath('downloads'), (audioOnly ? 'sound-' : 'video-') + media.safeName(policy.hostOf(t.url) || 'page') + '-' + stamp, '.webm', fs.existsSync);
   const fd = fs.openSync(out, 'w');
-  const rec = { id: ++dlSeq, name: path.basename(out), kind: 'record', state: 'progressing', received: 0, total: 0, path: out, error: '', started: Date.now() };
+  const rec = { id: ++dlSeq, name: path.basename(out), kind: 'record', state: 'progressing', received: 0, total: 0, path: out, error: '', started: Date.now(), format, audioOnly: !!audioOnly };
   rec.kill = () => toUi('rec:stop', rec.id);      // ask the toolbar to stop its recorder cleanly so the file is finished
   rec.cleanup = () => removeAll(out);
   downloads.unshift(rec); recs.set(rec.id, { rec, fd, bytes: 0 });
@@ -1540,6 +1650,8 @@ app.whenReady().then(widevineGate).then(() => {
   startupLog('started ' + app.getVersion() + ' on ' + process.platform + ' ' + process.arch);
   store = new Store(app.getPath('userData'));
   store.noteVersion(app.getVersion());
+  /* Containers are always available (the old "strict mode" switch is gone). Tabs are Isolated unless you pick a container; Microsoft 365 and Google sign-ins get theirs automatically. */
+  if ('strictIsolation' in store.data.settings) { delete store.data.settings.strictIsolation; store.save(); }
   applyTheme(); setupCapture();
   hist = new History(app.getPath('userData')); hist.prune(S().historyDays);
   feeds = new Feeds(app.getPath('userData'));
@@ -1549,7 +1661,7 @@ app.whenReady().then(widevineGate).then(() => {
   if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (TEST) global.__silo = { freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });

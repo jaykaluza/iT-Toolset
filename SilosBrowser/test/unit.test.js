@@ -293,3 +293,47 @@ test('GIF writer makes a valid still picture', () => {
   for (;;) { const c = read(); if (c === 256) { reset(); continue; } if (c === 257) break; let e; if (dict[c]) e = dict[c]; else e = prev.concat(prev[0]); out.push(...e); if (prev) dict.push(prev.concat(e[0])); prev = e; if (dict.length === (1 << size) && size < 12) size++; }
   assert.equal(out.length, w * h); assert.equal(out[0], 255); assert.ok(out[w * 15 + 20] < 216, 'colour pixel from the colour cube');
 });
+
+test('vault: renaming a container keeps its items readable under the new name only', () => {
+  const { Vault } = require('../src/circles'); const v = new Vault();
+  const id = v.put('Work', 'internal', 'secret one', { from: 'a.example' }); v.put('Other', 'internal', 'not mine', {});
+  v.rename('Work', 'Office');
+  assert.equal(v.list('Work').length, 0); const l = v.list('Office'); assert.equal(l.length, 1); assert.equal(v.get('Office', l[0].id), 'secret one'); assert.equal(l[0].from, 'a.example');
+  assert.equal(v.get('Work', id), null); assert.equal(v.list('Other').length, 1);
+});
+
+test('recording formats: allowed names and ffmpeg arguments', () => {
+  const m = require('../src/media');
+  assert.equal(m.recFormat('video', 'MP4'), 'mp4'); assert.equal(m.recFormat('video', 'mp3'), 'webm'); assert.equal(m.recFormat('audio', 'm4a'), 'm4a'); assert.equal(m.recFormat('audio', 'mov'), 'webm'); assert.equal(m.recFormat('video', '../x'), 'webm'); assert.equal(m.recFormat('video', undefined), 'webm');
+  const mkv = m.buildRecordArgs('in.webm', 'out.mkv', 'mkv', false); assert.ok(mkv.includes('copy') && mkv[mkv.length - 1] === 'out.mkv');
+  for (const f of ['mp4', 'mov']) { const a = m.buildRecordArgs('in.webm', 'o.' + f, f, false); assert.ok(a.includes('libx264') && a.includes('aac') && a.includes('yuv420p') && a.some(x => /trunc\(iw\/2\)/.test(x))); assert.ok(!a.includes('copy')); }
+  assert.ok(m.buildRecordArgs('i.webm', 'o.mp3', 'mp3', true).includes('libmp3lame')); assert.ok(m.buildRecordArgs('i.webm', 'o.m4a', 'm4a', true).includes('aac'));
+  assert.ok(m.buildRecordArgs('i.webm', 'o.mp3', 'mp3', true).includes('-vn'));
+});
+
+test('trusted sign-in providers: real domains and sub-domains only, https only', () => {
+  const T = require('../src/trusted');
+  for (const [h, w] of [['login.microsoftonline.com', 'Microsoft'], ['outlook.office.com', 'Microsoft'], ['accounts.google.com', 'Google'], ['acme.my.salesforce.com', 'Salesforce'], ['acme.lightning.force.com', 'Salesforce']]) assert.strictEqual(T.providerOf(h), w, h);
+  for (const h of ['evilmicrosoft.com', 'microsoft.com.evil.example', 'notgoogle.com', 'google.com.attacker.io', '', 'example.com']) assert.strictEqual(T.providerOf(h), '', h);
+  assert.strictEqual(T.legitHandoff('login.microsoftonline.com', 'https://outlook.office.com/mail'), 'Microsoft');
+  assert.strictEqual(T.legitHandoff('login.microsoftonline.com', 'http://outlook.office.com/mail'), '');
+  assert.strictEqual(T.legitHandoff('login.microsoftonline.com', 'https://evil.example/'), '');
+  assert.strictEqual(T.legitHandoff('evil.example', 'https://accounts.google.com/'), '');
+  assert.strictEqual(T.legitHandoff('accounts.google.com', 'not a url'), '');
+});
+
+test('hidden frames: a brand own sign-in page is not flagged for its own frames, but is for foreign ones', () => {
+  const Ph = require('../src/phish');
+  const base = { url: 'https://accounts.google.com/v3/signin/identifier', title: 'Sign in - Google Accounts', hasPassword: false, hiddenIframes: 2, hiddenFrames: ['https://accounts.google.com/x', 'https://accounts.youtube.com/accounts/CheckConnection'], formActions: [], resHosts: [], text: 'Sign in' };
+  const has = r => (r.reasons || r.findings || []).some(x => x.code === 'iframe');
+  const own = Ph.assessPage(base);
+  assert.ok(!has(own), 'frames from the same company are not a warning'); assert.equal(own.verdict, 'ok');
+  const foreign = Ph.assessPage(Object.assign({}, base, { hiddenFrames: ['https://accounts.youtube.com/x', 'https://tracker.evil.example/y'] }));
+  assert.ok(has(foreign), 'a hidden frame from another site is still flagged');
+});
+
+test('Google sign-in and Gmail are recognised as entry points, lookalikes are not', () => {
+  const T = require('../src/trusted');
+  for (const u of ['https://accounts.google.com/v3/signin/identifier', 'https://mail.google.com/mail/u/0', 'https://gmail.com/', 'https://www.gmail.com/', 'https://myaccount.google.com/']) assert.ok(T.isGoogleEntryUrl(u), u);
+  for (const u of ['http://gmail.com/', 'https://gmail.com.evil.example/', 'https://notgmail.com/', 'https://www.google.com/search?q=x', 'https://evilaccounts.google.com.attacker.io/', 'not a url']) assert.ok(!T.isGoogleEntryUrl(u), u);
+});

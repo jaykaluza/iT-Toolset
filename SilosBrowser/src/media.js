@@ -74,9 +74,18 @@ function parseProgress(line) {
   return m ? Math.min(100, parseFloat(m[1])) : null;
 }
 
+/* What a recording of a tab can be saved as. The browser records WebM; the other formats are made from it with ffmpeg when the recording ends. */
+const REC_FORMATS = { video: ['webm', 'mkv', 'mp4', 'mov'], audio: ['webm', 'mp3', 'm4a'] };
+const recFormat = (kind, f) => REC_FORMATS[kind === 'audio' ? 'audio' : 'video'].includes(String(f).toLowerCase()) ? String(f).toLowerCase() : 'webm';
+function buildRecordArgs(src, dest, format, audioOnly) {
+  const head = ['-hide_banner', '-nostdin', '-y', '-i', src];
+  if (audioOnly) return head.concat(format === 'mp3' ? ['-vn', '-c:a', 'libmp3lame', '-q:a', '2', dest] : ['-vn', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', dest]);
+  if (format === 'mkv') return head.concat(['-c', 'copy', dest]);           // WebM's picture and sound fit in Matroska unchanged: no quality loss, very fast
+  return head.concat(['-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', dest]);   // MP4 and MOV: H.264 + AAC play almost everywhere
+}
 function uniquePath(dir, base, ext, exists) {
   let n = 0, p;
   do { p = path.join(dir, safeName(base) + (n ? ' (' + n + ')' : '') + ext); n++; } while (exists(p) && n < 500);
   return p;
 }
-module.exports = { buildMixArgs, mixExt, parseProbe, parseClock, safeHttpUrl, safeName, buildFfmpegArgs, buildYtDlpArgs, parseProgress, uniquePath, randomIp };
+module.exports = { REC_FORMATS, recFormat, buildRecordArgs, buildMixArgs, mixExt, parseProbe, parseClock, safeHttpUrl, safeName, buildFfmpegArgs, buildYtDlpArgs, parseProgress, uniquePath, randomIp };

@@ -26,15 +26,30 @@ class Vault {
   }
   get(container, id, now) { this.sweep(now); const it = this.items.get(id); if (!it || it.container !== container) return null; return this.open(it); }
   remove(container, id) { const it = this.items.get(id); if (it && it.container === container) this.items.delete(id); }
+  /* Renaming a container: its stored items are re-encrypted under the new name (the name is part of what protects each item). */
+  rename(from, to) {
+    const mine = [...this.items.values()].filter(i => i.container === from);
+    for (const it of mine) { const text = this.open(it); this.items.delete(it.id); if (text != null) { const id = this.put(to, it.label, text, it.meta, it.t); this.items.get(id).exp = it.exp; } }
+    this.keys.delete(from);
+  }
   wipe(container) { for (const [id, it] of this.items) if (it.container === container) this.items.delete(id); this.keys.delete(container); }
 }
 const GUARD_TEXT = {
   popup: 'A page opened a new tab without you clicking. It was blocked, so it could not join this container.',
   'popup-restricted': 'A page tried to open a tab from a Restricted container. Blocked.',
+  'popup-trusted': 'A page of a well-known sign-in provider opened a window of that provider. Let through.',
   broadcast: 'A page opened a channel to talk to its other tabs (BroadcastChannel). It can only reach tabs of the same site inside this same container.',
   sharedworker: 'A page started a background worker shared between tabs (SharedWorker).',
   clipboard: 'A page tried to read your clipboard.',
   screen: 'A page asked to capture your screen.',
   'window.open': 'A page script called window.open without a click.'
 };
-module.exports = { LABELS, labelOf, Vault, GUARD_TEXT };
+/* Tab-to-tab attempts: what the page tried and what could go wrong (shown in Containers & guard). */
+const CROSS_RISK = {
+  popup: 'Pages that open tabs without a click are often ads, scams or fake sign-in pages. A tab opened like this can be made to look like a site you trust, to phish you or track you.',
+  'popup-restricted': 'This tab is in a Restricted container, which never opens other tabs by itself. A page doing it anyway is behaving suspiciously: it may be trying to lead you to a lookalike page.',
+  'popup-trusted': 'Low. Both the page and the page it opened belong to a well-known sign-in provider (Microsoft, Google or Salesforce), over https. Sign-in and single sign-on flows open windows like this all the time.',
+  broadcast: 'Low. Sites use this to keep their own tabs in step (for example to sign you out everywhere at once). It only reaches tabs of the same site inside this same container, never your other containers or isolated tabs.',
+  sharedworker: 'Low. A shared worker lets tabs of the same site share a background task. It only reaches tabs of the same site inside this same container, never your other containers or isolated tabs.'
+};
+module.exports = { LABELS, labelOf, Vault, GUARD_TEXT, CROSS_RISK };

@@ -16,6 +16,8 @@ function h(tag, props, ...kids) {
 let S = null, panel = null;
 const upd = { current: '', latest: '', newer: false, canDownload: false, busy: false, msg: '' };
 function checkUpdates() { upd.busy = true; upd.msg = ''; drawPanel(); call('update:check').then(r => { upd.busy = false; Object.assign(upd, { newer: false, canDownload: false }, r); upd.msg = r.error ? r.error : r.note ? r.note : r.newer ? 'Version ' + r.latest + ' is available.' + (r.canDownload ? ' The download is checked against the release checksum before you run it.' : '') : 'You have the latest version (' + r.current + ').'; drawPanel(); }); }
+const SVGA = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">';
+const RELOAD_ICON = SVGA + '<path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.8"/><path d="M13.4 2.2v3.2H10.2"/></svg>', RELOAD_STOP = SVGA + '<path d="M4 4l8 8M12 4l-8 8"/></svg>';
 function verifyFile() { call('sha:verify').then(r => { if (r && r.msg) { upd.verify = r; drawPanel(); } }); }
 function downloadUpdate() { upd.msg = 'Downloading…'; upd.canDownload = false; drawPanel(); call('update:download').then(r => { upd.msg = r.msg; if (r.ok && r.file) upd.file = r.file; drawPanel(); }); }
 const call = (ch, ...a) => window.silo.invoke(ch, ...a).catch(err => toast(String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '')));
@@ -38,12 +40,17 @@ const THEME_ACCENTS = [
   { id: 'midnight', label: 'Midnight', light: ['#3730a3', '#ffffff'], dark: ['#9aa0ff', '#14123d'] },
   { id: 'garnet', label: 'Garnet', light: ['#9f1239', '#ffffff'], dark: ['#ff8a9f', '#3a0714'] },
   { id: 'original', label: 'Original', light: ['#0d6a8c', '#ffffff'], dark: ['#4cb3d4', '#06222c'] },
-  { id: 'frost', label: 'Frost', light: ['#4f7391', '#ffffff'], dark: ['#a9c8e0', '#0f2233'] }
+  { id: 'frost', label: 'Frost', light: ['#4f7391', '#ffffff'], dark: ['#a9c8e0', '#0f2233'] },
+  /* fgLight: the darker shade used for thin text and lines on a white surface, where the pale/bright bar color would be hard to read */
+  { id: 'lemon', label: 'Lemon', light: ['#f2df85', '#3b3200'], dark: ['#f5e58f', '#3b3200'], fgLight: '#8a6d00' },
+  { id: 'brightblue', label: 'Bright blue', light: ['#1a6dff', '#ffffff'], dark: ['#6fa8ff', '#06255e'] },
+  { id: 'vividgreen', label: 'Vivid green', light: ['#22c55e', '#04210f'], dark: ['#4ade80', '#04210f'], fgLight: '#15803d' }
 ];
 const darkMq = matchMedia('(prefers-color-scheme: dark)'); const isDark = () => darkMq.matches;
 function themeOf() { const t = (S && S.settings && S.settings.theme) || {}; return { mode: ['system', 'light', 'dark'].includes(t.mode) ? t.mode : 'system', accent: THEME_ACCENTS.some(a => a.id === t.accent) ? t.accent : 'lagoon' }; }
 function pushChrome() { const cs = getComputedStyle(document.documentElement), a = cs.getPropertyValue('--bar').trim(), k = cs.getPropertyValue('--bar-ink').trim(); if (a + k !== pushChrome.last) { pushChrome.last = a + k; call('chrome:colors', a, k); } }
-function applyTheme() { const a = THEME_ACCENTS.find(x => x.id === themeOf().accent); const c = isDark() ? a.dark : a.light; const r = document.documentElement.style; r.setProperty('--accent', c[0]); r.setProperty('--accent-ink', c[1]); const orig = a.id === 'original'; const O = { '--bar': 'var(--bg)', '--bar-ink': 'var(--ink)', '--tabbg': 'var(--tab)', '--chrome': 'var(--panel)', '--barhi': 'color-mix(in srgb,var(--ink) 12%,var(--bg))' }; for (const k in O) { if (orig) r.setProperty(k, O[k]); else r.removeProperty(k); } pushChrome(); }
+function applyTheme() { const a = THEME_ACCENTS.find(x => x.id === themeOf().accent); /* Dark mode keeps the same accent as light mode (the same bar, buttons and badges). Only the accent used as thin text or lines on a dark surface is the lighter variant, so it stays readable. */
+  const c = a.light; const r = document.documentElement.style; r.setProperty('--accent', c[0]); r.setProperty('--accent-ink', c[1]); r.setProperty('--accent-fg', isDark() ? a.dark[0] : (a.fgLight || c[0])); const orig = a.id === 'original'; const O = { '--bar': 'var(--bg)', '--bar-ink': 'var(--ink)', '--tabbg': 'var(--tab)', '--chrome': 'var(--panel)', '--barhi': 'color-mix(in srgb,var(--ink) 12%,var(--bg))' }; for (const k in O) { if (orig) r.setProperty(k, O[k]); else r.removeProperty(k); } pushChrome(); }
 darkMq.addEventListener('change', () => { applyTheme(); if (S && S.panelOpen && panel === 'theme') drawPanel(); });
 
 /* Bookmarks that do not fit in the top row move into a dropdown behind a \u00bb button. */
@@ -69,18 +76,21 @@ function render() {
   applyTheme();
   const strip = $('#tabs'); strip.textContent = '';
   for (const t of S.tabs) {
-    strip.append(h('div', { class: 'tab', role: 'tab', 'aria-selected': String(t.id === S.activeId), title: t.title + ' · ' + t.containerLabel, onclick: () => call('tab:activate', t.id), onauxclick: e => { if (e.button === 1) call('tab:close', t.id); }, oncontextmenu: e => { e.preventDefault(); e.stopPropagation(); call('tab:menu', t.id); } },
-      h('span', { class: 'bar', style: 'background:' + t.color }), t.m365 ? h('span', { class: 'chip m', title: 'Microsoft 365 session' + (t.tokenCount ? ': ' + t.tokenCount + ' token' + (t.tokenCount > 1 ? 's' : '') + ' protected' : ''), text: '365' }) : null, t.sens ? h('span', { class: 'chip s ' + t.sens, title: 'Label: ' + t.sens, text: t.sens === 'restricted' ? 'R' : t.sens === 'confidential' ? 'C' : t.sens === 'public' ? 'P' : 'I' }) : null, t.loading ? h('span', { class: 'spin' }) : null,
+    const shaken = shakeAt.get(t.id), shk = shaken && Date.now() - shaken < 650;   // keep the shake going across re-draws
+    const pend = pendingNote.get(t.id);
+    strip.append(h('div', { class: 'tab' + (shk ? ' shake' : ''), style: shk ? 'animation-delay:-' + (Date.now() - shaken) + 'ms' : false, 'data-tid': t.id, role: 'tab', 'aria-selected': String(t.id === S.activeId), title: t.title + ' · ' + t.containerLabel, onclick: () => call('tab:activate', t.id), onauxclick: e => { if (e.button === 1) call('tab:close', t.id); }, oncontextmenu: e => { e.preventDefault(); e.stopPropagation(); call('tab:menu', t.id); } },
+      pend ? h('button', { class: 'chip alert', type: 'button', title: 'This tab tried to reach other tabs. Click for details.', text: '!', onclick: e => { e.stopPropagation(); showGuard(pend.gid, false); } }) : null,
+      h('span', { class: 'lock ' + (t.secure === 'secure' ? 'secure' : t.secure === 'insecure' ? 'insecure' : ''), title: t.secure === 'secure' ? 'Encrypted connection' : t.secure === 'insecure' ? 'Not encrypted' : 'Built-in page' }), t.m365 ? h('span', { class: 'chip m', title: 'Microsoft 365 session' + (t.tokenCount ? ': ' + t.tokenCount + ' token' + (t.tokenCount > 1 ? 's' : '') + ' protected' : ''), text: '365' }) : null, t.sens ? h('span', { class: 'chip s ' + t.sens, title: 'Label: ' + t.sens, text: t.sens === 'restricted' ? 'R' : t.sens === 'confidential' ? 'C' : t.sens === 'public' ? 'P' : 'I' }) : null, t.loading ? h('span', { class: 'spin' }) : null,
       h('span', { class: 't', text: t.title }), h('button', { class: 'x', 'aria-label': 'Close tab', text: '×', onclick: e => { e.stopPropagation(); call('tab:close', t.id); } })));
   }
   const t = active(); if (!t) return;
   $('#back').disabled = !t.canBack; $('#fwd').disabled = !t.canForward;
-  $('#reload').textContent = t.loading ? '×' : '↻';
+  $('#reload').innerHTML = t.loading ? RELOAD_STOP : RELOAD_ICON; $('#reload').title = t.loading ? 'Stop' : 'Reload';
   if (document.activeElement !== $('#addr')) $('#addr').value = t.url;
   $('#lock').className = 'lock ' + (t.secure === 'secure' ? 'secure' : t.secure === 'insecure' ? 'insecure' : '');
   $('#lock').title = t.secure === 'secure' ? 'Encrypted connection' : t.secure === 'insecure' ? 'Not encrypted' : 'Built-in page';
   const chip = $('#chip'); chip.textContent = t.containerLabel; chip.style.background = t.color;
-  const starred = S.bookmarks.some(b => b.url === t.url); $('#star').textContent = starred ? '★' : '☆'; $('#star').classList.toggle('on', starred);
+  const starred = S.bookmarks.some(b => b.url === t.url); $('#star').firstElementChild.setAttribute('fill', starred ? 'currentColor' : 'none'); $('#star').classList.toggle('on', starred);
   const bl = t.blocked.requests + t.blocked.cookies; $('#shieldn').textContent = bl ? String(Math.min(bl, 99)) : '';
   $('#median').textContent = t.mediaCount ? String(t.mediaCount) : '';
   $('#mediabtn').classList.toggle('on', !!recording()); $('#mediabtn').title = recording() ? 'Recording this tab. Open to stop.' : 'Download audio or video';
@@ -321,12 +331,10 @@ function drawCircles(body, title) {
   if (!cirData) { body.append(h('div', { class: 'hint', text: 'Loading…' })); return; }
   const g = cirData, v = vaultData;
   body.append(h('div', { class: 'hint', text: 'Every tab is a sealed silo. Tabs in the same container share sign-ins and can pass things to each other through an encrypted vault. No page can add itself to a container: only you can, here. Anything that tries is logged below.' }));
-  if (g.strict) body.append(h('div', { class: 'warn warn' }, 'Containers are off (strict mode). Microsoft 365 sign-in is still protected automatically.'), h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Allow containers', onclick: () => call('settings:set', { strictIsolation: false }).then(loadCircles) })));
   body.append(h('div', { class: 'sh big', text: 'Containers' }));
-  for (const c of g.containers) body.append(h('div', { class: 'rescard' }, h('div', { class: 'row' }, h('span', { class: 'cdot', style: 'background:' + c.color }), h('b', { text: c.name }), h('span', { class: 'hint', text: c.tabs + (c.tabs === 1 ? ' tab' : ' tabs') }))
+  for (const c of g.containers) body.append(h('div', { class: 'rescard' }, h('div', { class: 'row' }, h('span', { class: 'cdot', style: 'background:' + c.color }), h('b', { text: c.name }), h('span', { class: 'hint', text: c.tabs + (c.tabs === 1 ? ' tab' : ' tabs') })),
+    h('div', { class: 'row' }, c.name === 'Microsoft 365' || c.name === 'Google' ? null : h('button', { class: 'btn', type: 'button', text: 'Rename…', onclick: () => renameContainer(c.name) }), h('button', { class: 'btn', type: 'button', text: 'Delete…', title: 'Sign out of everything in it and erase its saved data', onclick: () => call('container:delete', c.name).then(r => { if (r && r.ok) { toast('Container deleted'); loadCircles(true); } else if (r && r.msg) toast(r.msg); }) }))
   ));
-  body.append(h('div', { class: 'sh big', text: 'Which tab is in which container' }), h('div', { class: 'hint', text: 'Moving a tab reopens its page in the chosen container (a new session). Pick "Isolated" to seal it on its own.' }));
-  for (const t of g.tabs) body.append(h('div', { class: 'item' }, h('div', { class: 'hrow' }, h('b', { text: (t.title || t.url || 'New tab').slice(0, 34) })), h('select', { class: 'field', 'aria-label': 'Container for ' + t.title, onchange: e => call('tab:join', t.id, e.target.value).then(() => setTimeout(loadCircles, 400)).catch(err => toast(String(err.message || err).replace(/^Error invoking.*Error: /, ''))) }, [h('option', { value: 'iso', selected: t.container === 'iso', text: 'Isolated (own silo)' }), ...g.containers.map(c => h('option', { value: c.name, selected: t.container === c.name, text: c.name }))])));
   body.append(h('div', { class: 'sh big', text: 'Encrypted vault' }));
   if (!v || !v.container) body.append(h('div', { class: 'hint', text: 'This tab is an isolated silo, so it has no vault. Move it into a container above, or open a container tab, to share text with other tabs in the same container.' }));
   else {
@@ -336,10 +344,44 @@ function drawCircles(body, title) {
     if (!v.items.length) body.append(h('div', { class: 'hint', text: 'Nothing stored.' }));
     for (const i of v.items) body.append(h('div', { class: 'item' }, h('div', { class: 'hrow' }, h('span', { class: 'chip s ' + i.label, text: i.label[0].toUpperCase() }), h('span', { text: ' ' + i.preview })), h('div', { class: 'hint', text: (i.from ? 'from ' + i.from + ' · ' : '') + 'expires ' + new Date(i.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }), h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Paste into this page', onclick: () => call('vault:paste', i.id) }), h('button', { class: 'btn', text: 'Delete', onclick: () => call('vault:remove', i.id).then(loadCircles) }))));
   }
-  body.append(h('div', { class: 'sh big', text: 'Pages trying to reach other tabs (suspicious)' }));
-  if (!g.log.length) body.append(h('div', { class: 'hint', text: 'Nothing so far.' }));
-  for (const e of g.log) body.append(h('div', { class: 'warn ' + (/popup|clipboard|screen/.test(e.kind) ? 'high' : 'warn') }, h('b', { text: (e.host || 'A page') + ': ' }), e.text, e.detail ? h('div', { class: 'hint', text: e.detail }) : null, e.canOpen ? h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Open it in its own isolated silo', onclick: () => call('guard:open', e.id) })) : null));
+  const cross = g.log.filter(e => e.status), other = g.log.filter(e => !e.status);
+  const now = Date.now(), hlInfo = now < guardInfoUntil, hlGid = now < guardFocus.until ? guardFocus.gid : 0;
+  body.append(h('div', { class: 'sh big', text: 'Tabs reaching for other tabs' }));
+  body.append(h('div', { class: 'rescard guardinfo' + (hlInfo ? ' hl' : ''), id: 'guardinfo' },
+    h('b', { text: 'What this means' }),
+    h('div', { class: 'hint', text: 'Sometimes a page tries to open another tab, or to talk to its other tabs, without you asking. Silos watches for this and tells you, because the other tab could be one of yours that is signed in, or a lookalike page.' }),
+    h('div', { class: 'hint', text: 'Blocked: Silos stopped it. Nothing was opened and the page could not reach the other tab. This is the default.' }),
+    h('div', { class: 'hint', text: 'Allowed once: you chose to let it through, once. The page it wanted opens in its own isolated tab: it cannot see this page\u2019s sign-ins or cookies and cannot talk to it. Nothing is remembered, so the next attempt is blocked again.' }),
+    h('div', { class: 'hint', text: 'Trusted providers: Microsoft, Google and Salesforce pages opening their own sign-in and hand-off windows over https are let through and only listed here, with no alert. Other sites are never trusted this way, and a Restricted container never opens tabs by itself.' }),
+    h('div', { class: 'hint', text: 'Contained: a page asking for a channel to its own site\u2019s tabs. It can only reach tabs of the same site inside the same container, never your other containers, so there is nothing to allow. Many sites do this (Microsoft sign-in, for one), so it is only listed here, with no alert.' }),
+    h('div', { class: 'hint', text: 'This list is kept only in memory and is cleared when Silos closes.' })));
+  const entry = (e, allowed) => h('div', { class: 'rescard gentry' + (hlGid === e.id ? ' hl' : ''), 'data-gid': e.id },
+    h('div', null, h('b', { text: e.tabTitle || e.host || 'A tab' }), h('span', { class: 'hint', text: ' \u00b7 ' + (e.host || '') + ' \u00b7 ' + (e.containerName || 'Isolated') })),
+    h('div', { class: 'hint', text: 'Tried to ' + (e.what || e.text) + '.' }),
+    h('div', { class: 'hint', text: 'Risk: ' + (e.risk || '') }),
+    e.url ? h('div', { class: 'hint', text: 'Address: ' + e.url.slice(0, 140) }) : null,
+    e.status === 'trusted' ? h('div', { class: 'hint', text: 'Opened automatically at ' + new Date(e.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ': both pages belong to ' + (e.provider || 'a trusted provider') + '.' })
+      : allowed ? h('div', { class: 'hint', text: 'Allowed once at ' + new Date(e.decidedAt || e.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '. Opened in its own isolated tab.' })
+      : e.status === 'blocked' && e.canOpen ? h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Allow once', title: 'Opens the page in its own isolated tab', onclick: () => guardAllow(e.id).then(() => loadCircles(true)) })) : null);
+  /* collapsible lists: a click on the heading folds or unfolds it; one that holds the entry you came for opens by itself */
+  const group = (key, title, list, allowed, empty) => {
+    if (guardScroll && list.some(e => e.id === hlGid)) guardOpen[key] = true;
+    const open = guardOpen[key];
+    body.append(h('button', { class: 'gh', type: 'button', 'aria-expanded': String(open), title: open ? 'Click to fold' : 'Click to unfold', onclick: () => { guardOpen[key] = !guardOpen[key]; schedulePanel(); } }, h('span', { class: 'gcaret', text: open ? '\u25be' : '\u25b8' }), h('b', { text: title }), h('span', { class: 'gcount', text: String(list.length) })));
+    if (!open) return;
+    if (!list.length) body.append(h('div', { class: 'hint', text: empty }));
+    for (const e of list) body.append(entry(e, allowed));
+  };
+  group('blocked', 'Blocked', cross.filter(e => e.status === 'blocked'), false, 'Nothing blocked.');
+  group('allowed', 'Allowed once', cross.filter(e => e.status === 'allowed'), true, 'Nothing allowed.');
+  group('trusted', 'Trusted providers (opened automatically)', cross.filter(e => e.status === 'trusted'), false, 'Nothing.');
+  group('contained', 'Contained', cross.filter(e => e.status === 'contained'), false, 'Nothing.');
+  body.append(h('div', { class: 'sh big', text: 'Other things pages tried' }));
+  if (!other.length) body.append(h('div', { class: 'hint', text: 'Nothing so far.' }));
+  for (const e of other) body.append(h('div', { class: 'warn ' + (/clipboard|screen/.test(e.kind) ? 'high' : 'warn') }, h('b', { text: (e.host || 'A page') + ': ' }), e.text, e.detail ? h('div', { class: 'hint', text: e.detail }) : null));
+  if (guardScroll) { guardScroll = false; setTimeout(() => { const t = body.querySelector(hlInfo ? '#guardinfo' : '.gentry.hl') || body.querySelector('#guardinfo'); if (t) t.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 60); }
   if (g.log.length) body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear log', onclick: () => call('guard:clear').then(loadCircles) })));
+  body.append(sw('Protect Google sign-ins automatically', 'Moves Gmail and Google sign-in into their own "Google" container the moment they start, apart from your other tabs.', g.protectGoogle !== false, v2 => call('settings:set', { protectGoogle: v2 })));
   body.append(sw('Protect Microsoft 365 sign-ins automatically', 'Moves any Office 365 / Outlook / SharePoint / Entra sign-in into its own "Microsoft 365" container the moment it starts.', g.protectM365, v2 => call('settings:set', { protectM365: v2 })));
 }
 /* ---- Microsoft 365 tokens ---- */
@@ -404,7 +446,7 @@ function dlStrip() {
 const recorders = new Map();
 async function startRecording(audioOnly) {
   let id;
-  try { id = (await window.silo.invoke('rec:begin', S.activeId, !!audioOnly)).id; } catch (err) { toast(String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '')); return; }
+  try { id = (await window.silo.invoke('rec:begin', S.activeId, !!audioOnly, audioOnly ? S.settings.recSoundFormat : S.settings.recVideoFormat)).id; } catch (err) { toast(String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '')); return; }
   let stream;
   try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { max: 30 } }, audio: true }); } catch (err) { call('rec:end', id, false); toast('Could not capture this tab (' + (err && err.name || 'error') + ').'); return; }
   const out = audioOnly ? new MediaStream(stream.getAudioTracks()) : stream;
@@ -421,7 +463,7 @@ async function startRecording(audioOnly) {
 window.silo.on('rec:stop', id => { const mr = recorders.get(id); if (mr && mr.state !== 'inactive') mr.stop(); });
 const recording = () => S && S.downloads.find(d => d.kind === 'record' && d.state === 'progressing');
 
-function started() { toast('Download started. Progress is shown here and on the download button.'); }
+function started(r) { if (r && r.ok) toast('Download started. Progress is shown here and on the download button.'); }   // only when it really started: a refusal shows its own message
 /* ---- mix audio and video ---- */
 const mix = { video: null, audio: null, mode: 'replace', volume: 100, extra: { video: [], audio: [] } };
 function mixSection() {
@@ -496,6 +538,8 @@ document.addEventListener('change', e => { if (e.target && e.target.tagName === 
 function drawPanel() {
   if (selectActive()) { clearTimeout(selT); selT = setTimeout(() => { if (S && S.panelOpen && panel) drawPanel(); }, 300); return; }
   const body = $('#pbody'); const keepScroll = body.scrollTop; const focus = document.activeElement && document.activeElement.id;
+  // An empty slot (null/false) or a list passed straight to append() would otherwise be written on the page as the word "null" or "[object …]".
+  body.append = (...nodes) => Element.prototype.append.apply(body, nodes.flat(Infinity).filter(n => n != null && n !== false));
   body.textContent = ''; const t = active(); const title = $('#ptitle');
   if (panel === 'site') {
     title.textContent = 'Site protections';
@@ -532,36 +576,66 @@ function drawPanel() {
         h('button', { class: 'btn', text: 'Check my visible IP address', onclick: () => call('tab:new', { container: 'iso', url: 'https://api.ipify.org' }) })));
   } else if (panel === 'media') {
     title.textContent = 'Audio and video';
-    const strip = dlStrip(); if (strip) body.append(strip);
+    const wrap = h('div', { class: 'mp' }); body.append(wrap);
+    wrap.append(h('div', { class: 'mphead' }, h('span', { class: 'hint', text: 'Download copies a file from the site. Record captures what you see and hear.' }), h('button', { class: 'linkbtn', type: 'button', text: 'How it works', onclick: () => { panel = 'mediahelp'; drawPanel(); body.scrollTop = 0; } })));
+    const strip = dlStrip(); if (strip) wrap.append(strip);
     const rc = recording();
-    body.append(h('div', { class: 'sec' }, h('h3', { text: 'Record what is playing in this tab' }),
-      rc ? [h('div', { class: 'hint', text: 'Recording ' + rc.name + ' · ' + fmt(rc.received) + '. Keep this tab in front.' }), h('button', { class: 'btn dng', text: 'Stop and save', onclick: () => call('rec:stop', rc.id) })]
-        : [h('div', { class: 'hint', text: 'Saves what this tab shows and plays, exactly as you see and hear it, as a .webm file in Downloads. Works on pages and players the other options cannot save. Kept on your computer only. Protected (DRM) video records black or silent. Only record what you have the right to keep.' }),
-          h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Record video and sound', onclick: () => startRecording(false) }), h('button', { class: 'btn', text: 'Record sound only', onclick: () => startRecording(true) })),
-          S.edition === 'drm' ? null : h('div', { class: 'hint', text: 'To play protected (DRM) video such as Netflix, use \u201cSilos with DRM Enabled\u201d from nesiam.com/browser. This standard build does not include it.' })]));
-    body.append(h('div', { class: 'hint', text: 'Only save media you have the right to keep. DRM-protected streams and sites whose terms forbid downloading are not supported and are your responsibility.' }));
     const biggest = k => S.media.filter(m => m.kind === k).sort((x, y) => (y.size || 0) - (x.size || 0))[0];
     const bv = biggest('video'), ba = biggest('audio');
-    if (bv && ba) body.append(h('div', { class: 'sec' }, h('h3', { text: 'Video with sound, in one file' }),
-      h('div', { class: 'hint', text: 'This page serves the picture and the sound separately. One button saves both and joins them for you.' }),
-      h('div', { class: 'hint', text: 'Picture: ' + (bv.size ? fmt(bv.size) : 'video file') + '   Sound: ' + (ba.size ? fmt(ba.size) : 'audio file') + ' (largest of each is used)' }),
-      h('button', { class: 'btn pri', text: 'Save video with sound', onclick: () => call('media:download', { mode: 'together', videoUrl: bv.url, audioUrl: ba.url }).then(started) })));
-    else if (bv) body.append(h('div', { class: 'hint', text: 'Only a video file was found. Many sites keep the sound in a separate file that appears once you press play. If your saved video has no sound, use “Save video with sound” under Whole page below.' }));
-    body.append(h('div', { class: 'sec' }, h('h3', { text: 'Found on this page (' + S.media.length + ')' }),
-      S.media.length ? S.media.map(m => h('div', { class: 'item' }, h('div', null, h('span', { class: 'pill', text: m.kind.toUpperCase() }), m.size ? fmt(m.size) : ''), h('div', { class: 'u', text: m.url.length > 140 ? m.url.slice(0, 140) + '…' : m.url }),
-        h('div', { class: 'row' }, h('button', { class: 'btn pri', text: m.kind === 'hls' || m.kind === 'dash' ? 'Save stream' : m.kind === 'audio' ? 'Save audio' : 'Save video', onclick: () => call('media:download', { mode: m.kind === 'hls' || m.kind === 'dash' ? 'stream' : 'direct', url: m.url }).then(started) }),
-          m.kind === 'hls' || m.kind === 'dash' ? h('button', { class: 'btn', text: 'Audio only', onclick: () => call('media:download', { mode: 'stream', url: m.url, audioOnly: true }).then(started) }) : null)))
-        : h('div', { class: 'hint', text: 'Nothing detected yet. Press play on the page, then check again. Streams that use encrypted or segmented delivery may need the option below.' })));
     const ts = toolsInfo;
-    body.append(h('div', { class: 'sec' }, h('h3', { text: 'Video tools' }),
-      h('div', { class: 'hint', text: !ts ? 'Checking…' : (ts.ytdlp.ok ? 'yt-dlp: ready. ' : 'yt-dlp: not installed. ') + (ts.ffmpeg.ok ? 'ffmpeg: ready.' : ts.ffmpegInstallable ? 'ffmpeg: not installed.' : 'ffmpeg: not installed (on a Mac: brew install ffmpeg).') }),
-      ts && (!ts.ytdlp.ok || (!ts.ffmpeg.ok && ts.ffmpegInstallable)) ? h('button', { class: 'btn pri', disabled: ts.installing, text: ts.installing ? 'Installing… see Downloads' : 'Install video tools', onclick: () => { call('tools:install').then(s => { toolsInfo = s; if (panel === 'media') drawPanel(); }); toolsInfo = Object.assign({}, ts, { installing: true }); drawPanel(); toast('Downloading from github.com and checking checksums'); } }) : null,
-      h('div', { class: 'hint', text: 'Downloads yt-dlp and ffmpeg from their official GitHub releases into this app’s own folder and verifies their checksums. Nothing is installed system-wide.' })));
-    body.append(h('div', { class: 'sec' }, h('h3', { text: 'Whole page with yt-dlp' }), h('div', { class: 'hint', text: 'Finds the best picture and the best sound for this page and joins them into one file automatically. Joining video and audio needs ffmpeg.' }),
-      h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Save video with sound', onclick: () => call('media:page', false).then(started) }), h('button', { class: 'btn', text: 'Sound only (mp3)', onclick: () => call('media:page', true).then(started) }))));
-    body.append(h('div', { class: 'sec' }, h('h3', { text: 'Tool paths' }),
-      h('div', { class: 'field' }, h('label', { for: 'ytp', text: 'yt-dlp' }), h('input', { type: 'text', id: 'ytp', value: S.settings.ytdlpPath, onchange: e => call('settings:set', { ytdlpPath: e.target.value }) })),
-      h('div', { class: 'field' }, h('label', { for: 'ffp', text: 'ffmpeg' }), h('input', { type: 'text', id: 'ffp', value: S.settings.ffmpegPath, onchange: e => call('settings:set', { ffmpegPath: e.target.value }) }))));
+    const web = !!t && /^https?:/i.test(t.url || ''), noWeb = web ? null : 'Open a web page first';
+    // 1. the easy way
+    wrap.append(h('div', { class: 'sec' }, h('h3', { text: '1. Download this page\u2019s video' }),
+      h('div', { class: 'hint', text: web ? 'The simplest way. Gets the best picture and sound and joins them into one file.' : 'Open a web page with a video first. This works on the page you are viewing.' }),
+      h('div', { class: 'row stack' }, h('button', { class: 'btn pri', disabled: !web, title: noWeb, text: 'Download video with sound', onclick: () => call('media:page', false).then(started) }), h('button', { class: 'btn', disabled: !web, title: noWeb, text: 'Download sound only (mp3)', onclick: () => call('media:page', true).then(started) }))));
+    // 2. what the page itself loads
+    wrap.append(h('div', { class: 'sec' }, h('h3', { text: '2. Found on this page (' + S.media.length + ')' }),
+      bv && ba ? [h('div', { class: 'hint', text: 'This page keeps picture and sound in separate files. One button downloads both and joins them.' }),
+        h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Download video with sound', onclick: () => call('media:download', { mode: 'together', videoUrl: bv.url, audioUrl: ba.url }).then(started) }))] : null,
+      S.media.length ? S.media.map(m => h('div', { class: 'item' }, h('div', null, h('span', { class: 'pill', text: m.kind.toUpperCase() }), m.size ? fmt(m.size) : ''), h('div', { class: 'u', text: m.url.length > 140 ? m.url.slice(0, 140) + '…' : m.url }),
+        h('div', { class: 'row' }, h('button', { class: 'btn pri', text: m.kind === 'hls' || m.kind === 'dash' ? 'Download stream' : m.kind === 'audio' ? 'Download audio' : 'Download video', onclick: () => call('media:download', { mode: m.kind === 'hls' || m.kind === 'dash' ? 'stream' : 'direct', url: m.url }).then(started) }),
+          m.kind === 'hls' || m.kind === 'dash' ? h('button', { class: 'btn', text: 'Download audio only', onclick: () => call('media:download', { mode: 'stream', url: m.url, audioOnly: true }).then(started) }) : null)))
+        : h('div', { class: 'hint', text: 'Nothing found yet. Press play on the page, then open this panel again.' }),
+      bv && !ba ? h('div', { class: 'hint', text: 'Only a picture file was found. If the downloaded video has no sound, use option 1.' }) : null));
+    // 3. record the tab
+    wrap.append(h('div', { class: 'sec' }, h('h3', { text: '3. Record this tab' }),
+      rc ? [h('div', { class: 'hint', text: 'Recording ' + rc.name + ' \u00b7 ' + fmt(rc.received) + '. Keep this tab in front.' }), h('div', { class: 'row' }, h('button', { class: 'btn dng', text: 'Stop and save', onclick: () => call('rec:stop', rc.id) }))]
+        : [h('div', { class: 'hint', text: 'For pages the other options cannot download. Records what you see and hear.' }),
+          h('div', { class: 'row2' },
+            h('div', { class: 'field' }, h('label', { for: 'rvf', text: 'Video format' }), h('select', { id: 'rvf', class: 'f', onchange: e => call('settings:set', { recVideoFormat: e.target.value }) }, [['webm', 'WebM'], ['mkv', 'MKV'], ['mp4', 'MP4'], ['mov', 'MOV']].map(([v, l]) => h('option', { value: v, text: l, selected: (S.settings.recVideoFormat || 'webm') === v })))),
+            h('div', { class: 'field' }, h('label', { for: 'rsf', text: 'Sound-only format' }), h('select', { id: 'rsf', class: 'f', onchange: e => call('settings:set', { recSoundFormat: e.target.value }) }, [['webm', 'WebM'], ['mp3', 'MP3'], ['m4a', 'M4A']].map(([v, l]) => h('option', { value: v, text: l, selected: (S.settings.recSoundFormat || 'webm') === v }))))),
+          h('div', { class: 'row' }, h('button', { class: 'btn pri', disabled: !web, title: noWeb, text: 'Record video and sound', onclick: () => startRecording(false) }), h('button', { class: 'btn', disabled: !web, title: noWeb, text: 'Record sound only', onclick: () => startRecording(true) })),
+          web ? null : h('div', { class: 'hint', text: 'Open the page you want to record first.' }),
+          ts && !ts.ffmpeg.ok ? h('div', { class: 'hint', text: 'Formats other than WebM need the video tools (below).' }) : null]));
+    // 4. tools
+    wrap.append(h('div', { class: 'sec' }, h('h3', { text: '4. Video tools' }),
+      h('div', { class: 'hint', text: !ts ? 'Checking\u2026' : (ts.ytdlp.ok ? 'yt-dlp ready' : 'yt-dlp not installed') + ' \u00b7 ' + (ts.ffmpeg.ok ? 'ffmpeg ready' : ts.ffmpegInstallable ? 'ffmpeg not installed' : 'ffmpeg not installed (Mac: brew install ffmpeg)') }),
+      ts && (!ts.ytdlp.ok || (!ts.ffmpeg.ok && ts.ffmpegInstallable)) ? h('div', { class: 'row' }, h('button', { class: 'btn pri', disabled: ts.installing, text: ts.installing ? 'Installing\u2026 see Downloads' : 'Install video tools', onclick: () => { call('tools:install').then(s => { toolsInfo = s; if (panel === 'media') drawPanel(); }); toolsInfo = Object.assign({}, ts, { installing: true }); drawPanel(); toast('Downloading from github.com and checking checksums'); } })) : null,
+      h('div', { class: 'row' }, h('button', { class: 'linkbtn', type: 'button', text: mediaAdv ? 'Hide tool paths' : 'Tool paths\u2026', onclick: () => { mediaAdv = !mediaAdv; drawPanel(); } })),
+      mediaAdv ? [h('div', { class: 'field' }, h('label', { for: 'ytp', text: 'yt-dlp' }), h('input', { type: 'text', id: 'ytp', value: S.settings.ytdlpPath, onchange: e => call('settings:set', { ytdlpPath: e.target.value }) })),
+        h('div', { class: 'field' }, h('label', { for: 'ffp', text: 'ffmpeg' }), h('input', { type: 'text', id: 'ffp', value: S.settings.ffmpegPath, onchange: e => call('settings:set', { ffmpegPath: e.target.value }) }))] : null));
+    wrap.append(h('div', { class: 'hint', text: 'Only download or record what you have the right to keep. Protected (DRM) video is not supported.' }));
+  } else if (panel === 'mediahelp') {
+    title.textContent = 'How saving works';
+    const wrap = h('div', { class: 'mp' }); body.append(wrap);
+    const P = (t) => h('div', { class: 'hint', text: t });
+    wrap.append(h('div', { class: 'mphead' }, h('button', { class: 'linkbtn', type: 'button', text: '\u2190 Back to Audio and video', onclick: () => { panel = 'media'; drawPanel(); body.scrollTop = 0; } })),
+      h('div', { class: 'sec' }, h('h3', { text: '1. Download this page\u2019s video' }),
+        P('Uses the yt-dlp tool to find the best picture and the best sound for the page, then ffmpeg joins them into one file. It works on most video sites. The file goes to Downloads and its progress shows under the download arrow.'),
+        P('\u201cDownload sound only (mp3)\u201d does the same but keeps just the sound.')),
+      h('div', { class: 'sec' }, h('h3', { text: '2. Found on this page' }),
+        P('These are the media files the page itself loaded while you watched. A plain video or audio file is downloaded exactly as it is. A stream (HLS or DASH) is put together from its pieces, which needs ffmpeg.'),
+        P('Many sites send the picture and the sound as two files. When both are found you get one button that downloads both and joins them.')),
+      h('div', { class: 'sec' }, h('h3', { text: '3. Record this tab' }),
+        P('Unlike a download, nothing is copied from the site. It works like a screen recording of this one tab, with its sound, so you get what you see and hear. Use it when the other options cannot download the page. Keep the tab in front while it records, then press Stop and save.'),
+        P('WebM is saved right away. MKV keeps the recording as it is, with no loss of quality. MP4 and MOV are converted to H.264 video with AAC sound, which plays almost everywhere; this takes a moment after you stop. MP3 and M4A keep only the sound. All formats except WebM need ffmpeg.'),
+        P('Recordings stay on your computer. If a conversion fails, the original WebM file is kept.')),
+      h('div', { class: 'sec' }, h('h3', { text: '4. Video tools' }),
+        P('yt-dlp and ffmpeg are downloaded from their official GitHub releases into this app\u2019s own folder, and their checksums are verified. Nothing is installed system-wide. If you already have them, enter their paths under \u201cTool paths\u201d.')),
+      h('div', { class: 'sec' }, h('h3', { text: 'Protected (DRM) video' }),
+        P(S.edition === 'drm' ? 'Protected video such as Netflix records as a black picture or with no sound, and cannot be saved. Allow protected video per site in the shield panel to play it.' : 'Protected video such as Netflix records as a black picture or with no sound, and cannot be saved. To play it, use \u201cSilos with DRM Enabled\u201d from nesiam.com/browser. This standard build does not include it.')),
+      h('div', { class: 'sec' }, h('h3', { text: 'Your responsibility' }),
+        P('Only download or record what you have the right to keep. Some sites\u2019 terms forbid downloading, and that is up to you.')));
   } else if (panel === 'addc') {
     title.textContent = 'New container';
     const name = h('input', { type: 'text', id: 'cname', placeholder: 'e.g. Banking', maxlength: '24', value: addName, autocomplete: 'off', oninput: e => { addName = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') create(); } });
@@ -570,6 +644,13 @@ function drawPanel() {
       h('div', { class: 'field' }, h('label', { for: 'cname', text: 'Name' }), name),
       h('div', { class: 'row' }, ADD_COLORS.map(c => h('button', { class: 'btn', style: 'background:' + c + ';width:30px;height:30px;padding:0;' + (c === addColor ? 'outline:3px solid var(--ink);outline-offset:2px' : ''), 'aria-label': 'Colour ' + c, 'aria-pressed': String(c === addColor), onclick: () => { addColor = c; drawPanel(); } }))),
       h('button', { class: 'btn pri', style: 'margin-top:12px', text: 'Create', onclick: create }));
+  } else if (panel === 'renc') {
+    title.textContent = 'Rename container';
+    const nm = h('input', { type: 'text', id: 'rname', maxlength: '24', value: renName, autocomplete: 'off', oninput: e => { renName = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') save(); } });
+    const save = () => call('container:rename', renFrom, renName).then(r => { if (r && r.ok) { closePanel(); toast('Container renamed'); } else toast((r && r.msg) || 'Could not rename.'); });
+    body.append(h('div', { class: 'hint', text: 'Only the name changes. Its sign-ins, open tabs and stored items stay with it.' }),
+      h('div', { class: 'field' }, h('label', { for: 'rname', text: 'New name for "' + renFrom + '"' }), nm),
+      h('button', { class: 'btn pri', style: 'margin-top:12px', text: 'Rename', onclick: save }));
   } else if (panel === 'privacy') {
     title.textContent = 'Privacy report';
     body.append(seg([['tab', 'This tab'], ['all', 'Open tabs'], ['days', 'By day']], reportScope, v => { reportScope = v; reportData = null; repDays = null; loadReport(); }));
@@ -615,7 +696,8 @@ function drawPanel() {
     body.append(h('div', { class: 'field' }, h('input', { type: 'text', id: 'hq', placeholder: 'Search history', value: histQuery, autocomplete: 'off', oninput: e => { histQuery = e.target.value; clearTimeout(hqT); hqT = setTimeout(loadHistory, 250); } })));
     if (!histData) { body.append(h('div', { class: 'hint', text: 'Loading…' })); loadHistory(); }
     else {
-      body.append(sw('Keep history', 'Saved only on this computer: page addresses and titles, never page content. Also feeds the daily privacy report.', histData.keep, v => call('settings:set', { keepHistory: v }).then(loadHistory)),
+      body.append(sw('Pause background tabs', 'A tab you have not opened for a minute is frozen so it stops using your processor and battery. It wakes when you open it. Tabs playing sound or recording are never paused.', S.settings.freezeBackground !== false, v => call('settings:set', { freezeBackground: v })),
+        sw('Keep history', 'Saved only on this computer: page addresses and titles, never page content. Also feeds the daily privacy report.', histData.keep, v => call('settings:set', { keepHistory: v }).then(loadHistory)),
         h('div', { class: 'hint', text: 'Keep for' }), seg([[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year']], histData.keepDays, v => call('settings:set', { historyDays: v }).then(loadHistory)));
       if (!histData.days.length) body.append(h('div', { class: 'hint', style: 'margin-top:12px', text: histQuery ? 'No matches.' : 'No history yet.' }));
       histData.days.forEach((d, i) => body.append(dayGroup('his:' + d.day, dayLabel(d.day), d.entries.length + (d.entries.length === 1 ? ' page' : ' pages'), histQuery ? true : i === 0,
@@ -634,7 +716,7 @@ function drawPanel() {
     body.append(
       h('div', { class: 'sec' }, h('h3', { text: 'Appearance' }), seg([['system', 'Match my PC'], ['light', 'Light'], ['dark', 'Dark']], th.mode, v => call('settings:set', { theme: { mode: v } }))),
       h('div', { class: 'sec' }, h('h3', { text: 'Color' }),
-        h('div', { class: 'swatches', role: 'group', 'aria-label': 'Accent color' }, THEME_ACCENTS.filter(a => a.id !== 'original').map(a => h('button', { type: 'button', class: 'swatch', title: a.label, 'aria-label': a.label, 'aria-pressed': String(a.id === th.accent), style: 'background:' + (isDark() ? a.dark[0] : a.light[0]), onclick: () => call('settings:set', { theme: { accent: a.id } }) }, a.id === th.accent ? '\u2713' : ''))),
+        h('div', { class: 'swatches', role: 'group', 'aria-label': 'Accent color' }, THEME_ACCENTS.filter(a => a.id !== 'original').map(a => h('button', { type: 'button', class: 'swatch', title: a.label, 'aria-label': a.label, 'aria-pressed': String(a.id === th.accent), style: 'background:' + a.light[0], onclick: () => call('settings:set', { theme: { accent: a.id } }) }, a.id === th.accent ? '\u2713' : ''))),
         h('div', { class: 'hint', text: 'Selected: ' + THEME_ACCENTS.find(a => a.id === th.accent).label + '. Colors the top row, tab strip, toolbar, side panels and the frame around the page. Light and dark also set the page background, the new-tab page and websites that follow your preference.' }),
         h('button', { type: 'button', class: 'btn', style: 'margin-top:10px', onclick: () => call('settings:set', { theme: { mode: 'system', accent: 'original' } }) }, 'Reset to original colors')));
   } else if (panel === 'settings') {
@@ -651,7 +733,6 @@ function drawPanel() {
         upd.verify ? h('div', { class: 'hint', style: 'color:' + (upd.verify.verdict === 'match' ? 'var(--ok)' : upd.verify.verdict === 'nomatch' ? 'var(--bad)' : 'inherit') + ';font-weight:600;user-select:text', text: (upd.verify.verdict === 'match' ? 'OK: ' : upd.verify.verdict === 'nomatch' ? 'WARNING: ' : '') + upd.verify.file + ' — ' + upd.verify.msg }) : null,
         upd.verify && upd.verify.sha ? h('div', { class: 'hint', style: 'user-select:text;word-break:break-all', text: 'SHA-256: ' + upd.verify.sha }) : null,
         upd.file ? h('div', { class: 'row' }, h('button', { class: 'ibtn', type: 'button', title: 'Show in folder', 'aria-label': 'Show the downloaded file in its folder', text: '\u{1F4C1}', onclick: () => call('update:reveal') }), h('b', { text: upd.file }), h('button', { class: 'btn pri', type: 'button', text: 'Run installer', onclick: () => call('update:run').then(r => { upd.msg = r.msg; drawPanel(); }) })) : null),
-      h('div', { class: 'sec' }, h('h3', { text: 'Isolation' }), seg([[true, 'Strict: every tab sealed'], [false, 'Allow containers']].map(([v, l]) => [String(v), l]), String(s.strictIsolation), v => call('settings:set', { strictIsolation: v === 'true' })), h('div', { class: 'hint', text: s.strictIsolation ? 'Every tab is its own sealed silo and forgets everything when closed. You will need to sign in again each time.' : 'You can open tabs in named containers (Work, Personal) that keep sign-ins, shared only by tabs in the same container. Isolated tabs stay sealed.' })),
       h('div', { class: 'sec' }, h('h3', { text: 'Cookies' }), seg([['all', 'Allow all'], ['third-party', 'Block third-party'], ['none', 'Block all']], s.cookieMode, v => call('settings:set', { cookieMode: v })), h('div', { class: 'hint', text: 'Third-party cookies are the ones ad and tracking sites set from inside other pages. Per-site exceptions are under the shield button.' })),
       h('div', { class: 'sec' }, h('h3', { text: 'Security' }),
         sw('HTTPS only', 'Upgrade plain http to https. If the secure version fails you are asked before using http. Local addresses are exempt.', s.httpsOnly, v => call('settings:set', { httpsOnly: v })),
@@ -661,12 +742,14 @@ function drawPanel() {
         sw('Warn before risky links', 'Raw IP addresses, @ tricks, lookalike brand names and abused domain endings get a warning page first.', s.warnRiskyLinks, v => call('settings:set', { warnRiskyLinks: v }))),
       h('div', { class: 'sec' }, h('h3', { text: 'Search engine' }), seg([['duckduckgo', 'DuckDuckGo'], ['startpage', 'Startpage'], ['google', 'Google'], ['bing', 'Bing']], s.searchEngine, v => call('settings:set', { searchEngine: v }))),
       h('div', { class: 'sec' }, h('h3', { text: 'Always on' }), h('ul', { class: 'hint', style: 'padding-left:18px;margin:0' }, ['Each tab is a separate sandboxed process with its own storage', 'Camera, microphone, location and notification requests are denied', 'Certificate errors cannot be bypassed', 'Cross-site Referer is cut to the site name; Global Privacy Control is sent', 'Pages cannot open file, data or custom-protocol addresses', 'Risky download types ask before saving'].map(x => h('li', { text: x })))),
-      s.strictIsolation ? null : h('div', { class: 'sec' }, h('h3', { text: 'Containers' }), h('div', { class: 'hint', text: 'Isolated tabs forget everything when closed. A container such as Work keeps your sign-in for the tabs you open in it, and nothing else can reach it.' }), S.containers.map(c => h('div', { class: 'row' }, h('span', { class: 'pill', style: 'background:' + c.color + ';color:#fff;border:0', text: c.name }))), h('button', { class: 'btn', text: 'Add a container', onclick: addContainer })));
+      h('div', { class: 'sec' }, h('h3', { text: 'Containers' }), h('div', { class: 'hint', text: 'Isolated tabs forget everything when closed. A container such as Work keeps your sign-in for the tabs you open in it, and nothing else can reach it.' }), S.containers.map(c => h('div', { class: 'row' }, h('span', { class: 'pill', style: 'background:' + c.color + ';color:#fff;border:0', text: c.name }))), h('button', { class: 'btn', text: 'Add a container', onclick: addContainer })));
   }
   body.scrollTop = keepScroll; if (focus && document.getElementById(focus) && document.getElementById(focus) !== document.activeElement) { const f = document.getElementById(focus); if (f.tagName === 'INPUT' && f.type !== 'checkbox') { f.focus(); try { f.setSelectionRange(f.value.length, f.value.length); } catch (e) { /* not a text field */ } } }
 }
 let addName = '', addColor = '#2f6fed';
 const ADD_COLORS = ['#2f6fed', '#1f9d6b', '#c2410c', '#9333ea', '#be185d', '#0e7490', '#a16207'];
+let renFrom = '', renName = '', mediaAdv = false;
+function renameContainer(name) { clearInterval(reportTimer); renFrom = name; renName = name; panel = 'renc'; call('panel', true); S.panelOpen = true; drawPanel(); $('#panel').hidden = false; }
 function addContainer() { clearInterval(reportTimer); addName = ''; addColor = ADD_COLORS[0]; panel = 'addc'; call('panel', true); S.panelOpen = true; drawPanel(); $('#panel').hidden = false; }
 
 /* ---------- wiring ---------- */
@@ -687,6 +770,68 @@ window.silo.on('dl-done', () => dlPop(true)); $('#setbtn').onclick = () => openP
 $('#pclose').onclick = closePanel;
 window.silo.on('state', s => { S = s; render(); });
 window.silo.on('toast', toast);
+/* A tab that tried to reach another tab: it shakes and a small 3D note rises above it.
+   On the note, the status word (Blocked) opens a list: Blocked, Allowed, Info. Clicking the rest of the note opens Containers & guard at that entry. */
+const shakeAt = new Map(), pendingNote = new Map();   // pendingNote: tabs with an attempt the user has not looked at yet
+let guardFocus = { gid: 0, until: 0 }, guardInfoUntil = 0, guardScroll = false;
+const guardOpen = { blocked: true, allowed: true, trusted: false, contained: false };   // which lists are expanded in Containers & guard
+function showGuard(gid, info) {
+  guardFocus = { gid: gid || 0, until: Date.now() + 15000 };
+  if (info) guardInfoUntil = Date.now() + 15000;
+  guardScroll = true;
+  for (const [k, v] of pendingNote) if (v.gid === gid) pendingNote.delete(k);
+  render();
+  if (!S.panelOpen || panel !== 'circles') openPanel('circles'); else loadCircles(true);
+  setTimeout(() => { if (panel === 'circles') schedulePanel(); }, 15100);   // the highlight ends
+}
+function guardAllow(gid) {
+  return call('guard:set', gid, 'allowed').then(r => {
+    if (!r || !r.ok) { toast('This one cannot be allowed any more.'); return false; }
+    for (const [k, v] of pendingNote) if (v.gid === gid) pendingNote.delete(k);
+    render(); if (panel === 'circles') loadCircles(true); return true;
+  });
+}
+window.silo.on('tab-shake', d => {
+  if (!d || typeof d.id !== 'number') return;
+  shakeAt.set(d.id, Date.now()); pendingNote.set(d.id, d); render(); setTimeout(render, 700);   // the second draw clears the shake
+  const el = document.querySelector('.tab[data-tid="' + d.id + '"]'); if (!el) return;
+  const r = el.getBoundingClientRect();
+  document.querySelectorAll('.tabnote,.tabmenu').forEach(x => x.remove());
+  const blocked = d.status === 'blocked';
+  const word = blocked ? 'Blocked' : 'Contained';
+  const status = h('button', { class: 'tn-status', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'Choose what to do', text: word + ' \u25be' });
+  const text = h('span', { class: 'tn-text', text: blocked ? 'tried to open a tab' : 'tried to reach other tabs' });
+  const note = h('div', { class: 'tabnote', role: 'status', title: 'Click for details' }, status, text);
+  let gone = 0, menu = null;
+  /* stays about 30 seconds (and while the pointer is on it or its list is open), then fades; the tab keeps its red ! until you look at it */
+  const fade = delay => { clearTimeout(gone); gone = setTimeout(() => { note.classList.add('leaving'); if (menu) menu.remove(); setTimeout(() => note.remove(), 700); }, delay); };
+  const arm = () => { if (!menu) fade(30000); };
+  note.addEventListener('mouseenter', () => clearTimeout(gone)); note.addEventListener('mouseleave', arm);
+  text.onclick = () => { note.remove(); if (menu) menu.remove(); showGuard(d.gid, false); };
+  const closeMenu = () => { if (menu) { menu.remove(); menu = null; status.setAttribute('aria-expanded', 'false'); document.removeEventListener('mousedown', outside, true); } };
+  const outside = e => { if (menu && !menu.contains(e.target) && e.target !== status) closeMenu(); };
+  const pick = v => {
+    closeMenu();
+    if (v === 'info') { showGuard(d.gid, true); return; }
+    if (v === 'allowed') guardAllow(d.gid).then(ok => { if (!ok) return; note.classList.add('ok'); status.textContent = 'Allowed once'; status.disabled = true; text.textContent = 'opened once, in its own isolated tab'; fade(3500); });
+  };
+  status.onclick = e => {
+    e.stopPropagation();
+    if (menu) { closeMenu(); return; }
+    const opts = blocked ? [['blocked', 'Blocked', 'Keep it blocked (default)'], ['allowed', 'Allow once', 'Open it once, in its own isolated tab'], ['info', 'Info', 'Explain this in Containers & guard']] : [['blocked', 'Contained', 'Nothing to allow: it stays inside this container (default)'], ['info', 'Info', 'Explain this in Containers & guard']];
+    menu = h('div', { class: 'tabmenu', role: 'menu' }, opts.map(([v, l, t]) => h('button', { type: 'button', role: 'menuitemradio', 'aria-checked': String(v === 'blocked'), title: t, class: v === 'blocked' ? 'cur' : '', text: l, onclick: () => pick(v) })));
+    document.body.append(menu);
+    const nr = note.getBoundingClientRect();
+    menu.style.left = nr.left + 'px'; menu.style.top = (nr.bottom + 2) + 'px';
+    status.setAttribute('aria-expanded', 'true'); clearTimeout(gone);
+    document.addEventListener('mousedown', outside, true);
+    menu.querySelector('button').focus();
+  };
+  document.body.append(note);
+  note.style.left = Math.max(4, Math.min(innerWidth - note.offsetWidth - 4, r.left + r.width / 2 - note.offsetWidth / 2)) + 'px';
+  note.style.top = Math.max(0, r.top - note.offsetHeight - 2) + 'px';
+  arm();
+});
 window.silo.on('verify-file', () => { if (!S.panelOpen || panel !== 'settings') openPanel('settings'); verifyFile(); });
 window.silo.on('check-updates', () => { if (!S.panelOpen || panel !== 'settings') openPanel('settings'); checkUpdates(); });
 $('#bmlabel').addEventListener('click', () => openBmMenu($('#bmlabel'), 'all', 0));
