@@ -2,14 +2,14 @@
 const path = require('path');
 const fs = require('fs');
 const { spawn, spawnSync } = require('child_process');
-const { clipboard, app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, safeStorage, nativeImage, net, nativeTheme } = require('electron');
+const { clipboard, app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, safeStorage, nativeImage, net, nativeTheme, screen } = require('electron');
 const policy = require('./src/policy');
 const media = require('./src/media');
 const report = require('./src/report');
 const tools = require('./src/tools');
 const { History } = require('./src/history');
 const inspect = require('./src/inspect');
-require('electron').protocol.registerSchemesAsPrivileged([{ scheme: 'silo-empty', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, bypassCSP: true } }]);
+require('electron').protocol.registerSchemesAsPrivileged([{ scheme: 'silo-empty', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, bypassCSP: true } }, { scheme: 'silo-app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }, { scheme: 'silo-pdf', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 const siteinfo = require('./src/siteinfo'), circles = require('./src/circles'), certsLib = require('./src/certs'), m365 = require('./src/m365');
 const providers = require('./src/trusted');
 const phish = require('./src/phish'), qr = require('./src/qr'), imginfo = require('./src/imginfo'), emailc = require('./src/emailcheck'), { Feeds } = require('./src/feeds');
@@ -538,6 +538,9 @@ function widevineInfo() {
 }
 
 function configure(ses) {
+  /* A PDF you chose with "Open PDF file" is served to its own tab under a one-time address; no web page can ask for it (silo-pdf is not a web scheme) and nothing else on disk is reachable. */
+  try { ses.protocol.handle('silo-pdf', req => { if (/^https?:/i.test(req.referrer || '')) return new Response('Not found', { status: 404 });   /* a web page may not embed a local PDF, even if it somehow learned the address */
+    const tok = (new URL(req.url).pathname.split('/')[1] || ''); const f = pdfDocs.get(tok); if (!f) return new Response('Not found', { status: 404 }); try { return new Response(fs.readFileSync(f), { headers: { 'content-type': 'application/pdf', 'content-disposition': 'inline' } }); } catch (e) { return new Response('Could not read the file', { status: 500 }); } }); } catch (e) { /* already handled */ }
   try { ses.protocol.handle('silo-empty', req => { const ext = (new URL(req.url).pathname.split('.').pop()) || 'txt'; const e = EMPTY[ext] || EMPTY.txt; return new Response(e[1], { headers: { 'content-type': e[0], 'access-control-allow-origin': '*' } }); }); } catch (e) { /* already set */ }
   const key = ses.storagePath || ses; if (configured.has(key)) return; configured.add(key);
   ses.setCertificateVerifyProc((req, cb) => { try { recordCert(req); } catch (e) { /* never block on bookkeeping */ } cb(-3); });
@@ -693,6 +696,7 @@ function wireTab(tab) {
   wc.on('page-favicon-updated', (e, favs) => { const f = (favs || []).find(x => /^https?:|^data:image\/(png|jpeg|gif|x-icon)/i.test(x)); if (f && /^https?:/i.test(tab.url || '')) cacheIcon(tab, f); });
   wc.on('dom-ready', () => hideAds(tab));
   wc.on('did-finish-load', () => { hideAds(tab); setTimeout(() => inspectScan(tab), 400); setTimeout(() => checkTab(tab, true), 500); });
+  wc.on('did-frame-finish-load', () => updPdf(tab)); wc.on('did-navigate', () => updPdf(tab));
   wc.on('did-navigate', () => { tab.threat = null; tab.threatShown = ''; setTimeout(() => checkTab(tab, false), 0); });
   wc.on('did-navigate-in-page', (e, u, isMain) => { if (isMain) setTimeout(() => checkTab(tab, true), 600); });
   wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown') tab.lastInput = Date.now(); if (insp.on && mouse.type === 'mouseDown' && (mouse.button === 'left' || mouse.button === 'middle')) inspectAction(tab, { x: mouse.x, y: mouse.y }); });
@@ -739,7 +743,7 @@ function wireTab(tab) {
     const zl = wc.getZoomLevel(), zp = Math.round(Math.pow(1.2, zl) * 100);
     items.push({ label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }, { type: 'separator' },
       { label: 'Zoom in', click: () => wc.setZoomLevel(Math.min(5, wc.getZoomLevel() + .5)) }, { label: 'Zoom out', click: () => wc.setZoomLevel(Math.max(-5, wc.getZoomLevel() - .5)) }, { label: 'Reset zoom (' + zp + '%)', enabled: zl !== 0, click: () => wc.setZoomLevel(0) },
-      { type: 'separator' }, { label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
+      { type: 'separator' }, { label: 'Print\u2026', click: () => printPage(tab) }, { label: 'Save page as PDF\u2026', click: () => savePagePdf(tab) }, { label: 'Screenshot of the whole page', click: () => screenshotPage(tab) }, { label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
     Menu.buildFromTemplate(items).popup({ window: win });
   });
 }
@@ -784,6 +788,7 @@ function runAction(tab, raw) {
 function openUrl(tab, input) {
   const wc = tab.wc;
   if (input === 'silo://newtab') { tab.special = 'newtab'; tab.url = ''; tab.topHost = ''; tab.title = 'New tab'; wc.loadURL(newTabPage()); pushState(); return; }
+  if (/^silo-pdf:\/\/doc\/[0-9a-f]{24}\//.test(String(input)) && pdfDocs.has(String(input).split('/')[3])) { tab.special = ''; tab.upgradedFrom = ''; tab.url = String(input); wc.loadURL(String(input)).catch(() => {}); pushState(); return; }   // a PDF chosen with Open PDF file
   const url = policy.normalizeInput(input, S().searchEngine);
   if (!url) { toUi('toast', 'That kind of address cannot be opened from the address bar.'); return; }
   if (url === 'silo://newtab') return openUrl(tab, url);
@@ -801,6 +806,361 @@ function cdp(t, method, params) {
   const d = t.wc.debugger;
   try { if (!d.isAttached()) d.attach('1.3'); } catch (e) { return Promise.resolve(false); }
   return d.sendCommand(method, params || {}).then(() => true, () => false);
+}
+/* Screenshot of the WHOLE page, not just what is visible: the browser engine lays the page out at its full height and captures it in one go, so no scrolling or stitching is needed. Chrome limits one image to 16384 px, so a taller page is cut there and the toast says so. */
+const pdfDocs = new Map();   // token -> file the user picked in "Open PDF file"
+async function openPdfFile(file) {
+  if (!file) { const r = await dialog.showOpenDialog(win, { title: 'Open PDF file', defaultPath: app.getPath('documents'), properties: ['openFile'], filters: [{ name: 'PDF', extensions: ['pdf'] }] }); if (r.canceled || !r.filePaths[0]) return { ok: false, cancelled: true }; file = r.filePaths[0]; }
+  try {
+    const st = fs.statSync(file); if (!st.isFile() || st.size > 300 * 1024 * 1024) throw new Error('not a usable file');
+    const head = Buffer.alloc(1024); const fd = fs.openSync(file, 'r'); try { fs.readSync(fd, head, 0, 1024, 0); } finally { fs.closeSync(fd); }
+    if (!head.toString('latin1').includes('%PDF-')) throw new Error('that does not look like a PDF');
+    const tok = require('crypto').randomBytes(12).toString('hex'); pdfDocs.set(tok, file);
+    createTab({ url: 'silo-pdf://doc/' + tok + '/' + encodeURIComponent(path.basename(file)), container: 'iso', force: true });
+    return { ok: true };
+  } catch (e) { toUi('toast', 'Could not open that PDF: ' + String(e.message || e).slice(0, 100)); return { ok: false }; }
+}
+/* ---- PDF tools: organize pages (merge, split, delete, reorder, insert), convert to Word or text, OCR ----
+   They run in their own window (ui/pdftools.html). The PDFs are read here and handed over; nothing is uploaded anywhere. */
+const PDF_EXT_ID = 'mhjfbmdgcfjbbpaeojofohoefgiehjai';   // Chromium's built-in PDF viewer
+const isPdfUrl = u => { try { return /^silo-pdf:\/\/doc\//.test(u || '') || /\.pdf$/i.test(new URL(u).pathname); } catch (e) { return false; } };
+function updPdf(tab) {
+  if (tab.wc.isDestroyed()) return; let v = isPdfUrl(tab.url);
+  if (!v) { try { v = tab.wc.mainFrame.framesInSubtree.some(f => f.url.includes(PDF_EXT_ID)); } catch (e) { /* frame gone */ } }
+  if (!!tab.isPdf !== v) { tab.isPdf = v; pushState(); }
+}
+const PDF_MAX = 300 * 1024 * 1024;
+/* Fetch a PDF the tab is showing. Every redirect is a new request that is checked first: a public page must not be able to bounce this download to a device on your own network (a router, a printer, an internal server). Returns the bytes. */
+function fetchPdfSafe(ses, url, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const startPrivate = policy.isPrivateHost(policy.hostOf(url)); let done = false, req = null;
+    const fail = e => { if (done) return; done = true; try { req && req.abort(); } catch (x) { /* already over */ } reject(e instanceof Error ? e : new Error(String(e))); };
+    const check = async raw => {
+      const u = new URL(raw); if (!/^https?:$/.test(u.protocol)) throw new Error('That address is not a web address.');
+      if (startPrivate) return;
+      let priv = policy.isPrivateHost(u.hostname);
+      if (!priv && !require('net').isIP(u.hostname.replace(/^\[|\]$/g, ''))) { try { const r = await ses.resolveHost(u.hostname); priv = (r.endpoints || []).some(e => policy.isPrivateHost(e.address)); } catch (e) { /* the request fails on its own */ } }
+      if (priv) throw new Error('That PDF points to a device on your own network, so Silos did not fetch it.');
+    };
+    const go = async (target, hop) => {
+      if (hop > 5) return fail(new Error('The PDF address redirects too many times.'));
+      try { await check(target); } catch (e) { return fail(e); }
+      if (done) return;
+      let r; try { r = require('electron').net.request({ url: target, session: ses, redirect: 'manual', useSessionCookies: true }); } catch (e) { return fail(e); }
+      req = r;
+      r.on('redirect', (status, method, redirectUrl) => { try { r.abort(); } catch (e) { /* fine */ } go(redirectUrl, hop + 1); });
+      r.on('response', res => {
+        if (res.statusCode < 200 || res.statusCode >= 300) return fail(new Error('The PDF could not be downloaded (' + res.statusCode + ').'));
+        const cl = res.headers['content-length']; if ((+(Array.isArray(cl) ? cl[0] : cl) || 0) > maxBytes) return fail(new Error('That PDF is too large.'));
+        const chunks = []; let got = 0;   // read at most maxBytes, even if the server never says how long the file is
+        res.on('data', c => { got += c.length; if (got > maxBytes) return fail(new Error('That PDF is too large.')); chunks.push(Buffer.from(c)); });
+        res.on('end', () => { if (!done) { done = true; resolve(Buffer.concat(chunks)); } });
+        res.on('error', fail);
+      });
+      r.on('error', e => { if (req === r) fail(e); });
+      r.end();
+    };
+    go(url, 0);
+  });
+}
+async function pdfBytesOf(t) {
+  const u = t.url || ''; let buf, name;
+  if (/^silo-pdf:/.test(u)) { const f = pdfDocs.get(u.split('/')[3]); if (!f) throw new Error('That PDF is no longer available. Open it again.'); buf = fs.readFileSync(f); name = path.basename(f); }
+  else if (/^https?:/i.test(u)) {
+    buf = await fetchPdfSafe(t.ses, u, PDF_MAX); let nm = ''; try { nm = decodeURIComponent(path.basename(new URL(u).pathname)); } catch (e) { /* keep empty */ }
+    name = /\.pdf$/i.test(nm) ? nm : (policy.hostOf(u) || 'document') + '.pdf';
+  } else throw new Error('Open a PDF first.');
+  if (buf.length > PDF_MAX || !buf.slice(0, 1024).toString('latin1').includes('%PDF-')) throw new Error('That is not a PDF Silos can read.');
+  return { name: media.safeName(name) || 'document.pdf', buf };
+}
+/* The PDF tools window loads its page, scripts, fonts and OCR data through silo-app://app/..., which serves ONLY a short list of bundled folders. That way the window has no file: access at all
+   (a file: page could read any file on the PC), even if a hostile PDF ever got code running inside the PDF reader library. */
+const APP_ALLOW = ['ui/pdftools.html', 'ui/pdftools.js', 'ui/pdftools.css', 'node_modules/pdfjs-dist/build/', 'node_modules/pdfjs-dist/cmaps/', 'node_modules/pdfjs-dist/standard_fonts/', 'node_modules/tesseract.js/dist/', 'node_modules/tesseract.js-core/', 'node_modules/@tesseract.js-data/eng/'];
+const APP_MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', wasm: 'application/wasm', gz: 'application/octet-stream', bcmap: 'application/octet-stream', pfb: 'application/octet-stream', ttf: 'font/ttf', json: 'application/json' };
+function serveApp(req) {
+  try {
+    const u = new URL(req.url); if (u.host !== 'app') return new Response('Not found', { status: 404 });
+    const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '');
+    if (rel.includes('..') || rel.includes('\\') || rel.includes('\0') || !APP_ALLOW.some(a => rel === a || (a.endsWith('/') && rel.startsWith(a)))) return new Response('Not found', { status: 404 });
+    const file = path.join(__dirname, rel), real = fs.existsSync(file) ? file : null; if (!real || fs.statSync(real).isDirectory()) return new Response('Not found', { status: 404 });
+    return new Response(fs.readFileSync(real), { headers: { 'content-type': APP_MIME[path.extname(rel).slice(1).toLowerCase()] || 'application/octet-stream', 'cache-control': 'no-store' } });
+  } catch (e) { return new Response('Error', { status: 500 }); }
+}
+let ptWin = null, ptDocs = new Map(), ptSeq = 0, ptPending = [], ptMode = 'pages';
+const ptOk = e => !!ptWin && !ptWin.isDestroyed() && e.sender === ptWin.webContents;
+const ptDesc = d => ({ id: d.id, name: d.name, bytes: d.buf });
+async function openPdfTools(mode, tab, files) {
+  const list = [];
+  try {
+    if (tab && tab.isPdf) { const d = await pdfBytesOf(tab); const doc = { id: ++ptSeq, name: d.name, buf: d.buf }; ptDocs.set(doc.id, doc); list.push(doc); }
+    for (const f of files || []) { const b = fs.readFileSync(f); if (b.length > PDF_MAX || !b.slice(0, 1024).toString('latin1').includes('%PDF-')) continue; const doc = { id: ++ptSeq, name: path.basename(f), buf: b }; ptDocs.set(doc.id, doc); list.push(doc); }
+  } catch (e) { toUi('toast', String(e.message || e).slice(0, 120)); if (!list.length && mode !== 'pages') return false; }
+  if (ptWin && !ptWin.isDestroyed()) { ptWin.webContents.send('pdft:add', { docs: list.map(ptDesc), mode }); ptWin.show(); ptWin.focus(); return true; }
+  ptPending = list.map(ptDesc); ptMode = mode;
+  const z = ptWin = new BrowserWindow({ parent: win, width: 1120, height: 780, minWidth: 640, minHeight: 420, title: 'PDF tools', show: false, autoHideMenuBar: true, backgroundColor: '#e9eef3',
+    webPreferences: { preload: path.join(__dirname, 'ui', 'pdftools-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  z.setMenuBarVisibility(false); z.webContents.on('will-navigate', ev => ev.preventDefault()); z.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  z.webContents.on('render-process-gone', (e, d) => { if (d.reason !== 'clean-exit') { toUi('toast', 'The PDF tools stopped (a very large or damaged PDF?). Nothing was changed.'); if (!z.isDestroyed()) z.destroy(); } });
+  z.once('ready-to-show', () => { if (z.isDestroyed() || (TEST && process.env.MTL_SHOW !== '1')) return; z.show(); });
+  z.on('closed', () => { if (ptWin === z) { ptWin = null; ptDocs = new Map(); ptPending = []; } });
+  z.loadURL('silo-app://app/ui/pdftools.html');
+  return true;
+}
+function pdfMenu(tab) {
+  const t = tab || act(), on = !!(t && t.isPdf);
+  return Menu.buildFromTemplate([
+    { label: 'Organize pages (merge, split, delete, reorder)\u2026', click: () => openPdfTools('pages', t) },
+    { label: 'Convert to Word (.docx)\u2026', enabled: on, click: () => openPdfTools('convert', t) },
+    { label: 'Extract text, with OCR for scans\u2026', enabled: on, click: () => openPdfTools('convert', t) },
+    { type: 'separator' }, { label: 'Open PDF file\u2026', click: () => openPdfFile() }]);
+}
+const ptSave = async (title, name, ext, data) => {
+  if (TEST && process.env.SILO_PDFT_DIR) { const f = path.join(process.env.SILO_PDFT_DIR, name); fs.writeFileSync(f, data); return { ok: true, path: f }; }   // tests: no dialog
+  const r = await dialog.showSaveDialog(win, { title, defaultPath: path.join(app.getPath('downloads'), name), filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
+  if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
+  const file = new RegExp('\\.' + ext + '$', 'i').test(r.filePath) ? r.filePath : r.filePath + '.' + ext; fs.writeFileSync(file, data); noteSaved(file); return { ok: true, path: file };
+};
+function noteSaved(file) { try { const n = fs.statSync(file).size; downloads.unshift({ id: ++dlSeq, name: path.basename(file), kind: 'file', state: 'completed', received: n, total: n, path: file, error: '' }); pushState(); toUi('dl-done'); } catch (e) { /* ignore */ } }
+const baseName = n => String(n || 'document').replace(/\.pdf$/i, '').replace(/[^\w .\-()]+/g, '_').slice(0, 80) || 'document';
+function ptSources(order) {
+  const ids = []; for (const it of order) if (!it.blank && !ids.includes(it.doc)) ids.push(it.doc);
+  const sources = ids.map(id => { const d = ptDocs.get(id); if (!d) throw new Error('A document is no longer loaded.'); return d.buf; });
+  return { sources, order: order.map(it => it.blank ? { blank: true, w: it.w, h: it.h } : { src: ids.indexOf(it.doc), page: it.page, rotate: it.rotate }) };
+}
+ipcMain.handle('pdft:init', e => { if (!ptOk(e)) return { docs: [], mode: 'pages' }; const d = ptPending; ptPending = []; return { docs: d, mode: ptMode }; });
+ipcMain.handle('pdft:add-dialog', async e => {
+  if (!ptOk(e)) return []; const r = await dialog.showOpenDialog(ptWin, { title: 'Add PDF files', defaultPath: app.getPath('documents'), properties: ['openFile', 'multiSelections'], filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+  const out = []; for (const f of r.canceled ? [] : r.filePaths) { try { const b = fs.readFileSync(f); if (b.length > PDF_MAX || !b.slice(0, 1024).toString('latin1').includes('%PDF-')) continue; const doc = { id: ++ptSeq, name: path.basename(f), buf: b }; ptDocs.set(doc.id, doc); out.push(ptDesc(doc)); } catch (er) { /* skip */ } }
+  return out;
+});
+ipcMain.handle('pdft:compose', async (e, order, name) => {
+  if (!ptOk(e)) return { ok: false, msg: 'not allowed' };
+  try { const s = ptSources(order), data = await require('./src/pdfcompose').compose(s.sources, s.order); return await ptSave('Save as new PDF', baseName(name) + '-new.pdf', 'pdf', data); }
+  catch (er) { return { ok: false, msg: String(er.message || er).slice(0, 140) }; }
+});
+ipcMain.handle('pdft:split', async (e, groups, name) => {
+  if (!ptOk(e)) return { ok: false, msg: 'not allowed' };
+  try {
+    if (!Array.isArray(groups) || !groups.length || groups.length > 2000) return { ok: false, msg: 'nothing to split' };
+    const r = TEST && process.env.SILO_PDFT_DIR ? { filePaths: [process.env.SILO_PDFT_DIR] } : await dialog.showOpenDialog(ptWin, { title: 'Choose a folder for the split files', defaultPath: app.getPath('downloads'), properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return { ok: false, cancelled: true };
+    const base = baseName(name), pad = String(groups.length).length; let n = 0;
+    for (const g of groups) { const s = ptSources(g), data = await require('./src/pdfcompose').compose(s.sources, s.order); const out = media.uniquePath(r.filePaths[0], base + '-part-' + String(++n).padStart(pad, '0'), '.pdf', fs.existsSync); fs.writeFileSync(out, data); noteSaved(out); }
+    return { ok: true, path: r.filePaths[0], msg: 'Saved ' + n + ' file(s) in ' + r.filePaths[0] };
+  } catch (er) { return { ok: false, msg: String(er.message || er).slice(0, 140) }; }
+});
+const ptPages = pages => { if (!Array.isArray(pages) || !pages.length || pages.length > 5000) throw new Error('There are no pages to convert.'); return pages.map(p => typeof p.ocr === 'string' ? { ocr: p.ocr.slice(0, 2e6), width: +p.width, height: +p.height } : { width: +p.width, height: +p.height, items: (Array.isArray(p.items) ? p.items : []).slice(0, 200000).map(i => ({ str: String(i.str).slice(0, 2000), x: +i.x, y: +i.y, w: +i.w, h: +i.h, bold: !!i.bold, italic: !!i.italic })) }); };
+ipcMain.handle('pdft:docx', async (e, p) => {
+  if (!ptOk(e)) return { ok: false, msg: 'not allowed' };
+  try {
+    const pages = ptPages(p.pages), L = require('./src/pdflayout').layoutDocument(pages);
+    if (!L.hasText) return { ok: false, msg: 'No text was found in this PDF, and OCR is not available for it.' };
+    const data = require('./src/docx').buildDocx(L.blocks, { pageW: pages[0].width, pageH: pages[0].height });
+    return await ptSave('Save as Word document', baseName(p.name) + '.docx', 'docx', data);
+  } catch (er) { return { ok: false, msg: String(er.message || er).slice(0, 140) }; }
+});
+ipcMain.handle('pdft:text', async (e, p) => {
+  if (!ptOk(e)) return { ok: false, msg: 'not allowed' };
+  try {
+    const L = require('./src/pdflayout'), lay = L.layoutDocument(ptPages(p.pages));
+    if (!lay.hasText) return { ok: false, msg: 'No text was found in this PDF, and OCR is not available for it.' };
+    return await ptSave('Save as text', baseName(p.name) + '.txt', 'txt', Buffer.from('\ufeff' + L.blocksToText(lay.blocks).replace(/\n/g, '\r\n'), 'utf8'));
+  } catch (er) { return { ok: false, msg: String(er.message || er).slice(0, 140) }; }
+});
+ipcMain.handle('pdft:assets', e => {
+  if (!ptOk(e)) return { ok: false, langDir: '' };
+  const dir = path.join(__dirname, 'node_modules', '@tesseract.js-data', 'eng', '4.0.0_best_int');
+  return fs.existsSync(path.join(dir, 'eng.traineddata.gz')) ? { ok: true, langDir: 'silo-app://app/node_modules/@tesseract.js-data/eng/4.0.0_best_int' } : { ok: false, langDir: '' };
+});
+ipcMain.on('pdft:close', e => { if (ptOk(e)) ptWin.close(); });
+handle('pdf:menu', () => { const t = act(); pdfMenu(t).popup({ window: win }); return true; });
+/* Print the page with the system print dialog, or save it as a PDF (a Save dialog first). Both use the page as it is shown now, with its backgrounds. */
+function printPage(t) {
+  if (!t || t.wc.isDestroyed() || t.special) { toUi('toast', 'Open a web page first, then print it.'); return false; }
+  t.wc.print({ silent: false, printBackground: true }, (ok, why) => { if (!ok && why && !/cancel/i.test(why)) toUi('toast', 'Could not print: ' + String(why).slice(0, 100)); });
+  return true;
+}
+async function savePagePdf(t, pathOverride) {
+  if (!t || t.wc.isDestroyed() || t.special) { toUi('toast', 'Open a web page first, then save it as a PDF.'); return { ok: false }; }
+  try {
+    const site = siteName(t.url), ttl = String(t.title || '').trim(), base = media.safeName(ttl && ttl.toLowerCase().includes(site.split('.')[0].toLowerCase()) ? ttl : (ttl ? site + ' - ' + ttl : site)).slice(0, 100) || 'page';
+    let file = pathOverride;
+    if (!file) { const r = await dialog.showSaveDialog(win, { title: 'Save page as PDF', defaultPath: path.join(app.getPath('downloads'), base + '.pdf'), filters: [{ name: 'PDF', extensions: ['pdf'] }] }); if (r.canceled || !r.filePath) return { ok: false, cancelled: true }; file = /\.pdf$/i.test(r.filePath) ? r.filePath : r.filePath + '.pdf'; }
+    const data = await t.wc.printToPDF({ printBackground: true, preferCSSPageSize: true });
+    fs.writeFileSync(file, data); const n = data.length;
+    downloads.unshift({ id: ++dlSeq, name: path.basename(file), kind: 'file', state: 'completed', received: n, total: n, path: file, error: '' }); pushState(); toUi('dl-done');
+    toUi('toast', 'Saved ' + path.basename(file) + '.');
+    return { ok: true, path: file };
+  } catch (e) { toUi('toast', 'Could not save the PDF: ' + String(e.message || e).slice(0, 100)); return { ok: false }; }
+}
+const SHOT_MAX = 16384, SHOT_AREA = 60e6, SHOT_TAIL = 700, SHOT_SLICES = 600, SHOT_BYTES = 8e9;
+/* The little viewer that shows what was captured: crop, copy to the clipboard, or save to Downloads. Nothing is written to disk until you press Save. */
+let shotWin = null, shotData = null;
+const shotOk = e => !!shotWin && !shotWin.isDestroyed() && e.sender === shotWin.webContents;
+function openShotViewer(png, tab, cut, full) {
+  if (shotWin && !shotWin.isDestroyed()) shotWin.close();
+  rmShotDir(); shotData = { png, host: siteName(tab.url), cut, full: full || null };
+  const z = shotWin = new BrowserWindow({ parent: win, width: 980, height: 740, minWidth: 560, minHeight: 360, title: 'Screenshot of the whole page', show: false, autoHideMenuBar: true, backgroundColor: '#e9eef3',
+    webPreferences: { preload: path.join(__dirname, 'ui', 'shot-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  z.setMenuBarVisibility(false);
+  z.webContents.on('will-navigate', ev => ev.preventDefault()); z.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  z.once('ready-to-show', () => { if (z.isDestroyed() || (TEST && process.env.MTL_SHOW !== '1')) return; z.show(); });
+  z.on('closed', () => { if (shotWin === z) { shotWin = null; rmShotDir(); shotData = null; } });
+  z.loadFile(path.join(__dirname, 'ui', 'shot.html'));
+}
+ipcMain.handle('shot:get', e => { if (!shotOk(e) || !shotData) return null; const f = shotData.full;
+  return { png: shotData.png, cut: shotData.cut, parts: f ? Math.ceil(f.files.length / f.perPart) : 1, scale: f ? f.w / f.prevW : 1, fullW: f ? f.w : 0, fullH: f ? f.heights.reduce((a, b) => a + b, 0) : 0 }; });
+/* A long page is previewed reduced; this cuts the chosen area (fractions of the preview) out of the full-resolution slices. */
+ipcMain.handle('shot:crop', async (e, fx, fy, fw, fh) => {
+  if (!shotOk(e) || !shotData || !shotData.full) return { ok: false, msg: 'not available' };
+  try {
+    const f = shotData.full, H = f.heights.reduce((a, b) => a + b, 0), cl = v => Math.min(1, Math.max(0, +v || 0));
+    const x0 = Math.round(cl(fx) * f.w), y0 = Math.round(cl(fy) * H), w = Math.max(1, Math.min(f.w - x0, Math.round(cl(fw) * f.w))), h = Math.max(1, Math.min(H - y0, Math.round(cl(fh) * H)));
+    if (w * h > 150e6) return { ok: false, msg: 'That area is too large to cut at full size. Select a smaller area.' };
+    const out = Buffer.allocUnsafe(w * h * 4); let top = 0, off = 0;
+    for (let i = 0; i < f.files.length; i++) {
+      const sh = f.heights[i], a = Math.max(y0, top), b = Math.min(y0 + h, top + sh);
+      if (b > a) { await tick(); const im = nativeImage.createFromBuffer(fs.readFileSync(f.files[i])).crop({ x: x0, y: a - top, width: w, height: b - a }), bmp = im.toBitmap(); bmp.copy(out, off); off += bmp.length; }
+      top += sh;
+    }
+    return { ok: true, png: nativeImage.createFromBitmap(out.subarray(0, off), { width: w, height: Math.round(off / (w * 4)) }).toPNG() };
+  } catch (er) { return { ok: false, msg: String(er.message || er).slice(0, 100) }; }
+});
+const tick = () => new Promise(r => setImmediate(r));   // let the window answer Windows between heavy steps (no 'not responding')
+/* A reduced picture of the whole long page for the viewer (full-resolution slices stay on disk for Save and Crop). */
+async function buildPreview(files, W) {
+  const pw = Math.min(W, 1200), bmps = []; let ph = 0;
+  for (const fp of files) { await tick(); const im = nativeImage.createFromBuffer(fs.readFileSync(fp)), sz = im.getSize(), r = im.resize({ width: pw, height: Math.max(1, Math.round(sz.height * pw / W)), quality: 'good' }), rs = r.getSize(); bmps.push(r.toBitmap()); ph += rs.height; }
+  const all = Buffer.concat(bmps);
+  return { png: nativeImage.createFromBitmap(all, { width: pw, height: ph }).toPNG(), pw, ph };
+}
+/* A long page is taken in slices kept as temporary files (not in memory) so there is no practical length limit. They are deleted when the viewer closes, and any left by a crash are swept at start-up. */
+/* The site's name for file names: the address without 'www.' (interia.pl). */
+const siteName = u => (policy.hostOf(u) || 'page').replace(/^www\./i, '');
+const SHOT_TMP = path.join(app.getPath('temp'), 'silos-shot-');
+function rmShotDir() { if (shotData && shotData.full && shotData.full.dir) { try { fs.rmSync(shotData.full.dir, { recursive: true, force: true }); } catch (e) { /* ignore */ } shotData.full = null; } }
+function sweepShotTmp() { try { const base = path.dirname(SHOT_TMP); for (const n of fs.readdirSync(base)) if (n.startsWith('silos-shot-')) fs.rmSync(path.join(base, n), { recursive: true, force: true }); } catch (e) { /* ignore */ } }
+app.on('will-quit', () => { rmShotDir(); });
+/* Stack full-width PNG slices (top to bottom) into one PNG. */
+function stitchPngs(bufs) {
+  if (bufs.length === 1) return bufs[0];
+  const parts = bufs.map(b => { const im = nativeImage.createFromBuffer(b); return { sz: im.getSize(), bmp: im.toBitmap() }; });
+  const W = parts[0].sz.width, H = parts.reduce((s, p) => s + p.sz.height, 0), all = Buffer.allocUnsafe(W * H * 4); let off = 0;
+  for (const p of parts) { if (p.sz.width !== W) throw new Error('the slices do not line up'); p.bmp.copy(all, off); off += p.bmp.length; p.bmp = null; }
+  return nativeImage.createFromBitmap(all, { width: W, height: H }).toPNG();
+}
+/* The whole long page: one PDF (a page per slice, no size limit) or full-resolution numbered parts. */
+async function shotSaveWhole(fmt) {
+  const f = shotData.full, rd = p => fs.readFileSync(p), stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-'), base = media.safeName(shotData.host) + ' screenshot ' + stamp, dir = app.getPath('downloads'), files = [];
+  const write = (name, ext, b) => { const out = media.uniquePath(dir, name, ext, fs.existsSync); fs.writeFileSync(out, b); files.push({ out, n: b.length }); };
+  if (fmt === 'pdf') {
+    const strips = [], q = f.files.length > 60 ? 75 : 90;   // very many slices: smaller JPEGs keep the file buildable
+    for (const fp of f.files) { await tick(); toUi('toast', 'Saving\u2026 ' + (strips.length + 1) + ' of ' + f.files.length); const im = nativeImage.createFromBuffer(rd(fp)), sz = im.getSize(); strips.push({ jpeg: im.toJPEG(q), w: sz.width, h: sz.height }); }
+    write(base, '.pdf', require('./src/pdf').buildLongPdf(strips));
+  } else {
+    for (let i = 0, k = 1; i < f.files.length; i += f.perPart, k++) { await tick(); toUi('toast', 'Saving part ' + k + '\u2026'); write(base + '-part' + k, '.' + fmt, shotConvert(stitchPngs(f.files.slice(i, i + f.perPart).map(rd)), fmt)); }
+  }
+  for (const x of files) downloads.unshift({ id: ++dlSeq, name: path.basename(x.out), kind: 'file', state: 'completed', received: x.n, total: x.n, path: x.out, error: '' });
+  pushState(); toUi('dl-done');
+  return { ok: true, name: path.basename(files[0].out), path: files[0].out, count: files.length };
+}
+/* PNG (as captured), JPG, GIF (256 colours) or PDF (A4 wide, cut into pages if very tall). */
+function shotConvert(png, fmt) {
+  if (fmt === 'png') return png;
+  const img = nativeImage.createFromBuffer(png); if (img.isEmpty()) throw new Error('that is not a picture');
+  const sz = img.getSize();
+  if (fmt === 'jpg') return img.toJPEG(92);
+  if (fmt === 'gif') return require('./src/gif').encodeGif(img.toBitmap(), sz.width, sz.height);
+  const strips = []; for (let y = 0; y < sz.height; y += 15000) { const h = Math.min(15000, sz.height - y); strips.push({ jpeg: (y === 0 && h === sz.height ? img : img.crop({ x: 0, y, width: sz.width, height: h })).toJPEG(92), w: sz.width, h }); }
+  return require('./src/pdf').buildLongPdf(strips);   // one long page, no breaks
+}
+ipcMain.handle('shot:save', async (e, buf, fmt, whole) => {
+  if (!shotOk(e)) return { ok: false, msg: 'not allowed' };
+  fmt = ['png', 'jpg', 'gif', 'pdf'].includes(fmt) ? fmt : 'png';
+  try {
+    if (whole === true && shotData && shotData.full) return await shotSaveWhole(fmt);
+    const src = Buffer.from(buf); if (!src.length || src.length > 200 * 1024 * 1024 || src.readUInt32BE(0) !== 0x89504e47) return { ok: false, msg: 'that is not a picture' };
+    const b = shotConvert(src, fmt);
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    const out = media.uniquePath(app.getPath('downloads'), media.safeName(shotData ? shotData.host : 'page') + ' screenshot ' + stamp, '.' + fmt, fs.existsSync);
+    fs.writeFileSync(out, b); const n = b.length;
+    downloads.unshift({ id: ++dlSeq, name: path.basename(out), kind: 'file', state: 'completed', received: n, total: n, path: out, error: '' }); pushState(); toUi('dl-done');
+    return { ok: true, name: path.basename(out), path: out };
+  } catch (er) { return { ok: false, msg: String(er.message || er).slice(0, 100) }; }
+});
+ipcMain.handle('shot:copy', async (e, buf) => {
+  if (!shotOk(e)) return { ok: false, msg: 'not allowed' };
+  try {
+    const b = Buffer.from(buf); if (!b.length || b.length > 200 * 1024 * 1024 || b.readUInt32BE(0) !== 0x89504e47) return { ok: false, msg: 'that is not a picture' };
+    const { ClipboardItem } = require('electron');
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([b], { type: 'image/png' }) })]);
+    return { ok: true };
+  } catch (er) { return { ok: false, msg: String(er.message || er).slice(0, 100) }; }
+});
+ipcMain.on('shot:close', e => { if (shotOk(e)) shotWin.close(); });
+
+/* Cut the blank rows off the bottom of a PNG: rows identical to the bottom row, never above minRows. Used for the margin captured past the page's reported height. */
+function trimTail(buf, minRows) {
+  try {
+    const im = nativeImage.createFromBuffer(buf), sz = im.getSize(), bmp = im.toBitmap(), rowB = sz.width * 4, ref = bmp.subarray((sz.height - 1) * rowB, sz.height * rowB);
+    let last = sz.height - 1;
+    while (last > minRows && bmp.subarray(last * rowB, (last + 1) * rowB).equals(ref)) last--;
+    const keep = Math.min(sz.height, Math.max(minRows, last + 1 + 12));   // a little breathing room under the last content
+    if (keep >= sz.height) return buf;
+    return im.crop({ x: 0, y: 0, width: sz.width, height: keep }).toPNG();
+  } catch (e) { return buf; }
+}
+async function scrollThrough(d) {
+  const js = '(async()=>{const wait=ms=>new Promise(r=>setTimeout(r,ms));const sy=scrollY,t0=Date.now();let h=0,still=0;' +
+    'while(Date.now()-t0<30000&&still<2){const H=document.documentElement.scrollHeight;let y=0;while(y<H&&Date.now()-t0<30000){scrollTo(0,y);await wait(280);y+=Math.max(300,innerHeight*0.8)}' +
+    'scrollTo(0,document.documentElement.scrollHeight);await wait(700);const nh=document.documentElement.scrollHeight;still=nh===h?still+1:0;h=nh}' +
+    'scrollTo(0,0);await wait(500);return sy})()';
+  try { const r = await d.sendCommand('Runtime.evaluate', { expression: js, awaitPromise: true, returnByValue: true }); return r && r.result && typeof r.result.value === 'number' ? r.result.value : 0; } catch (e) { return 0; }
+}
+async function screenshotPage(t) {
+  if (!t || t.wc.isDestroyed() || t.special || !/^https?:/i.test(t.url || '')) { toUi('toast', 'Open a web page first, then take the screenshot.'); return { ok: false }; }
+  if (t.shotBusy) { toUi('toast', 'Still taking the screenshot\u2026'); return { ok: false }; }
+  t.shotBusy = true; toUi('toast', 'Taking the screenshot\u2026'); const T0 = Date.now(), tm = [];
+  const d = t.wc.debugger;
+  try {
+    if (!d.isAttached()) d.attach('1.3');
+    await d.sendCommand('Page.enable');
+    /* Many pages load pictures and sections only when they scroll into view, and grow as they do. Scroll down the whole page first (and back), repeating until it stops growing, so the capture has everything. The reader's own scroll position is put back afterwards. */
+    toUi('toast', 'Loading the whole page\u2026');
+    const origY = await scrollThrough(d);
+    const m = await d.sendCommand('Page.getLayoutMetrics'); const cs = m.cssContentSize || m.contentSize;
+    const dsf = Math.max(1, screen.getDisplayMatching(win.getBounds()).scaleFactor || 1);
+    const w = Math.max(1, Math.min(SHOT_MAX, Math.ceil(cs.width)));
+    /* One browser capture is limited to about 16000 device pixels, so a taller page is taken in slices from the top and the slices are stacked into one long picture. The total is capped by memory (SHOT_AREA pixels). */
+const sliceCss = Math.max(500, Math.floor(15000 / dsf)), maxCss = sliceCss * SHOT_SLICES;
+    /* Pages often report a height a little shorter than what they draw (footers, late ads), so a margin past it is captured and the empty area below the real content is trimmed off the last slice afterwards. */
+    const hh = Math.max(1, Math.min(Math.ceil(cs.height) + SHOT_TAIL, maxCss)); let cut = cs.height > maxCss;
+    const grab = async (y, hgt) => Buffer.from((await d.sendCommand('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, captureBeyondViewport: true, fromSurface: true, clip: { x: 0, y, width: w, height: hgt, scale: 1 } })).data, 'base64');
+    /* Take the page in slices from the top and keep them (compressed). Slices are stacked into one picture for the preview; a page too long for one picture keeps all its slices so Save can write the whole page. */
+    const files = [], heights = [], total = Math.ceil(hh / sliceCss); let bytes = 0, d0 = null, dir = '';
+    if (total > 1) { rmShotDir(); dir = fs.mkdtempSync(SHOT_TMP); }
+    const keep = [];
+    for (let y = 0; y < hh; y += sliceCss) {
+      toUi('toast', total > 1 ? 'Taking the screenshot\u2026 part ' + (files.length + 1) + ' of ' + total : 'Taking the screenshot\u2026');
+      let b = await grab(y, Math.min(sliceCss, hh - y));
+      if (y + sliceCss >= hh) b = trimTail(b, Math.max(0, Math.ceil((cs.height - y) * dsf)));   // last slice: drop the empty margin
+      bytes += b.length;
+      const dm = { w: b.readUInt32BE(16), h: b.readUInt32BE(20) }; if (!d0) d0 = dm; else if (dm.w !== d0.w) throw new Error('the slices do not line up'); heights.push(dm.h);
+      if (dir) { const fp = path.join(dir, 'p' + String(files.length).padStart(4, '0') + '.png'); fs.writeFileSync(fp, b); files.push(fp); } else keep.push(b);
+      if (bytes > SHOT_BYTES && y + sliceCss < hh) { cut = true; break; }   // disk guard on endless pages
+    }
+    const perPart = Math.max(1, Math.floor(SHOT_AREA / (d0.w * d0.h))), slices = dir ? files.length : 1;
+    tm.push('capture ' + (Date.now() - T0)); if (slices > 1) { toUi('toast', 'Preparing the picture\u2026'); await new Promise(r => setTimeout(r, 30)); }   // let the message show before the long encode
+    const isLong = slices > perPart; let png, full = null;
+    if (isLong) { const pv = await buildPreview(files, d0.w); png = pv.png; full = { files, perPart, dir, w: d0.w, heights, prevW: pv.pw, prevH: pv.ph }; }
+    else png = dir ? stitchPngs(files.map(p => fs.readFileSync(p))) : keep[0];
+    tm.push('total ' + (Date.now() - T0)); if (process.env.SILO_SHOT_TIMING) console.log('[shot]', tm.join(', '));
+    openShotViewer(png, t, cut, full);
+    try { await d.sendCommand('Runtime.evaluate', { expression: 'scrollTo(0,' + (+origY || 0) + ')' }); } catch (e) { /* page gone */ }
+    if (dir && !isLong) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* ignore */ } }
+    return { ok: true, width: w, height: hh, cut, slices, parts: Math.ceil(slices / perPart) };
+  } catch (e) { toUi('toast', 'Could not take the screenshot: ' + String(e.message || e).slice(0, 120)); return { ok: false }; }
+  finally { t.shotBusy = false; }
 }
 function freeze(t) {
   if (t.frozen || t.wc.isDestroyed()) return;
@@ -1002,7 +1362,7 @@ function startMedia(tabId, req) {
         }
         fs.rmSync(pathFile, { force: true });
       };
-      runTool(rec, yt.path, media.buildYtDlpArgs(req.url, { outDir: dir, audioOnly, ffmpegDir: ffDir, pathFile, tempDir, proxy: onProxy ? rule : '', userAgent: dlUa, spoofIp }), l => { const p = media.parseProgress(l); if (p !== null) { rec.received = p; pushState(); } const m = l.match(/(?:Merging formats into|\[ExtractAudio\] Destination:|\[download\] Destination:)\s*"?(.+?)"?$/); if (m) { rec.path = m[1]; rec.name = path.basename(m[1]); } });
+      runTool(rec, yt.path, media.buildYtDlpArgs(req.url, { outDir: dir, audioOnly, videoFormat: S().dlVideoFormat, ffmpegDir: ffDir, pathFile, tempDir, proxy: onProxy ? rule : '', userAgent: dlUa, spoofIp }), l => { const p = media.parseProgress(l); if (p !== null) { rec.received = p; pushState(); } const m = l.match(/(?:Merging formats into|\[ExtractAudio\] Destination:|\[download\] Destination:)\s*"?(.+?)"?$/); if (m) { rec.path = m[1]; rec.name = path.basename(m[1]); } });
     }
   } catch (err) { rec.state = 'failed'; rec.error = err.message; }
   pushState();
@@ -1017,7 +1377,7 @@ function stateForUi() {
     activeId, panelOpen, test: TEST, pins: store.data.pins || [], pinned: !!(active && (store.data.pins || []).some(p => p.url === active.url)), guardNew: Math.max(0, guardLog.filter(g => g.id > guardSeen).length), m365Alerts: m365log.filter(x => x.level !== 'info').length, m365Tabs: [...tabs.values()].filter(t => t.m365).length, threat: active && active.threat ? { verdict: active.threat.verdict, score: active.threat.score, trusted: !!active.threat.trusted } : null, inspecting: insp.on, inspectCount: insp.events.length, inspectWarn: insp.on ? insp.view({ onlyClicks: false }).warnings : 0, fullscreen: !!(win && !win.isDestroyed() && win.isFullScreen()),
     tabs: [...tabs.values()].map(t => {
       const ci = containerInfo(t.container); const sens = t.container === 'iso' ? '' : labelOf(t.container); const proto = t.url.split(':')[0];
-      return { id: t.id, title: t.special === 'newtab' ? 'New tab' : (t.title || t.url || 'New tab'), url: t.special === 'newtab' ? '' : t.url, loading: t.loading, canBack: t.wc.navigationHistory.canGoBack(), canForward: t.wc.navigationHistory.canGoForward(), container: t.container, containerLabel: ci.label, color: ci.color, secure: t.special ? 'internal' : proto === 'https' ? 'secure' : proto === 'http' ? 'insecure' : 'internal', blocked: t.blocked, mediaCount: t.media.size, proxied: !!(proxyRule() && (S().proxy.scope === 'all' || t.proxied)), denied: [...t.denied], host: t.topHost, siteRule: store.data.siteRules[policy.registrable(t.topHost)] || 'default', sens, m365: !!t.m365 || t.container === M365C, tokenCount: tokens.filter(x => x.tabId === t.id).length };
+      return { id: t.id, title: t.special === 'newtab' ? 'New tab' : (t.title || t.url || 'New tab'), url: t.special === 'newtab' ? '' : t.url, loading: t.loading, canBack: t.wc.navigationHistory.canGoBack(), canForward: t.wc.navigationHistory.canGoForward(), isPdf: !!t.isPdf, container: t.container, containerLabel: ci.label, color: ci.color, secure: t.special ? 'internal' : proto === 'https' ? 'secure' : proto === 'http' ? 'insecure' : 'internal', blocked: t.blocked, mediaCount: t.media.size, proxied: !!(proxyRule() && (S().proxy.scope === 'all' || t.proxied)), denied: [...t.denied], host: t.topHost, siteRule: store.data.siteRules[policy.registrable(t.topHost)] || 'default', sens, m365: !!t.m365 || t.container === M365C, tokenCount: tokens.filter(x => x.tabId === t.id).length };
     }),
     version: app.getVersion(), update: updNotice, edition: DRM ? 'drm' : 'standard', drm: DRM ? widevineInfo() : null, drmSites: store.data.drmSites || [], drmAllowed: !!(active && drmAllowedFor(active.topHost)),
     media: active ? [...active.media.values()] : [],
@@ -1139,7 +1499,7 @@ handle('download:verify', async id => { const d = dlFile(id); if (!d) return { v
    A small popup window, like the zoom one (the page view is layered above the toolbar, so an HTML dropdown would be hidden behind it). */
 let dlWin = null, dlTimer = null, dlClosedAt = 0; const DLW = 340;
 const dlSenderOk = e => !!dlWin && !dlWin.isDestroyed() && e.sender === dlWin.webContents;
-const dlRows = () => downloads.filter(d => d.kind === 'file' || d.kind === 'media').slice(0, 5).map(d => ({ id: d.id, name: d.name, state: d.state, pct: d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0, exists: d.state === 'completed' && !!d.path && fs.existsSync(d.path) }));
+const dlRows = () => downloads.filter(d => d.kind === 'file' || d.kind === 'media' || d.kind === 'record').slice(0, 5).map(d => ({ id: d.id, name: d.name, state: d.state, pct: d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0, exists: d.state === 'completed' && !!d.path && fs.existsSync(d.path) }));
 const dlClose = () => { clearTimeout(dlTimer); if (dlWin && !dlWin.isDestroyed()) dlWin.close(); };
 ipcMain.handle('dlpop:list', e => dlSenderOk(e) ? dlRows() : []);
 ipcMain.handle('dlpop:open', (e, id) => dlSenderOk(e) && Number.isInteger(id) ? openDownload(id) : { ok: false, msg: '' });
@@ -1280,6 +1640,7 @@ handle('settings:set', patch => {
   if (p.keepHistory === false && hist) hist.flush();
   if (['off', 'cloudflare', 'quad9'].includes(p.secureDns)) { s.secureDns = p.secureDns; applyDns(); }
   for (const k of ['ytdlpPath', 'ffmpegPath']) if (typeof p[k] === 'string' && p[k].length < 400) s[k] = p[k].trim();
+  if (typeof p.dlVideoFormat === 'string') s.dlVideoFormat = media.dlFormat(p.dlVideoFormat);
   if (typeof p.recVideoFormat === 'string') s.recVideoFormat = media.recFormat('video', p.recVideoFormat);
   if (typeof p.recSoundFormat === 'string') s.recSoundFormat = media.recFormat('audio', p.recSoundFormat);
   if (p.theme && typeof p.theme === 'object') setTheme(p.theme);
@@ -1503,6 +1864,7 @@ handle('media:mix', req => {
   runTool(rec, ff.path, media.buildMixArgs(v, a, out, { mode, videoHasAudio: pv.hasAudio, volume: (Number(req.volume) || 100) / 100 }), l => { const t = media.parseClock(l); if (t !== null && total) { rec.received = Math.min(99, Math.round(t / total * 100)); pushState(); } });
   return { ok: true };
 });
+handle('page:screenshot', () => screenshotPage(tabs.get(activeId)));
 handle('media:page', audioOnly => { const t = act(); if (t && /^https?:/i.test(t.url)) return { ok: startMedia(t.id, { mode: 'page', url: t.url, audioOnly: !!audioOnly }) }; throw new Error('Open a web page first, then try again.'); });
 handle('download:cancel', id => { cancelRecord(downloads.find(x => x.id === id)); });
 
@@ -1597,6 +1959,11 @@ function buildMenu() {
       { label: 'Next tab', accelerator: 'Ctrl+Tab', click: () => { const ids = [...tabs.keys()]; activate(ids[(ids.indexOf(activeId) + 1) % ids.length]); } },
       { label: 'Previous tab', accelerator: 'Ctrl+Shift+Tab', click: () => { const ids = [...tabs.keys()]; activate(ids[(ids.indexOf(activeId) - 1 + ids.length) % ids.length]); } },
       { label: 'Bookmark this page', accelerator: ctrl + '+D', click: () => { ipcMain.emit('x'); const t = act(); if (t && t.url) { const i = store.data.bookmarks.findIndex(b => b.url === t.url); if (i >= 0) store.data.bookmarks.splice(i, 1); else store.data.bookmarks.push({ title: (t.title || t.url).slice(0, 80), url: t.url }); store.save(); pushState(); } } },
+      { label: 'Open PDF file\u2026', accelerator: ctrl + '+O', click: () => openPdfFile() },
+      { label: 'PDF tools: pages, Word, OCR\u2026', click: () => openPdfTools('pages', act()) },
+      { label: 'Print\u2026', accelerator: ctrl + '+P', click: () => printPage(act()) },
+      { label: 'Save page as PDF\u2026', accelerator: ctrl + '+Shift+P', click: () => savePagePdf(act()) },
+      { label: 'Screenshot of the whole page', accelerator: ctrl + '+Shift+S', click: () => screenshotPage(act()) },
       { label: 'Downloads', accelerator: ctrl + '+J', click: () => toUi('open-panel', 'downloads') },
       { label: 'History', accelerator: ctrl + '+H', click: () => toUi('open-panel', 'history') },
       { label: 'What am I sending? (inspector)', accelerator: ctrl + '+Shift+E', click: () => toUi('open-panel', 'inspect') },
@@ -1646,6 +2013,8 @@ app.commandLine.appendSwitch('disable-features', 'OptimizationHints,MediaRouter,
 /* DRM edition: let castLabs' component updater install the Widevine module before the first window (waits at most 90 s, so an offline start still opens). */
 const widevineGate = () => !DRM ? null : Promise.race([require('electron').components.whenReady(), new Promise(r => setTimeout(r, 90000))]).catch(e => startupLog('widevine component: ' + (e && e.message || e)));
 app.whenReady().then(widevineGate).then(() => {
+  sweepShotTmp();
+  try { session.defaultSession.protocol.handle('silo-app', serveApp); } catch (e) { /* already registered */ }
   if (!gotLock) return;
   startupLog('started ' + app.getVersion() + ' on ' + process.platform + ' ' + process.arch);
   store = new Store(app.getPath('userData'));
@@ -1661,7 +2030,7 @@ app.whenReady().then(widevineGate).then(() => {
   if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (TEST) global.__silo = { openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });

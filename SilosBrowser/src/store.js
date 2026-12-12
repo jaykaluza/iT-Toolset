@@ -12,6 +12,7 @@ const DEFAULTS = {
     updateNotify: true,
     speedDialVisited: false,
     recVideoFormat: 'webm',
+    dlVideoFormat: 'auto',
     recSoundFormat: 'webm',
     protectM365: true,
     protectGoogle: true,

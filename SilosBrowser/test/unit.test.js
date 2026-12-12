@@ -337,3 +337,89 @@ test('Google sign-in and Gmail are recognised as entry points, lookalikes are no
   for (const u of ['https://accounts.google.com/v3/signin/identifier', 'https://mail.google.com/mail/u/0', 'https://gmail.com/', 'https://www.gmail.com/', 'https://myaccount.google.com/']) assert.ok(T.isGoogleEntryUrl(u), u);
   for (const u of ['http://gmail.com/', 'https://gmail.com.evil.example/', 'https://notgmail.com/', 'https://www.google.com/search?q=x', 'https://evilaccounts.google.com.attacker.io/', 'not a url']) assert.ok(!T.isGoogleEntryUrl(u), u);
 });
+
+test('download video format: mp4/mov/mkv are passed to yt-dlp, anything else is ignored', () => {
+  const M = require('../src/media');
+  const a = f => M.buildYtDlpArgs('https://example.com/v', { outDir: 'C:/d', videoFormat: f });
+  assert.ok(!a('auto').includes('--merge-output-format'));
+  assert.ok(!a('exe').includes('--merge-output-format'));
+  for (const f of ['mp4', 'mov', 'mkv']) { const x = a(f); assert.equal(x[x.indexOf('--merge-output-format') + 1], f); }
+  assert.ok(a('mp4').includes('-S') && a('mov').includes('-S') && !a('mkv').includes('-S'));
+  assert.ok(!M.buildYtDlpArgs('https://example.com/v', { outDir: 'd', audioOnly: true, videoFormat: 'mp4' }).includes('--merge-output-format'));
+  assert.equal(M.dlFormat('bad'), 'auto');
+});
+
+test('screenshot PDF: valid structure, one page per slice, very tall pictures are cut', () => {
+  const P = require('../src/pdf');
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const pdf = P.buildImagePdf([{ jpeg, w: 1190, h: 2380 }]);
+  const s = pdf.toString('latin1');
+  assert.ok(s.startsWith('%PDF-1.4') && s.trimEnd().endsWith('%%EOF'));
+  assert.ok(s.includes('/Count 1') && s.includes('/MediaBox [0 0 595 1190]') && s.includes('/DCTDecode'));
+  const xr = Number(/startxref\n(\d+)/.exec(s)[1]); assert.ok(s.slice(xr).startsWith('xref'));
+  const off = Number(/\n(\d{10}) 00000 n \n/.exec(s)[1]); assert.ok(s.slice(off).startsWith('1 0 obj'));
+  assert.equal(P.slices(1000, 5000).length, 1);
+  const tall = P.slices(595, 30000); assert.equal(tall.length, 3); assert.equal(tall.reduce((a, x) => a + x.h, 0), 30000);
+  assert.ok(P.buildImagePdf(tall.map(x => ({ jpeg, w: 595, h: x.h }))).toString('latin1').includes('/Count 3'));
+});
+
+test('Word export: layout finds headings, paragraphs, bullets and tables; the .docx is a valid zip', () => {
+  const L = require('../src/pdflayout'), D = require('../src/docx'), zlib = require('zlib');
+  const it = (str, x, y, h, bold) => ({ str, x, y, w: str.length * h * 0.5, h, bold: !!bold });
+  const page = { width: 595, height: 842, items: [
+    it('Quarterly Report', 50, 780, 24, true),
+    it('Revenue grew 12% compared with the last quarter and', 50, 740, 11), it('customers renewed at a high rate in all regions.', 50, 727, 11),
+    it('Highlights', 50, 690, 16, true),
+    it('• Launched the new dashboard', 50, 665, 11), it('• Reduced support tickets', 50, 651, 11),
+    it('Region', 50, 600, 11, true), it('Sales', 250, 600, 11, true), it('North', 50, 585, 11), it('120', 250, 585, 11), it('South', 50, 570, 11), it('95', 250, 570, 11)] };
+  const r = L.layoutDocument([page]); const b = r.blocks;
+  assert.ok(r.hasText);
+  assert.equal(b[0].level, 1); assert.equal(b[0].runs[0].text, 'Quarterly Report');
+  assert.equal(b[1].type, 'p'); assert.equal(b[1].runs.map(x => x.text).join(''), 'Revenue grew 12% compared with the last quarter and customers renewed at a high rate in all regions.');
+  assert.equal(b[2].level, 2);
+  assert.ok(b[3].list && b[4].list);
+  const t = b.find(x => x.type === 'table'); assert.ok(t); assert.deepEqual(t.rows, [['Region', 'Sales'], ['North', '120'], ['South', '95']]);
+  const buf = D.buildDocx(b, { pageW: 595, pageH: 842 });
+  assert.equal(buf.readUInt32LE(0), 0x04034b50);
+  const eocd = buf.length - 22; assert.equal(buf.readUInt32LE(eocd), 0x06054b50); assert.equal(buf.readUInt16LE(eocd + 10), 5);
+  // read word/document.xml back out of the zip
+  let off = buf.readUInt32LE(eocd + 16), xml = '';
+  for (let n = 0; n < 5; n++) { const nl = buf.readUInt16LE(off + 28), name = buf.slice(off + 46, off + 46 + nl).toString(), lo = buf.readUInt32LE(off + 42), cs = buf.readUInt32LE(off + 20), m = buf.readUInt16LE(off + 10), crc = buf.readUInt32LE(off + 16);
+    const data = buf.slice(lo + 30 + buf.readUInt16LE(lo + 26), lo + 30 + buf.readUInt16LE(lo + 26) + cs), raw = m === 8 ? zlib.inflateRawSync(data) : data; assert.equal(D.crc32(raw), crc, name); if (name === 'word/document.xml') xml = raw.toString(); off += 46 + nl; }
+  assert.ok(xml.includes('Quarterly Report') && xml.includes('<w:tbl>') && xml.includes('Heading1') && xml.includes('Region'));
+  assert.ok(D.buildDocx([{ type: 'p', text: 'a & b <c>' }]).toString('latin1').length > 100);
+});
+
+test('PDF page tools: merge, delete, reorder, split, blank page, rotate', async () => {
+  const { PDFDocument } = require('pdf-lib'), C = require('../src/pdfcompose');
+  const mk = async n => { const d = await PDFDocument.create(); for (let i = 0; i < n; i++) d.addPage([300 + i, 400]); return Buffer.from(await d.save()); };
+  const a = await mk(3), b = await mk(2);
+  const out = await C.compose([a, b], [{ src: 0, page: 2 }, { src: 1, page: 0 }, { blank: true, w: 200, h: 100 }, { src: 0, page: 0, rotate: 90 }]);
+  const d = await PDFDocument.load(out); assert.equal(d.getPageCount(), 4);
+  assert.equal(d.getPage(0).getWidth(), 302); assert.equal(d.getPage(1).getWidth(), 300); assert.equal(d.getPage(2).getWidth(), 200); assert.equal(d.getPage(3).getRotation().angle, 90);
+  assert.deepEqual(C.splitEvery(7, 3), [[0, 1, 2], [3, 4, 5], [6]]); assert.equal(await C.pageCount(a), 3);
+  await assert.rejects(() => C.compose([a], [{ src: 0, page: 9 }]), /does not exist/); await assert.rejects(() => C.compose([a], []), /no pages/);
+  await assert.rejects(() => C.compose([Buffer.from('not a pdf')], [{ src: 0, page: 0 }]), /not a PDF/);
+});
+
+test('screenshot PDF: a long page is one single PDF page with no breaks', () => {
+  const P = require('../src/pdf'), jpeg = Buffer.from('ffd8ffd9', 'hex');
+  const a = P.buildLongPdf([{ jpeg, w: 3000, h: 15000 }, { jpeg, w: 3000, h: 15000 }, { jpeg, w: 3000, h: 6000 }]).toString('latin1');
+  assert.ok(a.startsWith('%PDF-')); assert.ok(a.includes('/Count 1'));
+  const mb = /\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(a); assert.equal(+mb[1], 595); assert.ok(Math.abs(+mb[2] - 36000 * 595 / 3000) < 0.1);   // 7140 pt: one page
+  assert.equal((a.match(/\/Subtype \/Image/g) || []).length, 3); assert.equal((a.match(/\/Type \/Page /g) || []).length, 1);
+  // a page taller than the PDF limit gets narrower instead of being split
+  const b = P.buildLongPdf(Array.from({ length: 40 }, () => ({ jpeg, w: 3000, h: 15000 }))).toString('latin1');
+  const m2 = /\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(b); assert.ok(+m2[2] <= 14400 && +m2[1] < 595 && +m2[1] > 0); assert.ok(b.includes('/Count 1'));
+});
+
+test('security fixes: blank-only text lines and damaged PDFs give clean results', async () => {
+  const L = require('../src/pdflayout'), C = require('../src/pdfcompose');
+  // a line made only of wide blank pieces used to crash the Word conversion
+  const pg = { width: 600, height: 800, items: [{ str: '   ', x: 10, y: 700, w: 300, h: 12 }, { str: ' ', x: 400, y: 700, w: 100, h: 12 }, { str: 'Hello', x: 10, y: 600, w: 40, h: 12 }] };
+  assert.doesNotThrow(() => L.layoutDocument([pg]));
+  assert.ok(L.blocksToText(L.layoutDocument([pg]).blocks).includes('Hello'));
+  // damaged files never show an internal error message
+  const bad = [Buffer.from('%PDF-1.4' + 'x'.repeat(1000)), Buffer.alloc(500), Buffer.from('not a pdf')];
+  for (const b of bad) await assert.rejects(() => C.pageCount(b), /not a PDF Silos can read/);
+});

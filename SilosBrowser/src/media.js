@@ -31,6 +31,8 @@ function buildFfmpegArgs(url, outFile, opts) {
   return args;
 }
 
+const DL_FORMATS = ['auto', 'mp4', 'mov', 'mkv'];
+const dlFormat = v => DL_FORMATS.includes(v) ? v : 'auto';
 function buildYtDlpArgs(pageUrl, opts) {
   opts = opts || {};
   const u = safeHttpUrl(pageUrl);
@@ -39,7 +41,13 @@ function buildYtDlpArgs(pageUrl, opts) {
   if (opts.ffmpegDir) args.push('--ffmpeg-location', opts.ffmpegDir);
   if (opts.pathFile) args.push('--print-to-file', 'after_move:filepath', opts.pathFile);
   if (opts.audioOnly) args.push('-x', '--audio-format', opts.audioFormat || 'mp3');
-  else args.push('-f', 'bv*+ba/b');
+  else {
+    const vf = DL_FORMATS.includes(opts.videoFormat) && opts.videoFormat !== 'auto' ? opts.videoFormat : '';
+    args.push('-f', 'bv*+ba/b');
+    /* mp4 and mov: prefer H.264 + AAC so the picture and sound fit the container without re-encoding. */
+    if (vf === 'mp4' || vf === 'mov') args.push('-S', 'vcodec:h264,acodec:aac');
+    if (vf) args.push('--merge-output-format', vf);
+  }
   if (opts.proxy) args.push('--proxy', String(opts.proxy));          // route through the VPN/proxy so the site sees it, not you
   if (opts.userAgent) args.push('--user-agent', String(opts.userAgent));
   if (opts.spoofIp) args.push('--add-header', 'X-Forwarded-For:' + opts.spoofIp, '--add-header', 'X-Real-IP:' + opts.spoofIp);
@@ -88,4 +96,4 @@ function uniquePath(dir, base, ext, exists) {
   do { p = path.join(dir, safeName(base) + (n ? ' (' + n + ')' : '') + ext); n++; } while (exists(p) && n < 500);
   return p;
 }
-module.exports = { REC_FORMATS, recFormat, buildRecordArgs, buildMixArgs, mixExt, parseProbe, parseClock, safeHttpUrl, safeName, buildFfmpegArgs, buildYtDlpArgs, parseProgress, uniquePath, randomIp };
+module.exports = { DL_FORMATS, dlFormat, REC_FORMATS, recFormat, buildRecordArgs, buildMixArgs, mixExt, parseProbe, parseClock, safeHttpUrl, safeName, buildFfmpegArgs, buildYtDlpArgs, parseProgress, uniquePath, randomIp };

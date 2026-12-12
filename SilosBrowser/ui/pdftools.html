@@ -1,0 +1,60 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src silo-app: 'wasm-unsafe-eval'; worker-src silo-app: blob:; style-src silo-app:; img-src blob: data:; connect-src silo-app: blob: data:; font-src silo-app: data:">
+<title>PDF tools</title>
+<link rel="stylesheet" href="pdftools.css">
+<body>
+<header>
+  <nav role="tablist" aria-label="PDF tools">
+    <button id="tab-pages" role="tab" aria-selected="true" type="button">Pages</button>
+    <button id="tab-convert" role="tab" aria-selected="false" type="button">Convert</button>
+  </nav>
+  <span class="grow"></span>
+  <label class="docsel">Document <select id="docsel" aria-label="Document to convert"></select></label>
+  <button id="close" type="button">Close</button>
+</header>
+
+<section id="pages" role="tabpanel" aria-labelledby="tab-pages">
+  <div class="bar">
+    <button id="add" type="button" title="Add the pages of another PDF (merge)">Add PDF…</button>
+    <button id="blank" type="button" title="Insert a blank page after the selection">Blank page</button>
+    <span class="sep"></span>
+    <button id="left" type="button" disabled title="Move selected pages earlier">◀ Earlier</button>
+    <button id="right" type="button" disabled title="Move selected pages later">Later ▶</button>
+    <button id="rot" type="button" disabled title="Turn selected pages 90° clockwise">Rotate</button>
+    <button id="del" type="button" disabled title="Remove selected pages from the new file (Delete key)">Delete</button>
+    <span class="sep"></span>
+    <button id="selall" type="button">Select all</button>
+    <span class="grow"></span>
+    <button id="saveSel" type="button" disabled title="Save only the selected pages as a new PDF">Save selected…</button>
+    <button id="saveAll" type="button" class="pri" disabled>Save as new PDF…</button>
+  </div>
+  <div class="bar">
+    <label>Split into files of <input id="splitN" type="number" min="1" value="1" aria-label="Pages per file"> page(s)</label>
+    <button id="splitBtn" type="button" disabled>Split…</button>
+    <span id="count" class="muted"></span>
+  </div>
+  <div id="grid" role="listbox" aria-multiselectable="true" aria-label="Pages of the new PDF"></div>
+</section>
+
+<section id="convert" role="tabpanel" aria-labelledby="tab-convert" hidden>
+  <div class="card">
+    <h2>Word (.docx)</h2>
+    <p class="muted">Rebuilds the text, headings, bold and italic, bullet lines and simple tables. Pictures and exact positions are not kept. Pages without selectable text (scans) are read with OCR when it is available.</p>
+    <button id="toDocx" type="button" class="pri">Save as Word…</button>
+  </div>
+  <div class="card">
+    <h2>Plain text (.txt)</h2>
+    <p class="muted">The text of the document. Pages that are only pictures (scans) are read with OCR.</p>
+    <button id="toTxt" type="button" class="pri">Save as text…</button>
+  </div>
+  <div class="card">
+    <label class="chk"><input type="checkbox" id="ocrAll"> Read every page with OCR, even pages that have selectable text</label>
+    <div id="ocrNote" class="muted"></div>
+  </div>
+  <progress id="prog" max="100" value="0" hidden></progress>
+  <button id="cancel" type="button" hidden>Cancel</button>
+</section>
+<div id="status" role="status"></div>
+<script src="../node_modules/tesseract.js/dist/tesseract.min.js"></script>
+<script type="module" src="pdftools.js"></script>

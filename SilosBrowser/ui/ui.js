@@ -94,7 +94,7 @@ function render() {
   const bl = t.blocked.requests + t.blocked.cookies; $('#shieldn').textContent = bl ? String(Math.min(bl, 99)) : '';
   $('#median').textContent = t.mediaCount ? String(t.mediaCount) : '';
   $('#mediabtn').classList.toggle('on', !!recording()); $('#mediabtn').title = recording() ? 'Recording this tab. Open to stop.' : 'Download audio or video';
-  $('#vpn').classList.toggle('on', t.proxied);
+  $('#vpn').classList.toggle('on', t.proxied); $('#pdfbtn').classList.toggle('on', !!t.isPdf);
   const bm = $('#bm'); bm.textContent = '';
   if (!S.bookmarks.length) bm.append(h('span', { class: 'none', text: 'Bookmarks you add with ☆ appear here' }));
   for (const b of S.bookmarks) bm.append(h('a', { title: b.url, text: b.title || b.url, onclick: () => call('nav:go', S.activeId, b.url) }));
@@ -424,7 +424,7 @@ const dlVerify = {};
 function dlItem(d) {
   if (d.kind === 'record' && d.state === 'progressing') return h('div', { class: 'item' }, h('b', { text: d.name }), h('div', { class: 'hint', text: 'Recording · ' + fmt(d.received) }), h('div', { class: 'row' }, h('button', { class: 'btn dng', text: 'Stop and save', onclick: () => call('rec:stop', d.id) })));
   const pct = dlPct(d);
-  const done = d.state === 'completed' && d.kind === 'file' && d.path, vr = dlVerify[d.id];
+  const done = d.state === 'completed' && ['file', 'media', 'record'].includes(d.kind) && d.path, vr = dlVerify[d.id];
   return h('div', { class: 'item' }, done ? h('a', { href: '#', class: 'dlname', title: 'Open this file', style: 'font-weight:700;word-break:break-all', text: d.name, onclick: e => { e.preventDefault(); call('download:open', d.id).then(r => { if (r && r.msg) toast(r.msg); }); } }) : h('b', { text: d.name }),
     h('div', { class: 'hint', text: d.state === 'completed' ? 'Done' + (d.total > 100 ? ' · ' + fmt(d.total) : '') : d.state === 'cancelled' ? 'Cancelled. Partial data was removed.' : d.state === 'progressing' ? (d.kind === 'media' ? (d.total > 0 ? pct + '%' : 'Working…') : fmt(d.received) + (d.total > 0 ? ' of ' + fmt(d.total) + ' (' + pct + '%)' : '')) : d.state }),
     d.error ? h('div', { class: 'warn', text: d.error }) : null,
@@ -586,6 +586,7 @@ function drawPanel() {
     // 1. the easy way
     wrap.append(h('div', { class: 'sec' }, h('h3', null, '1. ' + 'Download this page\u2019s video'),
       h('div', { class: 'hint', text: web ? 'The simplest way. Gets the best picture and sound and joins them into one file.' : 'Open a web page with a video first. This works on the page you are viewing.' }),
+      h('div', { class: 'field' }, h('label', { for: 'dvf', text: 'Save video as' }), h('select', { id: 'dvf', class: 'f', onchange: e => call('settings:set', { dlVideoFormat: e.target.value }) }, [['auto', 'Best (as the site has it)'], ['mp4', 'MP4'], ['mov', 'MOV'], ['mkv', 'MKV']].map(([v, l]) => h('option', { value: v, text: l, selected: (S.settings.dlVideoFormat || 'auto') === v })))),
       h('div', { class: 'row stack' }, h('button', { class: 'btn pri', disabled: !web, title: noWeb, text: 'Video with sound', onclick: () => call('media:page', false).then(started) }), h('button', { class: 'btn', disabled: !web, title: noWeb, text: 'Sound only (mp3)', onclick: () => call('media:page', true).then(started) }))));
     // 2. what the page itself loads
     wrap.append(h('div', { class: 'sec' }, h('h3', null, '2. ' + 'Found on this page (' + S.media.length + ')'),
@@ -707,9 +708,9 @@ function drawPanel() {
   } else if (panel === 'downloads') {
     title.textContent = 'Downloads';
     body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear list', onclick: () => call('download:clear') })));
-    body.append(mixSection());
     if (!S.downloads.length) body.append(h('div', { class: 'hint', text: 'Nothing downloaded in this session.' }));
     for (const d of S.downloads) body.append(dlItem(d));
+    body.append(mixSection());
   } else if (panel === 'theme') {
     title.textContent = 'Theme'; const th = themeOf();
     body.append(
@@ -740,8 +741,7 @@ function drawPanel() {
         sw('Hide empty ad boxes', 'Removes the blank “Advertisement” spaces left where ads and trackers were blocked, so the page closes up.', s.hideAds !== false, v => call('settings:set', { hideAds: v })),
         sw('Warn before risky links', 'Raw IP addresses, @ tricks, lookalike brand names and abused domain endings get a warning page first.', s.warnRiskyLinks, v => call('settings:set', { warnRiskyLinks: v }))),
       h('div', { class: 'sec' }, h('h3', { text: 'Search engine' }), seg([['duckduckgo', 'DuckDuckGo'], ['startpage', 'Startpage'], ['google', 'Google'], ['bing', 'Bing']], s.searchEngine, v => call('settings:set', { searchEngine: v }))),
-      h('div', { class: 'sec' }, h('h3', { text: 'Always on' }), h('ul', { class: 'hint', style: 'padding-left:18px;margin:0' }, ['Each tab is a separate sandboxed process with its own storage', 'Camera, microphone, location and notification requests are denied', 'Certificate errors cannot be bypassed', 'Cross-site Referer is cut to the site name; Global Privacy Control is sent', 'Pages cannot open file, data or custom-protocol addresses', 'Risky download types ask before saving'].map(x => h('li', { text: x })))),
-      h('div', { class: 'sec' }, h('h3', { text: 'Containers' }), h('div', { class: 'hint', text: 'Isolated tabs forget everything when closed. A container such as Work keeps your sign-in for the tabs you open in it, and nothing else can reach it.' }), S.containers.map(c => h('div', { class: 'row' }, h('span', { class: 'pill', style: 'background:' + c.color + ';color:#fff;border:0', text: c.name }))), h('button', { class: 'btn', text: 'Add a container', onclick: addContainer })));
+      h('div', { class: 'sec' }, h('h3', { text: 'Always on' }), h('ul', { class: 'hint', style: 'padding-left:18px;margin:0' }, ['Each tab is a separate sandboxed process with its own storage', 'Camera, microphone, location and notification requests are denied', 'Certificate errors cannot be bypassed', 'Cross-site Referer is cut to the site name; Global Privacy Control is sent', 'Pages cannot open file, data or custom-protocol addresses', 'Risky download types ask before saving'].map(x => h('li', { text: x })))));
   }
   body.scrollTop = keepScroll; if (focus && document.getElementById(focus) && document.getElementById(focus) !== document.activeElement) { const f = document.getElementById(focus); if (f.tagName === 'INPUT' && f.type !== 'checkbox') { f.focus(); try { f.setSelectionRange(f.value.length, f.value.length); } catch (e) { /* not a text field */ } } }
 }
@@ -763,7 +763,7 @@ $('#star').onclick = () => call('bookmark:toggle');
 $('#brand').onclick = e => { e.preventDefault(); call('app:site'); };
 document.querySelectorAll('.mnu').forEach(b => { b.onclick = () => { const r = b.getBoundingClientRect(); call('menu:popup', b.dataset.m, r.left, r.bottom); }; });
 $('#zoombtn').onclick = () => { const r = $('#zoombtn').getBoundingClientRect(); call('zoom:pop', Math.round(r.left + r.width / 2), Math.round(r.bottom)); };
-$('#thmbtn').onclick = () => openPanel('theme'); $('#shield').onclick = () => openPanel('site'); $('#vpn').onclick = () => openPanel('vpn'); $('#mediabtn').onclick = () => openPanel('media'); $('#privbtn').onclick = () => openPanel('privacy'); $('#histbtn').onclick = () => openPanel('history'); $('#inspbtn').onclick = () => openPanel('inspect'); $('#cirbtn').onclick = () => openPanel('circles'); $('#tokbtn').onclick = () => openPanel('m365'); $('#pinbtn').onclick = () => { const b = $('#pinbtn'); b.classList.remove('pinpop'); void b.offsetWidth; b.classList.add('pinpop'); call('pin:toggle').then(r => { if (r === false) toast('Open a website first, then pin it.'); else toast(r ? 'Pinned. It now shows on the new-tab page.' : 'Unpinned.'); }); }; $('#thrbtn').onclick = () => openPanel('threat'); $('#fsbtn').onclick = () => call('window:fullscreen'); const dlPop = auto => { const r = $('#dlbtn').getBoundingClientRect(); call('dlpop:pop', Math.round(r.right), Math.round(r.bottom), !!auto); };
+$('#thmbtn').onclick = () => openPanel('theme'); $('#shield').onclick = () => openPanel('site'); $('#vpn').onclick = () => openPanel('vpn'); $('#mediabtn').onclick = () => openPanel('media'); $('#shotbtn').onclick = () => call('page:screenshot'); $('#pdfbtn').onclick = () => call('pdf:menu'); $('#privbtn').onclick = () => openPanel('privacy'); $('#histbtn').onclick = () => openPanel('history'); $('#inspbtn').onclick = () => openPanel('inspect'); $('#cirbtn').onclick = () => openPanel('circles'); $('#tokbtn').onclick = () => openPanel('m365'); $('#pinbtn').onclick = () => { const b = $('#pinbtn'); b.classList.remove('pinpop'); void b.offsetWidth; b.classList.add('pinpop'); call('pin:toggle').then(r => { if (r === false) toast('Open a website first, then pin it.'); else toast(r ? 'Pinned. It now shows on the new-tab page.' : 'Unpinned.'); }); }; $('#thrbtn').onclick = () => openPanel('threat'); $('#fsbtn').onclick = () => call('window:fullscreen'); const dlPop = auto => { const r = $('#dlbtn').getBoundingClientRect(); call('dlpop:pop', Math.round(r.right), Math.round(r.bottom), !!auto); };
 $('#dlbtn').onclick = () => dlPop(false);
 window.silo.on('dl-done', () => dlPop(true)); $('#setbtn').onclick = () => openPanel('settings');
 $('#pclose').onclick = closePanel;

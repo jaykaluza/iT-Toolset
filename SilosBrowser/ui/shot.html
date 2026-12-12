@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src blob: data:">
+<title>Screenshot</title>
+<link rel="stylesheet" href="shot.css">
+<body>
+<div id="bar">
+  <button id="crop" type="button" disabled title="Drag on the picture to choose an area, then press this">Crop to selection</button>
+  <button id="reset" type="button" disabled>Undo crop</button>
+  <button id="fit" type="button" aria-pressed="true">Fit width</button>
+  <span id="info" aria-live="polite"></span>
+  <span class="grow"></span>
+  <button id="copy" type="button">Copy</button>
+  <label class="fmt">Save as <select id="fmt" aria-label="File type"><option value="pdf" selected>PDF</option><option value="png">PNG</option><option value="jpg">JPG</option><option value="gif">GIF</option></select></label>
+  <button id="save" type="button" class="pri">Save to Downloads</button>
+  <button id="close" type="button">Close</button>
+</div>
+<div id="note" hidden></div>
+<div id="stage"><div id="wrap"><img id="img" alt="Screenshot of the page" draggable="false"><div id="sel" hidden></div></div></div>
+<div id="status" role="status"></div>
+<script src="shot.js"></script>
