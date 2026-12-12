@@ -732,7 +732,7 @@ function onDownload(ses, e, item) {
   item.on('updated', (ev, st) => { rec.received = item.getReceivedBytes(); rec.total = item.getTotalBytes(); rec.state = st === 'interrupted' ? 'interrupted' : item.isPaused() ? 'paused' : 'progressing'; pushState(); });
   rec.kill = () => item.cancel();
   rec.cleanup = () => removeAll(out);
-  item.once('done', (ev, st) => { if (!rec.cancelled) rec.state = st; rec.received = item.getReceivedBytes(); if (st !== 'completed') removeAll(out); rec.kill = null; pushState(); if (st === 'completed' && !rec.cancelled) toUi('open-panel', 'downloads'); });
+  item.once('done', (ev, st) => { if (!rec.cancelled) rec.state = st; rec.received = item.getReceivedBytes(); if (st !== 'completed') removeAll(out); rec.kill = null; pushState(); if (st === 'completed' && !rec.cancelled) toUi('dl-done'); });
   pushState();
 }
 /* Stop a program AND everything it started (yt-dlp runs a helper process underneath itself, so a plain kill leaves the download going). */
@@ -971,13 +971,42 @@ handle('sha:verify', async () => {
 /* Downloads list, like a browser's download panel: click the name to open the file, the folder button shows it, Verify compares its SHA-256 with the official one on GitHub.
    The file is always looked up by the download's id, never by a path sent from the page. */
 const dlFile = id => { const d = downloads.find(x => x.id === id); return d && d.state === 'completed' && d.path && fs.existsSync(d.path) ? d : null; };
-if (TEST) handle('test:fakedl', p => { const rec = { id: ++dlSeq, name: path.basename(String(p)), kind: 'file', state: 'completed', received: 1, total: 100, path: String(p), error: '' }; downloads.unshift(rec); pushState(); toUi('open-panel', 'downloads'); });   // tests only
-handle('download:open', id => {
+if (TEST) handle('test:fakedl', p => { const rec = { id: ++dlSeq, name: path.basename(String(p)), kind: 'file', state: 'completed', received: 1, total: 100, path: String(p), error: '' }; downloads.unshift(rec); pushState(); toUi('dl-done'); });   // tests only
+const openDownload = id => {
   const d = dlFile(id); if (!d) return { ok: false, msg: 'The file is not there any more.' };
   if (policy.dangerousFile(path.basename(d.path)) && dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Cancel', 'Open anyway'], defaultId: 0, cancelId: 0, title: 'File can run code', message: path.basename(d.path) + ' can run code on your computer.', detail: 'Only open it if you trust where it came from. "Verify" compares it with the official file on GitHub for Silos downloads.' }) === 0) return { ok: false, msg: '' };
   return shell.openPath(d.path).then(err => err ? { ok: false, msg: 'Could not open it: ' + err } : { ok: true, msg: '' });
-});
+};
+handle('download:open', openDownload);
 handle('download:verify', async id => { const d = dlFile(id); if (!d) return { verdict: 'unknown', file: '', msg: 'The file is not there any more.' }; return verifyAgainstGitHub(d.path); });
+/* Downloads dropdown under the toolbar download button: the finished files, a click on the name opens/installs it, the folder button shows it in its folder.
+   A small popup window, like the zoom one (the page view is layered above the toolbar, so an HTML dropdown would be hidden behind it). */
+let dlWin = null, dlTimer = null, dlClosedAt = 0; const DLW = 340;
+const dlSenderOk = e => !!dlWin && !dlWin.isDestroyed() && e.sender === dlWin.webContents;
+const dlRows = () => downloads.filter(d => d.kind === 'file' || d.kind === 'media').slice(0, 5).map(d => ({ id: d.id, name: d.name, state: d.state, pct: d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0, exists: d.state === 'completed' && !!d.path && fs.existsSync(d.path) }));
+const dlClose = () => { clearTimeout(dlTimer); if (dlWin && !dlWin.isDestroyed()) dlWin.close(); };
+ipcMain.handle('dlpop:list', e => dlSenderOk(e) ? dlRows() : []);
+ipcMain.handle('dlpop:open', (e, id) => dlSenderOk(e) && Number.isInteger(id) ? openDownload(id) : { ok: false, msg: '' });
+ipcMain.handle('dlpop:show', (e, id) => { if (!dlSenderOk(e) || !Number.isInteger(id)) return false; const d = downloads.find(x => x.id === id); if (d && d.path && fs.existsSync(d.path)) { shell.showItemInFolder(d.path); return true; } return false; });
+ipcMain.on('dlpop:all', e => { if (dlSenderOk(e)) { dlClose(); toUi('open-panel', 'downloads'); } });
+ipcMain.on('dlpop:keep', e => { if (dlSenderOk(e)) clearTimeout(dlTimer); });
+ipcMain.on('dlpop:close', e => { if (dlSenderOk(e)) dlClose(); });
+ipcMain.on('dlpop:size', (e, h) => { if (!dlSenderOk(e)) return; h = Number(h); if (!isFinite(h)) return; const [w] = dlWin.getSize(); dlWin.setSize(w, Math.max(70, Math.min(420, Math.round(h)))); });
+handle('dlpop:pop', (r, b, auto) => {
+  if (!win) return; r = Number(r); b = Number(b); if (!isFinite(r) || !isFinite(b)) return;
+  if (dlWin && !dlWin.isDestroyed()) { if (!auto) dlClose(); return; }                      // a second click closes it
+  if (!auto && Date.now() - dlClosedAt < 350) return;                                        // the click that just closed it (it closes when it loses focus)
+  const cb = win.getContentBounds();
+  dlWin = new BrowserWindow({ parent: win, x: Math.round(cb.x + Math.max(0, r - DLW)), y: Math.round(cb.y + b + 4), width: DLW, height: 130, frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, show: false, backgroundColor: '#ffffff',
+    webPreferences: { preload: path.join(__dirname, 'ui', 'dlpop-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  const z = dlWin; z.setMenuBarVisibility(false);
+  z.webContents.on('will-navigate', ev => ev.preventDefault()); z.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  z.once('ready-to-show', () => { if (z.isDestroyed()) return; if (TEST && process.env.MTL_SHOW !== '1') return; if (auto) z.showInactive(); else z.show(); });   // shown without taking focus when a download has just finished
+  z.on('blur', () => { if (!TEST && !z.isDestroyed()) z.close(); });
+  z.on('closed', () => { clearTimeout(dlTimer); dlClosedAt = Date.now(); if (dlWin === z) dlWin = null; });
+  if (auto && !TEST) dlTimer = setTimeout(() => { if (!z.isDestroyed()) z.close(); }, 12000);
+  z.loadFile(path.join(__dirname, 'ui', 'dlpop.html'));
+});
 /* Zoom slider: a small popup window (the page view is layered above the toolbar, so an HTML dropdown would be hidden behind it). */
 let zoomWin = null;
 const ZOOM_MIN = -5, ZOOM_MAX = 5;

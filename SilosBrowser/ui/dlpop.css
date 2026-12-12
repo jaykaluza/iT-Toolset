@@ -1,0 +1,15 @@
+:root{color-scheme:light dark;--bg:#fff;--ink:#16202e;--mut:#5b6877;--line:#d3dce6;--accent:#0d6a8c}
+@media (prefers-color-scheme:dark){:root{--bg:#17212c;--ink:#e4ebf3;--mut:#9aa8b8;--line:#2a3748;--accent:#4cb3d4}}
+html,body{margin:0;overflow:hidden}
+body{box-sizing:border-box;background:var(--bg);color:var(--ink);font:13px system-ui,"Segoe UI",sans-serif;border:1px solid var(--line);padding:6px}
+.row{display:flex;align-items:center;gap:6px;padding:2px 0}
+.name{flex:1;min-width:0;text-align:left;border:0;background:none;color:var(--ink);font:inherit;padding:7px 8px;border-radius:8px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.name:hover{background:color-mix(in srgb,var(--accent) 16%,var(--bg));text-decoration:underline}
+.sub{display:block;font-size:11px;color:var(--mut);text-decoration:none}
+.fold{flex:none;width:34px;height:34px;border:1px solid var(--line);background:none;border-radius:8px;cursor:pointer;font-size:16px;color:var(--ink)}
+.fold:hover{background:color-mix(in srgb,var(--accent) 16%,var(--bg))}
+.busy .name{cursor:default}.busy .name:hover{background:none;text-decoration:none}
+#all{width:100%;margin-top:4px;border:0;border-top:1px solid var(--line);background:none;color:var(--accent);font:inherit;padding:8px;cursor:pointer;border-radius:0 0 8px 8px}
+#all:hover{text-decoration:underline}
+.empty{padding:10px 8px;color:var(--mut)}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
