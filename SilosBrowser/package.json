@@ -1,6 +1,6 @@
 {
   "name": "silo-browser",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "description": "Browser where every tab is an isolated silo",
   "main": "main.js",
   "scripts": {
