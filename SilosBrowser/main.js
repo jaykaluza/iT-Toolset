@@ -54,6 +54,10 @@ const byWc = new Map();        // webContents id -> tab
 const configured = new Set();  // partitions already configured
 const downloads = [];          // {id,name,state,received,total,path,kind,error}
 let dlSeq = 0;
+/* Anything Silos itself writes to disk for the user (a saved picture, exported bookmarks, a privacy report) is listed under Downloads like a normal download. */
+function listSaved(file) {
+  try { const n = fs.statSync(file).size; downloads.unshift({ id: ++dlSeq, name: path.basename(file), kind: 'file', state: 'completed', received: n, total: n, path: file, error: '' }); pushState(); toUi('dl-done'); } catch (e) { /* ignore */ }
+}
 
 const COLORS = ['#7a8699', '#2f6fed', '#1f9d6b', '#c2410c', '#9333ea', '#be185d', '#0e7490', '#a16207'];
 const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
@@ -310,16 +314,33 @@ function scanImageObject(img, source) {
   for (const h of hits) found.push(analyzeText(h.text, source, { box: h.box }));
   return found;
 }
-/* "Save image as...": a Save dialog, then the picture is fetched without cookies and written where the user chose. */
+/* "Save image as...": a Save dialog with the picture's own format first and JPEG, PNG, WebP or GIF to choose instead (the file name's ending decides). The picture is fetched without cookies, written where the user chose and listed in Downloads. */
+const IMG_EXT = { PNG: 'png', JPEG: 'jpg', GIF: 'gif', WebP: 'webp', SVG: 'svg', BMP: 'bmp', ICO: 'ico', AVIF: 'avif' };
+async function convertImage(buf, ext) {
+  const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  try {
+    await w.loadURL('data:text/html,<body></body>');
+    const want = ext === 'gif' ? 'png' : ext, mime = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }[want];
+    const b64 = await w.webContents.executeJavaScript('(async()=>{const blob=new Blob([Uint8Array.from(atob(' + JSON.stringify(buf.toString('base64')) + '),c=>c.charCodeAt(0))]);const u=URL.createObjectURL(blob);const im=new Image();im.src=u;await im.decode();const W=im.naturalWidth||300,H=im.naturalHeight||150;if(W*H>25e6)throw new Error("picture too large to convert");const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");' + (want === 'jpg' ? 'x.fillStyle="#fff";x.fillRect(0,0,W,H);' : '') + 'x.drawImage(im,0,0,W,H);URL.revokeObjectURL(u);return c.toDataURL(' + JSON.stringify(mime) + ',0.92).split(",")[1];})()');
+    const out = Buffer.from(b64, 'base64');
+    if (ext !== 'gif') return out;
+    const img = nativeImage.createFromBuffer(out), sz = img.getSize(); return require('./src/gif').encodeGif(img.toBitmap(), sz.width, sz.height);
+  } finally { if (!w.isDestroyed()) w.destroy(); }
+}
 async function saveImageAs(tab, url) {
   try {
-    const buf = await fetchImageBuf(tab, url), fmt = imginfo.analyze(buf).format;
-    const ext = { PNG: 'png', JPEG: 'jpg', GIF: 'gif', WebP: 'webp', SVG: 'svg', BMP: 'bmp', ICO: 'ico', AVIF: 'avif' }[fmt] || 'png';
+    const buf = await fetchImageBuf(tab, url), fmt = imginfo.analyze(buf).format, orig = IMG_EXT[fmt] || 'png';
     let base = 'image'; try { if (/^https?:/i.test(url)) base = decodeURIComponent(path.basename(new URL(url).pathname)).replace(/\.[A-Za-z0-9]{2,5}$/, '') || base; } catch (e) { /* keep default */ }
     base = base.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 80) || 'image';
-    const r = await dialog.showSaveDialog(win, { title: 'Save image as', defaultPath: path.join(app.getPath('downloads'), base + '.' + ext), filters: [{ name: fmt && fmt !== 'unknown' ? fmt : 'Image', extensions: [ext] }, { name: 'All files', extensions: ['*'] }] });
+    const filters = [{ name: 'Original (' + orig.toUpperCase() + ')', extensions: [orig] }];
+    for (const [n, e] of [['JPEG', 'jpg'], ['PNG', 'png'], ['WebP', 'webp'], ['GIF', 'gif']]) if (e !== orig) filters.push({ name: n + (e === 'gif' ? ' (256 colours, still picture)' : ''), extensions: [e] });
+    filters.push({ name: 'All files', extensions: ['*'] });
+    const r = await dialog.showSaveDialog(win, { title: 'Save image as', defaultPath: path.join(app.getPath('downloads'), base + '.' + orig), filters });
     if (r.canceled || !r.filePath) return;
-    fs.writeFileSync(r.filePath, buf); toUi('toast', 'Saved ' + path.basename(r.filePath));
+    let ext = path.extname(r.filePath).slice(1).toLowerCase(); if (ext === 'jpeg') ext = 'jpg';
+    const data = ['jpg', 'png', 'webp', 'gif'].includes(ext) && ext !== orig ? await convertImage(buf, ext) : buf;
+    fs.writeFileSync(r.filePath, data);
+    listSaved(r.filePath);
   } catch (er) { toUi('toast', 'Could not save that image: ' + er.message); }
 }
 async function fetchImageBuf(tab, url) {
@@ -1152,7 +1173,7 @@ async function bmExport() {
   try {
     const out = /\.json$/i.test(r.filePath) ? JSON.stringify({ app: 'silos-browser', bookmarks: list.map(b => ({ title: b.title, url: b.url })) }, null, 2)
       : '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n' + list.map(b => '    <DT><A HREF="' + escHtml(b.url) + '">' + escHtml(b.title || b.url) + '</A>').join('\n') + '\n</DL><p>\n';
-    fs.writeFileSync(r.filePath, out, 'utf8'); return { msg: 'Exported ' + list.length + ' bookmark' + (list.length === 1 ? '' : 's') + '.' };
+    fs.writeFileSync(r.filePath, out, 'utf8'); listSaved(r.filePath); return { msg: 'Exported ' + list.length + ' bookmark' + (list.length === 1 ? '' : 's') + '.' };
   } catch (e) { return { msg: 'Could not save the file: ' + String(e.message || e).slice(0, 120) }; }
 }
 handle('bm:export', bmExport);
@@ -1329,7 +1350,7 @@ function trafficFor(scope) {
 handle('report:get', scope => { const { t } = trafficFor(scope); return { rows: t.rows().slice(0, 200).map(r => Object.assign({ info: siteinfo.describeHost(r), rule: hostRuleOf(r.host) }, r)), totals: t.totals(), browser: report.BROWSER_ITSELF, notCovered: report.NOT_COVERED }; });
 handle('report:export', scope => {
   const { title, t } = trafficFor(scope); const dir = app.getPath('downloads');
-  const out = media.uniquePath(dir, 'silo-privacy-report', '.txt', fs.existsSync); fs.writeFileSync(out, report.toText(title, t), { mode: 0o600 }); shell.showItemInFolder(out); return path.basename(out);
+  const out = media.uniquePath(dir, 'silo-privacy-report', '.txt', fs.existsSync); fs.writeFileSync(out, report.toText(title, t), { mode: 0o600 }); listSaved(out); shell.showItemInFolder(out); return path.basename(out);
 });
 function toolStatus() {
   const d = path.join(app.getPath('userData'), 'tools'); const a = tools.assetFor(process.platform, process.arch) || {};

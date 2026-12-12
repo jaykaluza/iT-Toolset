@@ -281,3 +281,15 @@ test('state file: pins and bookmarks survive upgrades, crashes and a damaged fil
   // a brand-new profile starts empty and creates no backups
   const e = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'st2-'))); assert.equal(e.data.pins.length, 0); assert.equal(e.data.settings.speedDialVisited, false);
 });
+
+test('GIF writer makes a valid still picture', () => {
+  const { encodeGif } = require('../src/gif'); const w = 40, h = 30, px = Buffer.alloc(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const o = (y * w + x) * 4; px[o] = x * 6; px[o + 1] = y * 8; px[o + 2] = 200; px[o + 3] = x < 5 ? 0 : 255; }   // BGRA, left edge transparent
+  const g = encodeGif(px, w, h); assert.equal(g.toString('ascii', 0, 6), 'GIF89a'); assert.equal(g.readUInt16LE(6), w); assert.equal(g.readUInt16LE(8), h); assert.equal(g[g.length - 1], 0x3b);
+  // decode the pixel data again (LZW) and compare indexes
+  let o = 13 + 768; assert.equal(g[o], 0x21); o += 8; assert.equal(g[o], 0x2c); o += 10; const mc = g[o++]; let data = []; while (g[o]) { data.push(g.subarray(o + 1, o + 1 + g[o])); o += g[o] + 1; } data = Buffer.concat(data);
+  const out = []; let size = mc + 1, dict = [], pos = 0, prev = null; const read = () => { let v = 0; for (let i = 0; i < size; i++, pos++) v |= ((data[pos >> 3] >> (pos & 7)) & 1) << i; return v; };
+  const reset = () => { dict = []; for (let i = 0; i < 258; i++) dict[i] = i < 256 ? [i] : null; size = mc + 1; prev = null; }; reset();
+  for (;;) { const c = read(); if (c === 256) { reset(); continue; } if (c === 257) break; let e; if (dict[c]) e = dict[c]; else e = prev.concat(prev[0]); out.push(...e); if (prev) dict.push(prev.concat(e[0])); prev = e; if (dict.length === (1 << size) && size < 12) size++; }
+  assert.equal(out.length, w * h); assert.equal(out[0], 255); assert.ok(out[w * 15 + 20] < 216, 'colour pixel from the colour cube');
+});
