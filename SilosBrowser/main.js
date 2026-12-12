@@ -71,9 +71,38 @@ async function cacheIcon(tab, favUrl) {
     else { const r = await tab.ses.fetch(favUrl, { credentials: 'omit', signal: AbortSignal.timeout(6000) }); if (!r.ok) return; buf = Buffer.from(await r.arrayBuffer()); }
     if (!buf.length || buf.length > 300000) return; let img = nativeImage.createFromBuffer(buf); if (img.isEmpty()) return;
     const s = img.getSize(); img = img.resize({ width: 64, height: Math.max(1, Math.round(64 * s.height / s.width)), quality: 'good' });
-    icons[o] = 'data:image/png;base64,' + img.toPNG().toString('base64'); const keys = Object.keys(icons); if (keys.length > 150) delete icons[keys[0]]; store.save();
+    icons[o] = 'data:image/png;base64,' + img.toPNG().toString('base64'); const keys = Object.keys(icons); if (keys.length > 300) delete icons[keys[0]]; store.save();
     for (const x of tabs.values()) if (x.special === 'newtab') x.wc.loadURL(newTabPage());
   } catch (e) { /* no icon, letter tile is used */ } finally { iconBusy.delete(o); }
+}
+/* Tiles without a cached icon: ask the site itself (its own page and /favicon.ico, no cookies, https only, no icon service in between), once per site per run. */
+const iconTried = new Set(); let iconFillBusy = false;
+async function fillMissingIcons(origins) {
+  if (iconFillBusy) return; const icons = store.data.icons = store.data.icons || {};
+  const todo = origins.filter(o => /^https:\/\//.test(o) && !icons[o] && !iconTried.has(o) && !policy.isPrivateHost(policy.hostOf(o))).slice(0, 12);
+  if (!todo.length) return; iconFillBusy = true; let got = 0;
+  try {
+    const ses = await appSession();
+    const one = async o => {
+      iconTried.add(o);
+      const get = async (u, max) => { const r = await ses.fetch(u, { credentials: 'omit', redirect: 'follow', signal: AbortSignal.timeout(6000) }); if (!r.ok) throw new Error('http'); const b = Buffer.from(await r.arrayBuffer()); if (!b.length || b.length > max) throw new Error('size'); return b; };
+      const cands = [];
+      try {
+        const html = (await get(o + '/', 4000000)).toString('utf8', 0, 200000);
+        const links = [...html.matchAll(/<link\b[^>]*>/gi)].map(m => m[0]).filter(t => /\brel\s*=\s*["'][^"']*icon[^"']*["']/i.test(t));
+        const rank = t => /apple-touch-icon/i.test(t) ? 0 : /\.png/i.test(t) ? 1 : 2;
+        for (const t of links.sort((a, b) => rank(a) - rank(b))) { const m = t.match(/\bhref\s*=\s*["']([^"']+)["']/i); if (!m) continue; try { const u = new URL(m[1].replace(/&amp;/g, '&'), o + '/'); if (u.protocol === 'https:') cands.push(u.href); } catch (e) { /* bad href */ } }
+      } catch (e) { /* no page, try the default icon */ }
+      cands.push(o + '/favicon.ico');
+      for (const u of cands.slice(0, 4)) {
+        try { let img = nativeImage.createFromBuffer(await get(u, 300000)); if (img.isEmpty()) continue; const sz = img.getSize(); if (sz.width < 16) continue;
+          img = img.resize({ width: 64, height: Math.max(1, Math.round(64 * sz.height / sz.width)), quality: 'good' }); icons[o] = 'data:image/png;base64,' + img.toPNG().toString('base64'); got++; return; } catch (e) { /* try the next one */ }
+      }
+    };
+    for (let i = 0; i < todo.length; i += 4) await Promise.all(todo.slice(i, i + 4).map(one));
+    const keys = Object.keys(icons); while (keys.length > 300) delete icons[keys.shift()];
+    if (got) { store.save(); for (const x of tabs.values()) if (x.special === 'newtab' && !x.wc.isDestroyed()) x.wc.loadURL(newTabPage()); }
+  } catch (e) { /* offline or proxy trouble: letter tiles stay */ } finally { iconFillBusy = false; }
 }
 function speedDialTiles() {
   const pins = (store.data.pins || []).map(p => ({ url: p.url, title: p.title, pinned: true }));
@@ -96,6 +125,7 @@ function newTabPage() {
     '.hint{text-align:center;opacity:.55;margin-top:46px;font-size:12px}@keyframes pop{from{opacity:0;transform:translateY(14px) scale(.9)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){.tile{animation:none}}</style>';
   const search = tiles ? '<div class="fw"><input id="flt" type="search" placeholder="Find a pinned site" aria-label="Find a pinned site" autocomplete="off" spellcheck="false"></div>' : '';
   const empty = tiles ? '' : '<div class="hint" style="margin-top:80px">Your most visited sites will appear here. Use the pin button next to the star to pin a site to Speed dial yourself.</div>';
+  fillMissingIcons([...new Set(speedDialTiles().map(p => originOf(p.url)))]).catch(() => {});
   const nonce = require('crypto').randomBytes(12).toString('base64').replace(/[^A-Za-z0-9]/g, 'x');
   const n = speedDialTiles().length;
   const more = tiles ? '<input type="checkbox" id="more" aria-label="Show all sites"><div class="grid" id="grid">' + tiles + '</div><div class="mb" id="mb"><label for="more"><span class="m1">Show more (' + n + ' sites)</span><span class="m2">Show less</span></label></div><div id="nomatch" hidden>No pinned or visited site matches.</div>' : '';
