@@ -47,14 +47,15 @@ darkMq.addEventListener('change', () => { applyTheme(); if (S && S.panelOpen && 
 
 /* Bookmarks that do not fit in the top row move into a dropdown behind a \u00bb button. */
 function closeBmMore() { const m = document.getElementById('bmmore'); if (m) m.remove(); }
-function openBmMenu(anchor, list) {
+function openBmMenu(anchor, list, tools) {
   if (document.getElementById('bmmore')) return closeBmMore();
   const r = anchor.getBoundingClientRect();
-  const m = h('div', { id: 'bmmore', role: 'menu' }, list.length ? list.map(b => h('a', { role: 'menuitem', title: b.url, text: b.title || b.url, onclick: () => { closeBmMore(); call('nav:go', S.activeId, b.url); } })) : h('div', { class: 'hint', style: 'padding:8px 10px', text: 'No bookmarks yet. Press the star in the toolbar to add the page you are on.' }));
+  const tl = tools ? [h('a', { role: 'menuitem', class: 'tool', text: 'Export bookmarks…', onclick: () => { closeBmMore(); call('bm:export').then(r => { if (r && r.msg) toast(r.msg); }); } }), h('a', { role: 'menuitem', class: 'tool', text: 'Import bookmarks…', onclick: () => { closeBmMore(); call('bm:import').then(r => { if (r && r.msg) toast(r.msg); }); } }), h('div', { class: 'msep' })] : [];
+  const m = h('div', { id: 'bmmore', role: 'menu' }, ...tl, list.length ? list.map(b => h('a', { role: 'menuitem', title: b.url, text: b.title || b.url, onclick: () => { closeBmMore(); call('nav:go', S.activeId, b.url); } })) : h('div', { class: 'hint', style: 'padding:8px 10px', text: 'No bookmarks yet. Press the star in the toolbar to add the page you are on.' }));
   m.style.left = Math.max(4, Math.min(r.left, innerWidth - 344)) + 'px'; document.body.append(m);
 }
 function fitBm() {
-  const bm = document.getElementById('bm'); if (!bm) return; closeBmMore();
+  const bm = document.getElementById('bm'); if (!bm) return;
   const old = bm.querySelector('.more'); if (old) old.remove();
   const links = [...bm.querySelectorAll('a')]; links.forEach(a => { a.style.display = ''; }); if (!links.length) return;
   const room = bm.clientWidth; let cut = links.length;
@@ -610,7 +611,7 @@ $('#thmbtn').onclick = () => openPanel('theme'); $('#shield').onclick = () => op
 $('#pclose').onclick = closePanel;
 window.silo.on('state', s => { S = s; render(); });
 window.silo.on('toast', toast);
-$('#bmlabel').addEventListener('click', () => openBmMenu($('#bmlabel'), S.bookmarks || []));
+$('#bmlabel').addEventListener('click', () => openBmMenu($('#bmlabel'), S.bookmarks || [], true));
 $('#updpill').addEventListener('click', () => { if (!S.panelOpen || panel !== 'settings') openPanel('settings'); });
 window.silo.on('focus-address', () => $('#addr').focus());
 window.silo.on('open-panel', n => { if (!S.panelOpen || panel !== n) openPanel(n); });

@@ -858,6 +858,38 @@ handle('chrome:colors', (bg, fg) => {
 });
 handle('panel', open => { panelOpen = !!open; layout(); pushState(); });
 handle('bookmark:toggle', () => { const t = act(); if (!t || !t.url) return; const i = store.data.bookmarks.findIndex(b => b.url === t.url); if (i >= 0) store.data.bookmarks.splice(i, 1); else store.data.bookmarks.push({ title: (t.title || t.url).slice(0, 80), url: t.url }); store.save(); pushState(); });
+/* Bookmarks export / import: a standard bookmarks HTML file (opens in Chrome, Edge, Firefox) or this browser's own JSON. Only http(s) addresses are kept. */
+const escHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const unEsc = s => String(s).replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0*39;|&apos;/g, "'").replace(/&amp;/g, '&');
+handle('bm:export', async () => {
+  if (!win) return { msg: '' }; const list = store.data.bookmarks || [];
+  const r = TEST && process.env.SILO_BM_FILE ? { filePath: process.env.SILO_BM_FILE } : await dialog.showSaveDialog(win, { title: 'Export bookmarks', defaultPath: path.join(app.getPath('downloads'), 'silos-bookmarks.html'), filters: [{ name: 'Bookmarks (HTML)', extensions: ['html'] }, { name: 'Bookmarks (JSON)', extensions: ['json'] }] });
+  if (r.canceled || !r.filePath) return { msg: '' };
+  try {
+    const out = /\.json$/i.test(r.filePath) ? JSON.stringify({ app: 'silos-browser', bookmarks: list.map(b => ({ title: b.title, url: b.url })) }, null, 2)
+      : '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n' + list.map(b => '    <DT><A HREF="' + escHtml(b.url) + '">' + escHtml(b.title || b.url) + '</A>').join('\n') + '\n</DL><p>\n';
+    fs.writeFileSync(r.filePath, out, 'utf8'); return { msg: 'Exported ' + list.length + ' bookmark' + (list.length === 1 ? '' : 's') + '.' };
+  } catch (e) { return { msg: 'Could not save the file: ' + String(e.message || e).slice(0, 120) }; }
+});
+handle('bm:import', async () => {
+  if (!win) return { msg: '' };
+  const r = TEST && process.env.SILO_BM_FILE ? { filePaths: [process.env.SILO_BM_FILE] } : await dialog.showOpenDialog(win, { title: 'Import bookmarks', properties: ['openFile'], filters: [{ name: 'Bookmarks (HTML or JSON)', extensions: ['html', 'htm', 'json'] }] });
+  if (r.canceled || !r.filePaths[0]) return { msg: '' };
+  try {
+    const f = r.filePaths[0]; if (fs.statSync(f).size > 5 * 1024 * 1024) return { msg: 'That file is too large (over 5 MB).' };
+    const txt = fs.readFileSync(f, 'utf8'); let found = [];
+    if (/\.json$/i.test(f)) { const j = JSON.parse(txt); found = (Array.isArray(j) ? j : (j && j.bookmarks) || []).filter(b => b && typeof b.url === 'string').map(b => ({ title: String(b.title || ''), url: b.url })); }
+    else { const re = /<a\s[^>]*?href\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi; let m; while ((m = re.exec(txt))) found.push({ title: unEsc(m[3]).trim(), url: unEsc(m[2]).trim() }); }
+    const have = new Set((store.data.bookmarks || []).map(b => b.url)); let added = 0, skipped = 0;
+    for (const b of found) {
+      let u; try { u = new URL(b.url); } catch (e) { skipped++; continue; }
+      if (!/^https?:$/.test(u.protocol) || have.has(u.href) || (store.data.bookmarks || []).length >= 2000) { skipped++; continue; }
+      store.data.bookmarks.push({ title: (b.title || u.href).slice(0, 80), url: u.href }); have.add(u.href); added++;
+    }
+    store.save(); pushState();
+    return { msg: 'Imported ' + added + ' bookmark' + (added === 1 ? '' : 's') + (skipped ? ' (' + skipped + ' skipped: duplicates or not web addresses).' : '.') };
+  } catch (e) { return { msg: 'Could not read that file: ' + String(e.message || e).slice(0, 120) }; }
+});
 handle('bookmark:remove', url => { store.data.bookmarks = store.data.bookmarks.filter(b => b.url !== url); store.save(); pushState(); });
 handle('settings:set', patch => {
   const s = S(); const p = patch || {};
