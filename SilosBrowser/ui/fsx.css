@@ -1,0 +1,5 @@
+html,body{margin:0;height:100%;background:transparent;overflow:hidden}
+#x{position:fixed;top:6px;right:6px;width:28px;height:28px;border:0;border-radius:50%;background:rgba(20,24,31,.82);color:#fff;font:20px/1 system-ui,sans-serif;cursor:pointer;opacity:0;transition:opacity .15s;padding:0}
+body:hover #x,#x:focus-visible{opacity:1}
+#x:hover{background:#8c1515}
+#x:focus-visible{outline:2px solid #fff}

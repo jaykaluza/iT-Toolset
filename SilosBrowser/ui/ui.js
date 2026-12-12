@@ -150,6 +150,7 @@ function reqRow(e) {
 function drawInspect(body, title) {
   title.textContent = 'What am I sending?';
   const on = !!S.inspecting;
+  body.append(h('div', { class: 'hint', style: 'font-weight:600', text: 'Quick check: press and hold the left mouse button on any link or image (about a second) and Silos checks it for danger and explains the result.' }));
   body.append(sw('Inspect while I click', 'Turn on, then click links and buttons. Each click lists every request it caused: where it went (name, IP, location), cookies, and what you uploaded. Kept in memory only; erased when turned off or when you quit.', on, v => call('inspect:set', v).then(() => { inspData = null; loadInspect(); })));
   if (!on) { body.append(h('div', { class: 'hint', text: 'Off. Nothing is being recorded.' })); return; }
   body.append(sw('Only requests after my clicks', 'Off also shows what pages send on their own.', inspOnly, v => { inspOnly = v; inspData = null; loadInspect(); }),

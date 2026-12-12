@@ -666,9 +666,30 @@ function closeTab(id) {
 }
 let htmlFs = false, winWasFs = false;
 function toggleFullscreen() { if (win && !htmlFs) win.setFullScreen(!win.isFullScreen()); }
+/* Full screen: only the current tab shows (no top bar). A small x in the top-right corner, visible on hover, leaves full screen. */
+let fsxView = null;
+function fsxSet(on, w) {
+  try {
+    if (!on) { if (fsxView && win.contentView.children.includes(fsxView)) win.contentView.removeChildView(fsxView); return; }
+    if (!fsxView) {
+      fsxView = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'ui', 'fsx-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+      fsxView.setBackgroundColor('#00000000');
+      fsxView.webContents.on('will-navigate', e => e.preventDefault()); fsxView.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      fsxView.webContents.loadFile(path.join(__dirname, 'ui', 'fsx.html'));
+    }
+    const ch = win.contentView.children; if (ch[ch.length - 1] !== fsxView) win.contentView.addChildView(fsxView);   // keep it above the page
+    fsxView.setBounds({ x: Math.max(0, w - 44), y: 0, width: 44, height: 44 });
+  } catch (e) { /* the x is a convenience; Esc and F11 still leave full screen */ }
+}
+ipcMain.on('fsx:exit', e => {
+  if (!fsxView || fsxView.webContents.isDestroyed() || e.sender !== fsxView.webContents || !win) return;
+  if (htmlFs) { const t = tabs.get(activeId); if (t && !t.wc.isDestroyed()) t.wc.executeJavaScript('document.exitFullscreen && document.exitFullscreen()').catch(() => {}); }
+  else win.setFullScreen(false);
+});
 function layout() {
   if (!win) return; const [w, h] = win.getContentSize(); const pw = panelOpen ? PANEL_W : 0;
-  tabs.forEach(t => t.view.setBounds(htmlFs && t.id === activeId ? { x: 0, y: 0, width: w, height: h } : { x: EDGE(), y: UI_TOP, width: Math.max(100, w - pw - 2 * EDGE()), height: Math.max(100, h - UI_TOP - EDGE()) }));
+  const full = htmlFs || win.isFullScreen(); fsxSet(full, w);
+  tabs.forEach(t => t.view.setBounds(full && t.id === activeId ? { x: 0, y: 0, width: w, height: h } : { x: EDGE(), y: UI_TOP, width: Math.max(100, w - pw - 2 * EDGE()), height: Math.max(100, h - UI_TOP - EDGE()) }));
 }
 
 /* ---------- downloads ---------- */
