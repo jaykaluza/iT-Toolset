@@ -178,6 +178,30 @@ const PAGE_CODE = '(()=>{try{const q=s=>document.querySelector(s),meta=n=>{const
   'loginWords:/(sign\\s*in|log\\s*in|password|verify your|enter your (email|account))/i.test(text.slice(0,2000))&&!!document.querySelector("input[type=email],input[type=password],input[name*=mail i],input[name*=user i]"),imgAlts:[...document.images].slice(0,40).map(i=>i.alt||"").filter(Boolean),hiddenIframes:hid,hiddenFrames:hf,obfuscated:ob.join(", "),noRightClick:/oncontextmenu\\s*=\\s*["\']?\\s*return\\s*false/i.test(document.documentElement.outerHTML.slice(0,50000))||/contextmenu[\\s\\S]{0,60}preventDefault/.test(src),devtoolsTrap:/devtools|debugger;/i.test(src)&&/F12|keyCode\\s*==\\s*123/.test(src),metaRefresh:mrh,emailInUrl:/[\\w.+-]+@[\\w-]+\\.[\\w.-]+/.test(decodeURIComponent(location.hash+location.search))}}catch(e){return null}})()';
 const feedFor = url => feeds ? feeds.check(url) : { hit: false };
 const trusted = host => (S().trustedSites || []).some(t => host === t || host.endsWith('.' + t));
+/* Press and hold / "Check something else": follow the redirects by itself (no cookies, only to public hosts), check every step, and keep the whole chain with the result.
+   It lives in memory with the other results (never saved to disk) and is erased with "Clear" or when Silos closes. */
+async function autoFollow(r) {
+  if (!r || !r.url || r.follow) return;
+  r.follow = { busy: true };
+  try {
+    const raw = await followChain(r.url);
+    const hops = raw.map(p => ({ url: p.url, status: p.status, note: p.note || '', assess: assessUrlFull(p.url) }));
+    const redirected = hops.some(p => p.status >= 300 && p.status < 400);
+    const rank = { ok: 0, suspicious: 1, danger: 2 }; let worst = 'ok'; for (const p of hops) if ((rank[p.assess.verdict] || 0) > rank[worst]) worst = p.assess.verdict;
+    const tips = [], first = hops[0], last = hops[hops.length - 1];
+    const reg = u => policy.registrable(policy.hostOf(u)) || policy.hostOf(u);
+    if (worst === 'danger') tips.push('Do not open it. At least one step is flagged as dangerous.');
+    else if (worst === 'suspicious') tips.push('Be careful. At least one step has warning signs. Do not sign in or enter payment details after following it.');
+    if (first && last && reg(first.url) !== reg(last.url)) tips.push('It starts on ' + reg(first.url) + ' but ends on ' + reg(last.url) + '. Make sure that is where you expect to go.');
+    if (hops.some(p => /^http:\/\//i.test(p.url))) tips.push('A step uses an unencrypted address (http), so someone on your network could see or change it.');
+    if (hops.length >= 4) tips.push('It passes through ' + hops.length + ' addresses. Long chains are common with tracking links and with scams.');
+    if (hops.some(p => /your own network/.test(p.note))) tips.push('A step points to your own network. Do not open it.');
+    if (hops.some(p => /^Could not reach/.test(p.note))) tips.push('A step could not be reached, so the chain may continue further than shown.');
+    if (!tips.length) tips.push('No step has a known warning sign. This is not a guarantee.');
+    if (worst !== 'ok') tips.push('Safest: type the address of the site you want yourself instead of following this link.');
+    r.follow = { busy: false, redirected, hops, final: last ? last.url : r.url, verdict: worst, tips };
+  } catch (e) { r.follow = { busy: false, redirected: false, hops: [], error: String(e.message || e).slice(0, 100), tips: [] }; }
+}
 function assessUrlFull(url) { const a = phish.assessUrl(url, { feed: feedFor(url) }); if (a.host && trusted(a.host)) { a.trusted = true; } return a; }
 function setThreat(tab, a, showPanel) {
   const prev = tab.threat; tab.threat = a;
@@ -1065,6 +1089,7 @@ handle('site:clear', () => { const t = act(); if (t) { t.ses.clearStorageData().
 handle('container:add', (name, color) => { name = String(name || '').trim().slice(0, 24); if (!name || name.toLowerCase() === 'isolated' || store.data.containers.some(c => c.name.toLowerCase() === name.toLowerCase())) throw new Error('Pick a different name'); store.data.containers.push({ name, color: COLORS.includes(color) ? color : COLORS[2] }); store.save(); pushState(); });
 handle('media:download', req => { const t = act(); if (!t) return; startMedia(t.id, { mode: ['direct', 'stream', 'page', 'together'].includes(req.mode) ? req.mode : 'page', url: String(req.url || ''), videoUrl: String(req.videoUrl || ''), audioUrl: String(req.audioUrl || ''), audioOnly: !!req.audioOnly }); });
 handle('threat:get', () => { const t = tabs.get(activeId); if (t) t.threatPending = false; const pg = t && t.threat ? Object.assign({}, t.threat, { frames: (t.threat.frames || []).map(f => Object.assign({ rule: hostRuleOf(f.host) }, f)) }) : null; return { page: pg, results: scanResults.slice(0, 20), feeds: feeds ? feeds.status() : { updated: 0, lists: [] } }; });
+handle('check:run', text => { text = String(text || '').trim().slice(0, 4000); if (!text) return null; const r = analyzeText(text, 'typed or pasted'); autoFollow(r); return r; });
 handle('threat:check', text => { text = String(text || '').trim().slice(0, 4000); if (!text) return null; return analyzeText(text, 'typed or pasted'); });
 handle('threat:clear', () => { scanResults.length = 0; });
 handle('threat:follow', async url => { const hops = await followChain(String(url)); const last = hops[hops.length - 1]; const fin = last ? last.url : url; return { hops, final: fin, assess: assessUrlFull(fin) }; });
@@ -1084,9 +1109,11 @@ ipcMain.on('hold:check', async (e, a) => {
   const tab = byWc.get(e.sender.id); if (!tab || !a || typeof a !== 'object') return;
   const link = typeof a.link === 'string' && /^https?:/i.test(a.link) ? a.link.slice(0, 2000) : '', img = typeof a.img === 'string' && (/^https?:/i.test(a.img) || /^data:image\//i.test(a.img)) ? a.img : '';
   if (!link && !img) return;
-  if (link) analyzeText(link, 'link you pressed and held');
-  if (img) { try { imageReport(await fetchImageBuf(tab, img), 'image on ' + (tab.topHost || 'page') + ' (pressed and held)'); } catch (er) { toUi('toast', 'Could not read that image: ' + er.message); } }
-  toUi('open-panel', 'threat');
+  /* Same as copying it, pasting it into "Check a link or QR text" and pressing Check: the address goes into the box and is checked. An image is also opened up and analyzed. */
+  const ids = [], text = link || (/^https?:/i.test(img) ? img.slice(0, 2000) : '');
+  if (text) { const lr = analyzeText(text, link ? 'link you pressed and held' : 'address of the picture you pressed and held'); ids.push(lr.id); autoFollow(lr); }
+  if (img) { try { ids.push(imageReport(await fetchImageBuf(tab, img), 'image on ' + (tab.topHost || 'page') + ' (pressed and held)').id); } catch (er) { toUi('toast', 'Could not read that image: ' + er.message); } }
+  if (ids.length) toUi('hold-result', { ids, text });
 });
 ipcMain.on('guard:attempt', (e, a) => { const tab = byWc.get(e.sender.id); if (!tab || !a || typeof a.kind !== 'string') return; if (!['broadcast', 'sharedworker', 'clipboard', 'screen', 'window.open'].includes(a.kind)) return; noteGuard(tab, a.kind, a.detail); });
 handle('guard:get', () => { guardSeen = guardLog.length ? guardLog[0].id : guardSeen; pushState(); return { log: guardLog.slice(0, 40), labels: circles.LABELS, containers: store.data.containers.map(c => ({ name: c.name, color: c.color, label: circles.labelOf(c.label), tabs: [...tabs.values()].filter(t => t.container === c.name).length })), tabs: [...tabs.values()].map(t => ({ id: t.id, title: t.title, url: t.url, container: t.container })), strict: !!S().strictIsolation, protectM365: S().protectM365 !== false }; });

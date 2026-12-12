@@ -170,8 +170,8 @@ function drawInspect(body, title) {
 }
 
 /* ---- Link, QR, image and fake-login safety ---- */
-let thrData = null, thrFollow = {}, thrCheck = '';
-function loadThreat(f) { if (pressed && f !== true) return; call('threat:get').then(r => { if (r && panel === 'threat') { const j = JSON.stringify(r); if (j !== (thrData && thrData._j)) { r._j = j; thrData = r; schedulePanel(); } } }); }
+let thrData = null, thrFollow = {}, thrCheck = '', thrHeld = [];
+function loadThreat(f) { if (pressed && f !== true) return; call('threat:get').then(r => { if (r && (panel === 'threat' || panel === 'check')) { const j = JSON.stringify(r); if (j !== (thrData && thrData._j)) { r._j = j; thrData = r; schedulePanel(); } } }); }
 const VT = { danger: ['Dangerous', 'Likely fake or harmful. Do not enter anything here.'], suspicious: ['Be careful', 'Some warning signs. Do not sign in until you have checked.'], ok: ['No warning signs found', 'This is not a guarantee. Check the address before you sign in.'] };
 function addrView(a) {
   if (!a || !a.host) return null; const reg = a.reg || a.host; const sub = a.sub ? a.sub + '.' : '';
@@ -184,6 +184,12 @@ function verdictCard(a, opts) {
   const av = addrView(a); if (av) c.append(av);
   if (a.reasons && a.reasons.length) c.append(...reasonList(a.reasons)); else c.append(h('div', { class: 'hint', text: 'No lookalike names, no password form pointing elsewhere, no known threat list match.' }));
   return c;
+}
+function urlActions(body, r, auto) {
+    const f = thrFollow[r.id];
+    body.append(h('div', { class: 'row' }, auto ? null : h('button', { class: 'btn', text: f === 'busy' ? 'Following…' : 'Follow redirects (contacts the site)', onclick: () => { thrFollow[r.id] = 'busy'; drawPanel(); call('threat:follow', r.url).then(x => { thrFollow[r.id] = x; drawPanel(); }); } }),
+      r.verdict === 'danger' ? confirmBtn('Open anyway', 'open' + r.id, () => call('tab:new', { url: r.url }), 'btn dng') : h('button', { class: 'btn', text: 'Open in new silo', onclick: () => call('tab:new', { url: r.url }) })));
+    if (f && f !== 'busy') { body.append(h('div', { class: 'sh', text: 'Path it takes' }), f.hops.map((p, i) => h('div', { class: 'hop' }, h('span', { text: (i + 1) + '. ' + (p.status || '–') + '  ' }), h('span', { class: 'fu', text: p.url }), p.note ? h('i', { text: ' ' + p.note }) : null))); if (f.hops.length > 1) body.append(h('div', { class: 'sh', text: 'Final destination' }), verdictCard(f.assess)); else body.append(h('div', { class: 'hint', text: 'It did not redirect anywhere.' })); }
 }
 function resultCard(r) {
   const body = h('div', { class: 'rescard' });
@@ -200,13 +206,51 @@ function resultCard(r) {
   if (r.assess) { body.append(verdictCard(r.assess)); if (r.assess.targets && r.assess.targets.length) body.append(h('div', { class: 'warn warn' }, h('b', { text: 'It really leads to: ' }), r.assess.targets.join('  →  '))); }
   for (const n of r.notes || []) body.append(h('div', { class: 'warn ' + n.level }, h('b', { text: LV[n.level] + ': ' }), n.text));
   if (r.kind === 'wifi') body.append(kv([['Network', r.detail.ssid], ['Security', r.detail.security || 'unknown']]));
-  if (r.url) {
-    const f = thrFollow[r.id];
-    body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: f === 'busy' ? 'Following…' : 'Follow redirects (contacts the site)', onclick: () => { thrFollow[r.id] = 'busy'; drawPanel(); call('threat:follow', r.url).then(x => { thrFollow[r.id] = x; drawPanel(); }); } }),
-      r.verdict === 'danger' ? confirmBtn('Open anyway', 'open' + r.id, () => call('tab:new', { url: r.url }), 'btn dng') : h('button', { class: 'btn', text: 'Open in new silo', onclick: () => call('tab:new', { url: r.url }) })));
-    if (f && f !== 'busy') { body.append(h('div', { class: 'sh', text: 'Path it takes' }), f.hops.map((p, i) => h('div', { class: 'hop' }, h('span', { text: (i + 1) + '. ' + (p.status || '–') + '  ' }), h('span', { class: 'fu', text: p.url }), p.note ? h('i', { text: ' ' + p.note }) : null))); if (f.hops.length > 1) body.append(h('div', { class: 'sh', text: 'Final destination' }), verdictCard(f.assess)); else body.append(h('div', { class: 'hint', text: 'It did not redirect anywhere.' })); }
-  }
+  if (r.url) urlActions(body, r);
   return body;
+}
+/* The dedicated "Link & image check" panel: what you checked, is it safe, where it leads, and (for pictures) what is inside. */
+let chkIn = '';
+const PILL = { danger: '#b4231a', suspicious: '#b7791f', ok: '#30a46c' };
+function redirectSection(f) {
+  const parts = [h('div', { class: 'hint', text: 'This address sends you on to other addresses. Silos followed every step without cookies and checked each one. Only normal web redirects are followed; a page that redirects itself with a script is not.' })];
+  f.hops.forEach((p, i) => {
+    const v = p.assess.verdict || 'ok', kind = p.status >= 300 && p.status < 400 ? 'Redirects on (' + p.status + ')' : p.status ? 'Final page (' + p.status + ')' : 'Stopped';
+    parts.push(h('div', { class: 'item' }, h('div', { class: 'hline' }, h('b', { class: 'hn', text: (i + 1) + '. ' + kind }), h('span', { class: 'pill', style: 'background:' + PILL[v] + ';color:#fff', text: VT[v][0] })),
+      h('div', { class: 'fu', style: 'user-select:text;word-break:break-all', text: p.url }), p.note ? h('div', { class: 'hint', text: p.note }) : null, ...(p.assess.reasons || []).map(x => h('div', { class: 'warn ' + x.level }, h('b', { text: LV[x.level] + ': ' }), x.text))));
+  });
+  const v = f.verdict || 'ok';
+  parts.push(h('div', { class: 'vcard ' + v }, h('div', { class: 'vh', text: 'Overall: ' + VT[v][0] }), ...f.tips.map(t => h('div', { class: 'hint', text: '\u2022 ' + t }))));
+  return h('div', { class: 'rescard' }, h('div', { class: 'sh big', text: 'Redirects (' + f.hops.length + ' steps)' }), ...parts);
+}
+function drawCheck(body, title) {
+  title.textContent = 'Link & image check';
+  if (!thrData) { body.append(h('div', { class: 'hint', text: 'Loading\u2026' })); return; }
+  const rs = (thrData.results || []).filter(r => thrHeld.includes(r.id)), img = rs.find(r => r.image), lk = rs.find(r => !r.image);
+  const sec = (name, ...kids) => h('div', { class: 'rescard' }, h('div', { class: 'sh big', text: name }), ...kids);
+  if (!lk && !img) body.append(h('div', { class: 'hint', text: 'Press and hold the left mouse button on a link or picture on a page (about a second) and it is checked here. You can also type or paste an address below.' }));
+  else {
+    const what = lk ? (/^link you/.test(lk.source) ? 'A link on the page' : /^address of the picture/.test(lk.source) ? 'The address of a picture on the page' : 'Text you typed or pasted') : 'A picture on the page';
+    body.append(sec('1. What you checked', h('div', { class: 'hint', text: what }), lk ? h('pre', { class: 'pv', text: lk.text }) : h('div', { class: 'hint', text: img.source })));
+    if (lk) {
+      const parts = [];
+      if (lk.assess) parts.push(verdictCard(lk.assess));
+      for (const n of lk.notes || []) parts.push(h('div', { class: 'warn ' + n.level }, h('b', { text: LV[n.level] + ': ' }), n.text));
+      if (parts.length) body.append(sec('2. Is it safe?', ...parts));
+      if (lk.url) { const w = h('div', {}); if (lk.assess && lk.assess.targets && lk.assess.targets.length) w.append(h('div', { class: 'warn warn' }, h('b', { text: 'It really leads to: ' }), lk.assess.targets.join('  \u2192  '))); urlActions(w, lk, true); if (lk.follow && lk.follow.busy) w.append(h('div', { class: 'hint', text: 'Checking whether it redirects\u2026' })); body.append(sec('3. Where it leads', w)); }
+      if (lk && lk.follow && lk.follow.redirected) body.append(redirectSection(lk.follow));
+    }
+    if (img) {
+      const im = img.image, parts = [h('div', { class: 'hint', text: im.format + (im.width ? ' \u00b7 ' + im.width + '\u00d7' + im.height : '') + ' \u00b7 ' + (im.size > 1024 ? Math.round(im.size / 1024) + ' KB' : im.size + ' B') })];
+      for (const n of im.notes) parts.push(h('div', { class: 'warn ' + n.level }, h('b', { text: LV[n.level] + ': ' }), n.text));
+      if (!im.notes.length) parts.push(h('div', { class: 'hint', text: 'No hidden data, scripts or location information found.' }));
+      if (img.qr.length) { parts.push(h('div', { class: 'sh', text: img.qr.length + ' QR code' + (img.qr.length > 1 ? 's' : '') + ' inside this picture' })); for (const id of img.qr) { const q = (thrData.results || []).find(x => x.id === id); if (q) parts.push(resultCard(q)); } }
+      else if (im.format !== 'SVG') parts.push(h('div', { class: 'hint', text: 'No QR code found in this picture.' }));
+      body.append(sec(lk ? '4. Inside the picture' : '2. Inside the picture', ...parts));
+    }
+  }
+  body.append(sec('Check something else', h('div', { class: 'field' }, h('input', { type: 'text', id: 'chkin', placeholder: 'Paste a link or what a QR code says', value: chkIn, autocomplete: 'off', oninput: e => { chkIn = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') $('#chkgo').click(); } })),
+    h('div', { class: 'row' }, h('button', { class: 'btn', id: 'chkgo', text: 'Check', onclick: () => { if (chkIn.trim()) call('check:run', chkIn).then(r => { chkIn = ''; thrHeld = r ? [r.id] : []; loadThreat(true); }); } }), h('button', { class: 'btn', text: 'Safety of this page\u2026', onclick: () => openPanel('threat') }), h('button', { class: 'btn', text: 'Clear', onclick: () => { thrHeld = []; drawPanel(); } }))));
 }
 function drawThreat(body, title) {
   title.textContent = 'Link, QR & page safety';
@@ -411,7 +455,7 @@ function loadHistory() { call('history:get', histQuery).then(r => { if (r && pan
 let reportScope = 'tab', reportData = null, reportTimer = null;
 function loadReport() { if (reportScope === 'days') call('report:days').then(r => { if (r && panel === 'privacy') { repDays = r; drawPanel(); } }); else call('report:get', reportScope).then(r => { if (r && panel === 'privacy') { reportData = r; drawPanel(); } }); }
 
-function openPanel(name) { if (S.panelOpen && panel === name) { closePanel(); return; } clearInterval(reportTimer); if (name === 'circles') { cirData = null; vaultData = null; loadCircles(true); reportTimer = setInterval(loadCircles, 2000); } if (name === 'm365') { tokData = null; loadTok(true); reportTimer = setInterval(loadTok, 2000); } if (name === 'threat') { thrData = null; loadThreat(true); reportTimer = setInterval(loadThreat, 2000); } if (name === 'inspect') { inspData = null; reportTimer = setInterval(loadInspect, 1200); loadInspect(true); } if (name === 'media') loadTools(); if (name === 'history') { histData = null; histQuery = ''; } if (name === 'privacy') { reportData = null; repDays = null; reportTimer = setInterval(loadReport, 2500); } panel = name; call('panel', true); S.panelOpen = true; drawPanel(); $('#panel').hidden = false; }
+function openPanel(name) { if (S.panelOpen && panel === name) { closePanel(); return; } clearInterval(reportTimer); if (name === 'circles') { cirData = null; vaultData = null; loadCircles(true); reportTimer = setInterval(loadCircles, 2000); } if (name === 'm365') { tokData = null; loadTok(true); reportTimer = setInterval(loadTok, 2000); } if (name === 'threat' || name === 'check') { thrData = null; loadThreat(true); reportTimer = setInterval(loadThreat, 2000); } if (name === 'inspect') { inspData = null; reportTimer = setInterval(loadInspect, 1200); loadInspect(true); } if (name === 'media') loadTools(); if (name === 'history') { histData = null; histQuery = ''; } if (name === 'privacy') { reportData = null; repDays = null; reportTimer = setInterval(loadReport, 2500); } panel = name; call('panel', true); S.panelOpen = true; drawPanel(); $('#panel').hidden = false; }
 function closePanel() { clearInterval(reportTimer); panel = null; call('panel', false); if (S) S.panelOpen = false; $('#panel').hidden = true; }
 function seg(options, current, onPick) { return h('div', { class: 'seg', role: 'group' }, options.map(([v, l]) => h('button', { type: 'button', 'aria-pressed': String(v === current), text: l, onclick: () => onPick(v) }))); }
 function sw(label, hint, checked, onChange) { return h('label', { class: 'sw' }, h('input', { type: 'checkbox', checked, onchange: e => onChange(e.target.checked) }), h('span', null, h('b', { text: label }), hint ? h('div', { class: 'hint', text: hint }) : null)); }
@@ -531,6 +575,8 @@ function drawPanel() {
     drawCircles(body, title);
   } else if (panel === 'm365') {
     drawM365(body, title);
+  } else if (panel === 'check') {
+    drawCheck(body, title);
   } else if (panel === 'threat') {
     drawThreat(body, title);
   } else if (panel === 'inspect') {
@@ -615,5 +661,6 @@ window.silo.on('check-updates', () => { if (!S.panelOpen || panel !== 'settings'
 $('#bmlabel').addEventListener('click', () => openBmMenu($('#bmlabel'), 'all', 0));
 $('#updpill').addEventListener('click', () => { if (!S.panelOpen || panel !== 'settings') openPanel('settings'); });
 window.silo.on('focus-address', () => $('#addr').focus());
+window.silo.on('hold-result', d => { thrHeld = d && Array.isArray(d.ids) ? d.ids.filter(Number.isInteger) : []; if (!S.panelOpen || panel !== 'check') openPanel('check'); loadThreat(true); setTimeout(() => { const b = $('#pbody'); if (b) b.scrollTop = 0; }, 250); });
 window.silo.on('open-panel', n => { if (!S.panelOpen || panel !== n) openPanel(n); });
 window.silo.invoke('state').then(s => { S = s; render(); });
