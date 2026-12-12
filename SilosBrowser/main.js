@@ -836,7 +836,12 @@ async function doUpdateCheck() {
 handle('update:check', async () => { const r = await doUpdateCheck(); pushState(); return r; });
 handle('update:download', async () => {
   if (!updInfo || !updInfo.exe || !updInfo.sums || process.platform !== 'win32') return { ok: false, msg: 'Nothing to download. Check for updates first.' };
-  const dir = app.getPath('downloads'); let out = path.join(dir, UPD.exe), n = 1; while (fs.existsSync(out)) out = path.join(dir, UPD.exe.replace(/\.exe$/, '') + '-' + (++n) + '.exe');
+  // Ask where to save it (the Save dialog also asks before replacing a file that is already there).
+  const dir = app.getPath('downloads'); let def = path.join(dir, UPD.exe), n = 1; while (fs.existsSync(def)) def = path.join(dir, UPD.exe.replace(/\.exe$/, '') + '-' + (++n) + '.exe');
+  const pick = TEST && process.env.SILO_UPD_SAVE ? { filePath: process.env.SILO_UPD_SAVE } : await dialog.showSaveDialog(win, { title: 'Save the Silos update', defaultPath: def, filters: [{ name: 'Installer (.exe)', extensions: ['exe'] }] });
+  if (pick.canceled || !pick.filePath) return { ok: false, msg: 'Download cancelled. Nothing was saved.' };
+  let out = pick.filePath; if (!/\.exe$/i.test(out)) out += '.exe';
+  try { fs.rmSync(out, { force: true }); } catch (e) { return { ok: false, msg: 'Cannot write there: ' + String(e.message || e).slice(0, 120) }; }
   const rec = { id: ++dlSeq, name: 'Silos update ' + updInfo.latest, kind: 'file', state: 'progressing', received: 0, total: 100, path: out, error: '' }; downloads.unshift(rec); pushState();
   const ses = await appSession(), ac = new AbortController(); rec.kill = () => { rec.cancelled = true; ac.abort(); };
   try {
@@ -847,8 +852,8 @@ handle('update:download', async () => {
     const got = require('crypto').createHash('sha256').update(fs.readFileSync(out)).digest('hex');
     if (got.toLowerCase() !== line[1].toLowerCase()) { removeAll(out); throw new Error('The download does not match the release checksum. It was deleted.'); }
     rec.state = 'completed'; rec.received = rec.total = 100; rec.kill = null; pushState();
-    toUi('toast', 'Update ' + updInfo.latest + ' downloaded and verified. Close Silos, then run ' + path.basename(out) + ' from Downloads.');
-    return { ok: true, msg: 'Saved to Downloads as ' + path.basename(out) + ' (checksum matches). Close Silos and run it.' };
+    toUi('toast', 'Update ' + updInfo.latest + ' downloaded and verified. Close Silos, then run ' + out + '.');
+    return { ok: true, msg: 'Saved to ' + out + ' (checksum matches). Close Silos and run it.' };
   } catch (e) { rec.state = rec.cancelled ? 'cancelled' : 'interrupted'; rec.error = String(e.message || e); rec.kill = null; removeAll(out); pushState(); return { ok: false, msg: rec.error }; }
 });
 handle('app:site', () => { shell.openExternal('https://nesiam.com'); });
