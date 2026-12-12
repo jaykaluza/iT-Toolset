@@ -963,6 +963,15 @@ handle('qr:clipboard', async () => { let buf = null; try { const items = await P
 handle('qr:file', async () => { const r = await dialog.showOpenDialog(win, { title: 'Choose an image', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'] }] }); if (r.canceled || !r.filePaths[0]) return null; const st = fs.statSync(r.filePaths[0]); if (st.size > 25e6) { toUi('toast', 'That file is too large.'); return null; } return imageReport(fs.readFileSync(r.filePaths[0]), path.basename(r.filePaths[0])).id; });
 handle('inspect:set', on => { insp.setOn(!!on); pushState(); if (insp.on) for (const t of tabs.values()) inspectScan(t); return insp.on; });
 handle('inspect:get', o => insp.view({ reveal: !!(o && o.reveal), onlyClicks: !(o && o.onlyClicks === false) }));
+/* Press-and-hold on a link or image (see guard-preload.js): run the same safety check as the right-click menu and open the explanation. */
+ipcMain.on('hold:check', async (e, a) => {
+  const tab = byWc.get(e.sender.id); if (!tab || !a || typeof a !== 'object') return;
+  const link = typeof a.link === 'string' && /^https?:/i.test(a.link) ? a.link.slice(0, 2000) : '', img = typeof a.img === 'string' && (/^https?:/i.test(a.img) || /^data:image\//i.test(a.img)) ? a.img : '';
+  if (!link && !img) return;
+  if (link) analyzeText(link, 'link you pressed and held');
+  if (img) { try { imageReport(await fetchImageBuf(tab, img), 'image on ' + (tab.topHost || 'page') + ' (pressed and held)'); } catch (er) { toUi('toast', 'Could not read that image: ' + er.message); } }
+  toUi('open-panel', 'threat');
+});
 ipcMain.on('guard:attempt', (e, a) => { const tab = byWc.get(e.sender.id); if (!tab || !a || typeof a.kind !== 'string') return; if (!['broadcast', 'sharedworker', 'clipboard', 'screen', 'window.open'].includes(a.kind)) return; noteGuard(tab, a.kind, a.detail); });
 handle('guard:get', () => { guardSeen = guardLog.length ? guardLog[0].id : guardSeen; pushState(); return { log: guardLog.slice(0, 40), labels: circles.LABELS, containers: store.data.containers.map(c => ({ name: c.name, color: c.color, label: circles.labelOf(c.label), tabs: [...tabs.values()].filter(t => t.container === c.name).length })), tabs: [...tabs.values()].map(t => ({ id: t.id, title: t.title, url: t.url, container: t.container })), strict: !!S().strictIsolation, protectM365: S().protectM365 !== false }; });
 handle('guard:open', id => { const g = guardLog.find(x => x.id === id); if (g && g.url && /^https?:/i.test(g.url)) createTab({ url: g.url, container: 'iso' }); });
@@ -1199,6 +1208,8 @@ function toolbarMenuTemplate(params) {
 function createWindow() {
   win = new BrowserWindow({ width: 1280, height: 820, minWidth: 720, minHeight: 480, title: APP_NAME, backgroundColor: '#f2f5f8', ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#0d6a8c', symbolColor: '#ffffff', height: 28 } } : {}), show: !TEST || process.env.MTL_SHOW === '1', webPreferences: { preload: path.join(__dirname, 'preload-ui.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   win.setTitle(APP_NAME); win.on('page-title-updated', e => e.preventDefault());
+  // Hover over the taskbar icon / thumbnail: remind how to check a link or image (Windows).
+  if (process.platform === 'win32') { try { win.setThumbnailToolTip(APP_NAME + ' - press and hold the left mouse button on a link or image to check it for danger'); } catch (e) { /* ignore */ } }
   win.loadFile(path.join(__dirname, 'ui', 'index.html')).catch(err => { startupLog('ui load failed: ' + err); dialog.showErrorBox('Silos Browser could not load its window', String(err)); });
   win.webContents.on('render-process-gone', (e, d) => startupLog('ui process gone: ' + d.reason));
   win.once('ready-to-show', () => { if (win && !win.isVisible()) win.show(); });
