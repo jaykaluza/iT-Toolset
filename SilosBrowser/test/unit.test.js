@@ -235,3 +235,29 @@ test('certificates: brand identity is verified, mismatches and scam-style certs 
   const fake = C.assessCert('docusign-secure-view.top', { org: '', issuerOrg: "Let's Encrypt", issuerCn: 'R11', validStart: y(-2), validExpiry: y(88), verification: 'net::OK' }, now); assert.ok(fake.reasons.some(r => r.code === 'certyoung') && fake.reasons.some(r => r.code === 'certfree'));
   assert.equal(C.assessCert('x.test', { verification: 'net::ERR_CERT_AUTHORITY_INVALID' }, now).status, 'invalid');
 });
+
+test('email check: addresses and what the page shows', () => {
+  const E = require('../src/emailcheck');
+  assert.equal(E.fromMailto('mailto:Bob%20%3Cbob@x.org%3E?subject=hi'), 'bob@x.org');
+  assert.equal(E.findEmail('write to jo.doe@mail.example now'), 'jo.doe@mail.example');
+  assert.equal(E.parseAddress('nobody').ok, false); assert.equal(E.parseAddress('a@b').ok, false);
+  const p = E.parseAddress('help@paypa1-secure.com');
+  assert.equal(E.compareShown('support@paypal.com', p).match, false); assert.equal(E.compareShown('support@paypal.com', p).notes[0].level, 'high');
+  assert.equal(E.compareShown('help@paypa1-secure.com', p).match, true);
+  assert.equal(E.compareShown('PayPal Support', p).notes[0].level, 'warn');
+  assert.equal(E.compareShown('PayPal Support', E.parseAddress('x@gmail.com')).notes[0].level, 'high');
+  assert.equal(E.compareShown('Contact us', p).match, null);
+  assert.equal(E.staticChecks(E.parseAddress('a@mailinator.com')).provider, 'disposable'); assert.equal(E.staticChecks(E.parseAddress('a@gmail.com')).provider, 'free');
+  assert.ok(E.staticChecks(E.parseAddress('a@m\u00fcnchen-bank.de')).notes.some(n => /special letters/.test(n.text)));
+});
+test('email check: registration record and domain age', () => {
+  const E = require('../src/emailcheck'); const now = Date.parse('2026-12-11T00:00:00Z');
+  const rd = E.parseRdap({ ldhName: 'EXAMPLE.COM', events: [{ eventAction: 'registration', eventDate: '2026-12-01T00:00:00Z' }, { eventAction: 'expiration', eventDate: '2027-12-01T00:00:00Z' }],
+    entities: [{ roles: ['registrar'], vcardArray: ['vcard', [['fn', {}, 'text', 'Reg Inc']]], publicIds: [{ type: 'IANA Registrar ID', identifier: '376' }] }, { roles: ['registrant'], vcardArray: ['vcard', [['fn', {}, 'text', 'REDACTED FOR PRIVACY']]] }], nameservers: [{ ldhName: 'NS1.EXAMPLE.NET' }], status: ['client hold'] });
+  assert.equal(rd.domain, 'example.com'); assert.equal(rd.registrar, 'Reg Inc'); assert.equal(rd.registrarId, '376'); assert.equal(rd.ownerHidden, true); assert.deepEqual(rd.nameservers, ['ns1.example.net']);
+  const n = E.ageNotes(rd, now); assert.equal(n[0].level, 'high'); assert.match(n[0].text, /10 days/); assert.ok(n.some(x => /on hold/.test(x.text)));
+  assert.equal(E.ageNotes({ registered: '2015-01-01T00:00:00Z', expires: '', status: [] }, now).length, 0);
+  assert.equal(E.ageNotes({ registered: '2026-08-01T00:00:00Z', expires: '', status: [] }, now)[0].level, 'warn');
+  assert.equal(E.worst('ok', [{ level: 'info' }]), 'ok'); assert.equal(E.worst('ok', [{ level: 'warn' }]), 'suspicious'); assert.equal(E.worst('suspicious', [{ level: 'high' }]), 'danger');
+  assert.equal(E.parseRdap(null), null);
+});

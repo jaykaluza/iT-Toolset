@@ -201,7 +201,7 @@ function resultCard(r) {
     else if (im.format !== 'SVG') body.append(h('div', { class: 'hint', text: 'No QR code found in this image.' }));
     return body;
   }
-  const kinds = { url: 'Web address', code: 'Code (not a web address)', otp: 'Two-step login secret', wifi: 'Wi-Fi network', payment: 'Payment request', sms: 'Text message', smsto: 'Text message', tel: 'Phone call', mailto: 'Email', contact: 'Contact card', geo: 'Map location', event: 'Calendar event', text: 'Plain text' };
+  const kinds = { email: 'Email address', url: 'Web address', code: 'Code (not a web address)', otp: 'Two-step login secret', wifi: 'Wi-Fi network', payment: 'Payment request', sms: 'Text message', smsto: 'Text message', tel: 'Phone call', mailto: 'Email', contact: 'Contact card', geo: 'Map location', event: 'Calendar event', text: 'Plain text' };
   body.append(h('div', { class: 'sh big', text: (r.source.startsWith('what') || /image|clipboard|\./.test(r.source) ? 'QR code' : 'Link') + ' → ' + (kinds[r.kind] || r.kind) }), h('div', { class: 'sh', text: 'Exactly what it contains:' }), h('pre', { class: 'pv', text: r.text }));
   if (r.assess) { body.append(verdictCard(r.assess)); if (r.assess.targets && r.assess.targets.length) body.append(h('div', { class: 'warn warn' }, h('b', { text: 'It really leads to: ' }), r.assess.targets.join('  →  '))); }
   for (const n of r.notes || []) body.append(h('div', { class: 'warn ' + n.level }, h('b', { text: LV[n.level] + ': ' }), n.text));
@@ -211,6 +211,29 @@ function resultCard(r) {
 }
 /* The dedicated "Link & image check" panel: what you checked, is it safe, where it leads, and (for pictures) what is inside. */
 let chkIn = '';
+const fmtDate = iso => { const t = Date.parse(iso); if (!isFinite(t)) return ''; const d = Math.floor((Date.now() - t) / 86400e3), age = d < 0 ? '' : d < 60 ? d + ' day' + (d === 1 ? '' : 's') + ' ago' : d < 730 ? Math.floor(d / 30) + ' months ago' : Math.floor(d / 365) + ' years ago'; return new Date(t).toISOString().slice(0, 10) + (age ? ' \u00b7 ' + age : ''); };
+/* "3. About the sender's domain": what the page shows vs the real address, threat lists, and the public registration record. */
+function emailSection(lk) {
+  const em = lk.email, rows = [['Address', em.address]];
+  if (em.shown && em.shown.toLowerCase() !== em.address.toLowerCase()) rows.push(['The page shows', em.shown + (em.match === false ? '  \u2192 DOES NOT MATCH' : em.match ? '  \u2192 matches' : '')]);
+  rows.push(['Site', em.ascii + (em.ascii !== em.domain ? '  (written as ' + em.domain + ')' : '')]);
+  rows.push(['Threat lists', em.listed ? 'LISTED: ' + em.listNote : em.feedsLoaded ? 'Not on the downloaded phishing/malware lists' : 'The lists are not downloaded yet (Settings \u2192 threat lists)']);
+  const rd = em.rdap;
+  if (em.busy && !rd) rows.push(['Registration', 'Looking up\u2026']);
+  else if (rd && rd.error) rows.push(['Registration', rd.error]);
+  else if (rd) {
+    rows.push(['Registered', fmtDate(rd.registered) || 'not published']);
+    if (rd.updated) rows.push(['Last changed', fmtDate(rd.updated)]);
+    if (rd.expires) rows.push(['Expires', new Date(Date.parse(rd.expires)).toISOString().slice(0, 10)]);
+    rows.push(['Registrar', (rd.registrar || 'not published') + (rd.registrarId ? ' (IANA ' + rd.registrarId + ')' : '')]);
+    rows.push(['Owner', rd.owner ? rd.owner + (rd.ownerCountry ? ' \u00b7 ' + rd.ownerCountry : '') : 'Hidden by the registrar (privacy rules)']);
+    if (rd.nameservers.length) rows.push(['Name servers', rd.nameservers.join(', ')]);
+    if (rd.status.length) rows.push(['Status', rd.status.join(', ')]);
+    if (rd.abuse) rows.push(['Report abuse to', rd.abuse]);
+  }
+  const mx = em.mx; if (mx) rows.push(['Mail servers', Array.isArray(mx) ? mx.map(m => m.host + ' (' + m.priority + ')').join(', ') : mx.none ? 'NONE: it cannot receive email' : mx.skipped || mx.error]); else if (em.busy) rows.push(['Mail servers', 'Looking up\u2026']);
+  return h('div', { class: 'rescard' }, h('div', { class: 'sh big', text: '3. About the sender\u2019s site' }), kv(rows), h('div', { class: 'hint', text: 'Only the site name (' + em.ascii + ') is looked up, in the public registration records and in DNS. The part before the @ is never sent anywhere.' }));
+}
 const PILL = { danger: '#b4231a', suspicious: '#b7791f', ok: '#30a46c' };
 function redirectSection(f) {
   const parts = [h('div', { class: 'hint', text: 'This address sends you on to other addresses. Silos followed every step without cookies and checked each one. Only normal web redirects are followed; a page that redirects itself with a script is not.' })];
@@ -228,15 +251,17 @@ function drawCheck(body, title) {
   if (!thrData) { body.append(h('div', { class: 'hint', text: 'Loading\u2026' })); return; }
   const rs = (thrData.results || []).filter(r => thrHeld.includes(r.id)), img = rs.find(r => r.image), lk = rs.find(r => !r.image);
   const sec = (name, ...kids) => h('div', { class: 'rescard' }, h('div', { class: 'sh big', text: name }), ...kids);
-  if (!lk && !img) body.append(h('div', { class: 'hint', text: 'Press and hold the left mouse button on a link or picture on a page (about a second) and it is checked here. You can also type or paste an address below.' }));
+  if (!lk && !img) body.append(h('div', { class: 'hint', text: 'Press and hold the left mouse button on a link, picture or email address on a page (about a second) and it is checked here. You can also type or paste an address below.' }));
   else {
-    const what = lk ? (/^link you/.test(lk.source) ? 'A link on the page' : /^address of the picture/.test(lk.source) ? 'The address of a picture on the page' : 'Text you typed or pasted') : 'A picture on the page';
+    const what = lk ? (lk.kind === 'email' ? (/^email address you/.test(lk.source) ? 'An email address on the page' : 'Text you typed or pasted') : /^link you/.test(lk.source) ? 'A link on the page' : /^address of the picture/.test(lk.source) ? 'The address of a picture on the page' : 'Text you typed or pasted') : 'A picture on the page';
     body.append(sec('1. What you checked', h('div', { class: 'hint', text: what }), lk ? h('pre', { class: 'pv', text: lk.text }) : h('div', { class: 'hint', text: img.source })));
     if (lk) {
       const parts = [];
-      if (lk.assess) parts.push(verdictCard(lk.assess));
+      if (lk.kind === 'email') { const v = lk.verdict || 'ok'; parts.push(h('div', { class: 'vcard ' + v }, h('div', { class: 'vh', text: VT[v][0] }), h('div', { class: 'hint', text: v === 'ok' ? 'No warning signs found. This is not a guarantee: anyone can write from any address.' : 'Do not reply, click links in the message or send anything until you have checked who this is.' }))); for (const x of (lk.assess && lk.assess.reasons) || []) parts.push(h('div', { class: 'warn ' + x.level }, h('b', { text: LV[x.level] + ': ' }), x.text)); }
+      else if (lk.assess) parts.push(verdictCard(lk.assess));
       for (const n of lk.notes || []) parts.push(h('div', { class: 'warn ' + n.level }, h('b', { text: LV[n.level] + ': ' }), n.text));
       if (parts.length) body.append(sec('2. Is it safe?', ...parts));
+      if (lk.kind === 'email' && lk.email && lk.email.ok) body.append(emailSection(lk));
       if (lk.url) { const w = h('div', {}); if (lk.assess && lk.assess.targets && lk.assess.targets.length) w.append(h('div', { class: 'warn warn' }, h('b', { text: 'It really leads to: ' }), lk.assess.targets.join('  \u2192  '))); urlActions(w, lk, true); if (lk.follow && lk.follow.busy) w.append(h('div', { class: 'hint', text: 'Checking whether it redirects\u2026' })); body.append(sec('3. Where it leads', w)); }
       if (lk && lk.follow && lk.follow.redirected) body.append(redirectSection(lk.follow));
     }

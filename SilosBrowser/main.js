@@ -11,7 +11,7 @@ const { History } = require('./src/history');
 const inspect = require('./src/inspect');
 require('electron').protocol.registerSchemesAsPrivileged([{ scheme: 'silo-empty', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, bypassCSP: true } }]);
 const siteinfo = require('./src/siteinfo'), circles = require('./src/circles'), certsLib = require('./src/certs'), m365 = require('./src/m365');
-const phish = require('./src/phish'), qr = require('./src/qr'), imginfo = require('./src/imginfo'), { Feeds } = require('./src/feeds');
+const phish = require('./src/phish'), qr = require('./src/qr'), imginfo = require('./src/imginfo'), emailc = require('./src/emailcheck'), { Feeds } = require('./src/feeds');
 let feeds = null; const scanResults = []; let resSeq = 0;
 const insp = new inspect.Inspector(300);
 const pendingBody = new Map();
@@ -260,6 +260,44 @@ function analyzeText(text, source, extra) {
   if (r.assess) r.verdict = r.assess.verdict; else r.verdict = r.notes.some(n => n.level === 'high') ? 'danger' : r.notes.some(n => n.level === 'warn') ? 'suspicious' : 'ok';
   scanResults.unshift(r); if (scanResults.length > 30) scanResults.pop(); return r;
 }
+/* An email address pressed and held (or typed into "Check something else"): does the page's text match the real address, is the site listed as bad, and what does the public registration record of its domain say.
+   Only the domain is looked up (in the public registry, and its mail servers in DNS); the part before the @ never leaves the computer. */
+const RDAP_BASE = TEST && process.env.SILO_RDAP ? process.env.SILO_RDAP : 'https://rdap.org';
+function emailCheck(addr, shown, source) {
+  const p = emailc.parseAddress(addr);
+  const r = { id: ++resSeq, t: Date.now(), source, text: String(addr).slice(0, 254), kind: 'email', detail: null, notes: [], box: null };
+  const em = r.email = { address: r.text, ok: p.ok, local: p.local || '', domain: p.domain || '', ascii: p.ascii || '', shown: String(shown || '').slice(0, 200), match: null, provider: '', listed: false, listNote: '', feedsLoaded: !!(feeds && feeds.d && feeds.d.updated), mx: null, rdap: null, busy: false };
+  const st = emailc.staticChecks(p); r.notes.push(...st.notes); em.provider = st.provider;
+  if (p.ok) {
+    const cmp = emailc.compareShown(shown, p); em.match = cmp.match; r.notes.push(...cmp.notes);
+    const url = 'https://' + p.ascii + '/'; r.assess = assessUrlFull(url); const f = feedFor(url); em.listed = !!(f && f.hit); em.listNote = em.listed ? 'The site ' + p.ascii + ' is on a published list of ' + (f.list || 'threat') + ' sites.' : '';
+  }
+  r.verdict = emailc.worst(r.assess ? r.assess.verdict : 'ok', r.notes);
+  scanResults.unshift(r); if (scanResults.length > 30) scanResults.pop();
+  if (p.ok) emailEnrich(r);
+  return r;
+}
+async function emailEnrich(r) {
+  const em = r.email; em.busy = true; const tab = tabs.get(activeId);
+  const t = (ms, pr) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), ms))]);
+  const doMx = async () => {
+    if (proxiedFor(tab)) em.mx = { skipped: 'Skipped while your VPN/proxy is on, because a mail-server lookup would not go through it.' };
+    else {
+      try { const mx = await t(5000, require('dns').promises.resolveMx(em.ascii)); em.mx = mx.sort((a, b) => a.priority - b.priority).slice(0, 5).map(m => ({ host: m.exchange, priority: m.priority })); if (!em.mx.length) throw Object.assign(new Error('none'), { code: 'ENODATA' }); }
+      catch (e) { if (/ENODATA|ENOTFOUND|NXDOMAIN|none/.test(String(e.code || e.message))) { em.mx = { none: true }; r.notes.push({ level: 'warn', text: 'No mail server is set up for ' + em.ascii + ', so it cannot receive email. The address is probably fake or forged.' }); } else em.mx = { error: 'Could not look up its mail servers (' + String(e.message || e).slice(0, 60) + ').' }; }
+    }
+  };
+  const doRdap = async () => {
+    try {
+      const dom = policy.registrable(em.ascii) || em.ascii, ses = await appSession(tab);
+      const res = await t(10000, ses.fetch(RDAP_BASE + '/domain/' + encodeURIComponent(dom), { credentials: 'omit', headers: { accept: 'application/rdap+json, application/json' }, signal: AbortSignal.timeout(9000) }));
+      if (res.status === 404) em.rdap = { error: 'No public registration record found. Some country registries do not publish one.' };
+      else if (!res.ok) em.rdap = { error: 'The registration lookup did not answer (HTTP ' + res.status + ').' };
+      else { const rd = emailc.parseRdap(await res.json()); em.rdap = rd || { error: 'The registration record could not be read.' }; if (rd) r.notes.push(...emailc.ageNotes(rd)); }
+    } catch (e) { em.rdap = { error: 'Could not look up the registration record (' + String(e.message || e).slice(0, 60) + ').' }; }
+  };
+  try { await Promise.all([doMx(), doRdap()]); } finally { em.busy = false; r.verdict = emailc.worst(r.assess ? r.assess.verdict : 'ok', r.notes); }
+}
 function scanImageObject(img, source) {
   const sz = img.getSize(); if (!sz.width || !sz.height) return [];
   const found = []; const tryScale = (im) => { const s = im.getSize(); return qr.scanRgba(qr.bgraToRgba(im.toBitmap()), s.width, s.height, 6); };
@@ -268,6 +306,18 @@ function scanImageObject(img, source) {
   if (!hits.length && sz.width < 400) hits = tryScale(img.resize({ width: sz.width * 3, quality: 'good' }));
   for (const h of hits) found.push(analyzeText(h.text, source, { box: h.box }));
   return found;
+}
+/* "Save image as...": a Save dialog, then the picture is fetched without cookies and written where the user chose. */
+async function saveImageAs(tab, url) {
+  try {
+    const buf = await fetchImageBuf(tab, url), fmt = imginfo.analyze(buf).format;
+    const ext = { PNG: 'png', JPEG: 'jpg', GIF: 'gif', WebP: 'webp', SVG: 'svg', BMP: 'bmp', ICO: 'ico', AVIF: 'avif' }[fmt] || 'png';
+    let base = 'image'; try { if (/^https?:/i.test(url)) base = decodeURIComponent(path.basename(new URL(url).pathname)).replace(/\.[A-Za-z0-9]{2,5}$/, '') || base; } catch (e) { /* keep default */ }
+    base = base.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 80) || 'image';
+    const r = await dialog.showSaveDialog(win, { title: 'Save image as', defaultPath: path.join(app.getPath('downloads'), base + '.' + ext), filters: [{ name: fmt && fmt !== 'unknown' ? fmt : 'Image', extensions: [ext] }, { name: 'All files', extensions: ['*'] }] });
+    if (r.canceled || !r.filePath) return;
+    fs.writeFileSync(r.filePath, buf); toUi('toast', 'Saved ' + path.basename(r.filePath));
+  } catch (er) { toUi('toast', 'Could not save that image: ' + er.message); }
 }
 async function fetchImageBuf(tab, url) {
   if (/^data:image\//i.test(url)) { const i = url.indexOf(','); return /;base64/i.test(url.slice(0, i)) ? Buffer.from(url.slice(i + 1), 'base64') : Buffer.from(decodeURIComponent(url.slice(i + 1))); }
@@ -622,8 +672,16 @@ function wireTab(tab) {
       if (p.selectionText) items.push({ label: 'Send selection to ' + tab.container + ' vault (' + circles.LABELS[lab].name + ')', click: () => { vault.put(tab.container, lab, p.selectionText, { from: tab.topHost }); toUi('toast', 'Stored encrypted in the ' + tab.container + ' vault. Only tabs in this container can paste it.'); } });
       const its = vault.list(tab.container); if (p.isEditable && its.length) items.push({ label: 'Paste from ' + tab.container + ' vault', submenu: its.slice(0, 8).map(i => ({ label: i.preview.slice(0, 40) || '(empty)', click: () => { const v = vault.get(tab.container, i.id); if (v != null) tab.wc.insertText(v); } })) }); }
     if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Check this link\u2019s safety', click: () => { analyzeText(p.linkURL, 'link you right-clicked'); toUi('open-panel', 'threat'); } });
-    if (p.mediaType === 'image' && p.srcURL) items.push({ label: 'Analyze image / read QR code', click: async () => { try { imageReport(await fetchImageBuf(tab, p.srcURL), 'image on ' + (tab.topHost || 'page')); } catch (er) { toUi('toast', 'Could not read that image: ' + er.message); } toUi('open-panel', 'threat'); } }, { type: 'separator' });
-    if (p.mediaType === 'video' || p.mediaType === 'audio') items.push({ label: 'Download this ' + p.mediaType, click: () => { tab.ses.downloadURL(p.srcURL); } }, { type: 'separator' });
+    if (p.mediaType === 'image' && p.srcURL) items.push({ label: 'Save image as\u2026', click: () => saveImageAs(tab, p.srcURL) }, { label: 'Analyze image / read QR code', click: async () => { try { imageReport(await fetchImageBuf(tab, p.srcURL), 'image on ' + (tab.topHost || 'page')); } catch (er) { toUi('toast', 'Could not read that image: ' + er.message); } toUi('open-panel', 'threat'); } }, { type: 'separator' });
+    if (p.mediaType === 'video' || p.mediaType === 'audio') {
+      /* Same as the download-arrow pane: the page is handed to the video tool, which fetches the best picture and sound and joins them. A plain link to the file is only the fallback. */
+      const pageOk = /^https?:/i.test(tab.url || ''), isV = p.mediaType === 'video', hasSound = !p.mediaFlags || p.mediaFlags.hasAudio !== false;
+      const fall = () => { if (/^https?:/i.test(p.srcURL || '')) tab.ses.downloadURL(p.srcURL); else toUi('toast', 'This ' + p.mediaType + ' has no address Silos can download.'); };
+      if (isV) items.push({ label: 'Download video with sound', click: () => { if (pageOk) startMedia(tab.id, { mode: 'page', url: tab.url, audioOnly: false }); else fall(); } });
+      if (hasSound && pageOk) items.push({ label: isV ? 'Download sound only (mp3)' : 'Download this audio (mp3)', click: () => startMedia(tab.id, { mode: 'page', url: tab.url, audioOnly: true }) });
+      if (!isV && !pageOk) items.push({ label: 'Download this audio', click: fall });
+      items.push({ type: 'separator' });
+    }
     if (p.selectionText) items.push({ role: 'copy' });
     if (p.isEditable) items.push({ role: 'paste' });
     const zl = wc.getZoomLevel(), zp = Math.round(Math.pow(1.2, zl) * 100);
@@ -1152,7 +1210,7 @@ handle('site:clear', () => { const t = act(); if (t) { t.ses.clearStorageData().
 handle('container:add', (name, color) => { name = String(name || '').trim().slice(0, 24); if (!name || name.toLowerCase() === 'isolated' || store.data.containers.some(c => c.name.toLowerCase() === name.toLowerCase())) throw new Error('Pick a different name'); store.data.containers.push({ name, color: COLORS.includes(color) ? color : COLORS[2] }); store.save(); pushState(); });
 handle('media:download', req => { const t = act(); if (!t) return; startMedia(t.id, { mode: ['direct', 'stream', 'page', 'together'].includes(req.mode) ? req.mode : 'page', url: String(req.url || ''), videoUrl: String(req.videoUrl || ''), audioUrl: String(req.audioUrl || ''), audioOnly: !!req.audioOnly }); });
 handle('threat:get', () => { const t = tabs.get(activeId); if (t) t.threatPending = false; const pg = t && t.threat ? Object.assign({}, t.threat, { frames: (t.threat.frames || []).map(f => Object.assign({ rule: hostRuleOf(f.host) }, f)) }) : null; return { page: pg, results: scanResults.slice(0, 20), feeds: feeds ? feeds.status() : { updated: 0, lists: [] } }; });
-handle('check:run', text => { text = String(text || '').trim().slice(0, 4000); if (!text) return null; const r = analyzeText(text, 'typed or pasted'); autoFollow(r); return r; });
+handle('check:run', text => { text = String(text || '').trim().slice(0, 4000); if (!text) return null; const em = /^(mailto:)?([^\s@<>]{1,64}@[^\s@<>]{3,253})$/i.exec(text); if (em) return emailCheck(em[2], '', 'typed or pasted'); const r = analyzeText(text, 'typed or pasted'); autoFollow(r); return r; });
 handle('threat:check', text => { text = String(text || '').trim().slice(0, 4000); if (!text) return null; return analyzeText(text, 'typed or pasted'); });
 handle('threat:clear', () => { scanResults.length = 0; });
 handle('threat:follow', async url => { const hops = await followChain(String(url)); const last = hops[hops.length - 1]; const fin = last ? last.url : url; return { hops, final: fin, assess: assessUrlFull(fin) }; });
@@ -1170,8 +1228,10 @@ handle('inspect:get', o => insp.view({ reveal: !!(o && o.reveal), onlyClicks: !(
 /* Press-and-hold on a link or image (see guard-preload.js): run the same safety check as the right-click menu and open the explanation. */
 ipcMain.on('hold:check', async (e, a) => {
   const tab = byWc.get(e.sender.id); if (!tab || !a || typeof a !== 'object') return;
+  const email = typeof a.email === 'string' && /^[^\s@]{1,64}@[^\s@]{3,253}$/.test(a.email) ? a.email : '', shown = typeof a.shown === 'string' ? a.shown.slice(0, 200) : '';
   const link = typeof a.link === 'string' && /^https?:/i.test(a.link) ? a.link.slice(0, 2000) : '', img = typeof a.img === 'string' && (/^https?:/i.test(a.img) || /^data:image\//i.test(a.img)) ? a.img : '';
-  if (!link && !img) return;
+  if (!link && !img && !email) return;
+  if (email && !link && !img) { const er = emailCheck(email, shown, 'email address you pressed and held'); toUi('hold-result', { ids: [er.id], text: email }); return; }
   /* Same as copying it, pasting it into "Check a link or QR text" and pressing Check: the address goes into the box and is checked. An image is also opened up and analyzed. */
   const ids = [], text = link || (/^https?:/i.test(img) ? img.slice(0, 2000) : '');
   if (text) { const lr = analyzeText(text, link ? 'link you pressed and held' : 'address of the picture you pressed and held'); ids.push(lr.id); autoFollow(lr); }

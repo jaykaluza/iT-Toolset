@@ -18,15 +18,23 @@ webFrame.executeJavaScript('(' + function () {
   let timer = null, sx = 0, sy = 0, held = false, last = 0;
   const cancel = () => { if (timer) { clearTimeout(timer); timer = null; } };
   const http = u => typeof u === 'string' && /^https?:/i.test(u);
+  const EM = /[A-Za-z0-9._%+'-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.)+[A-Za-z][A-Za-z0-9-]{1,62}/g;
+  const firstEmail = t => { const m = String(t || '').match(EM); return m ? m[0] : ''; };
+  const emailAt = ev => { try { const r = document.caretRangeFromPoint && document.caretRangeFromPoint(ev.clientX, ev.clientY); if (!r || r.startContainer.nodeType !== 3) return ''; const tx = r.startContainer.data || '', off = r.startOffset; let m; EM.lastIndex = 0; while ((m = EM.exec(tx))) { if (off >= m.index && off <= m.index + m[0].length) { const q = document.createRange(); q.setStart(r.startContainer, m.index); q.setEnd(r.startContainer, m.index + m[0].length); const bx = q.getBoundingClientRect(); if (ev.clientX >= bx.left - 2 && ev.clientX <= bx.right + 2 && ev.clientY >= bx.top - 2 && ev.clientY <= bx.bottom + 2) return m[0]; } } } catch (x) { /* none */ } return ''; };
   addEventListener('mousedown', e => {
     cancel(); held = false;
     if (!e.isTrusted || e.button !== 0 || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || !e.target || !e.target.closest) return;
     if (e.target.closest('input,textarea,select,[contenteditable="true"]')) return;
-    const a = e.target.closest('a[href]'), im = e.target.closest('img'); if (!a && !im) return;
+    const a = e.target.closest('a[href]'), im = e.target.closest('img');
+    /* An email address: a mailto: link, or an address written in the page text under the pointer. */
+    let email = '', shown = '';
+    if (a && /^mailto:/i.test(a.getAttribute('href') || '')) { email = firstEmail(decodeURIComponent((a.getAttribute('href') || '').replace(/^mailto:/i, '').split('?')[0]).split(/[,;]/)[0]); shown = (a.textContent || '').trim(); }
+    else if (!a && !im) { email = emailAt(e); shown = email; }
+    if (!a && !im && !email) return;
     const link = a && http(a.href) ? a.href : '', img = im && (http(im.currentSrc || im.src) || /^data:image\//i.test(im.currentSrc || im.src || '')) ? (im.currentSrc || im.src) : '';
-    if (!link && !img) return;
+    if (!link && !img && !email) return;
     sx = e.clientX; sy = e.clientY;
-    timer = setTimeout(() => { timer = null; if (Date.now() - last < 1500) return; last = Date.now(); held = true; ipcRenderer.send('hold:check', { link: link.slice(0, 2000), img: img.slice(0, 200000) }); }, 700);
+    timer = setTimeout(() => { timer = null; if (Date.now() - last < 1500) return; last = Date.now(); held = true; ipcRenderer.send('hold:check', { link: link.slice(0, 2000), img: img.slice(0, 200000), email: email.slice(0, 254), shown: shown.slice(0, 200) }); }, 700);
   }, true);
   addEventListener('mousemove', e => { if (timer && (Math.abs(e.clientX - sx) > 6 || Math.abs(e.clientY - sy) > 6)) cancel(); }, true);
   addEventListener('mouseup', cancel, true); addEventListener('dragstart', cancel, true); addEventListener('wheel', cancel, true); addEventListener('blur', cancel);
