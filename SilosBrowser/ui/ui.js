@@ -656,7 +656,7 @@ function drawPanel() {
       h('div', { class: 'sec' }, h('h3', { text: 'Security' }),
         sw('HTTPS only', 'Upgrade plain http to https. If the secure version fails you are asked before using http. Local addresses are exempt.', s.httpsOnly, v => call('settings:set', { httpsOnly: v })),
         sw('Block known trackers', 'Stops requests to common ad and tracking hosts.', s.blockTrackers, v => call('settings:set', { blockTrackers: v })),
-        sw('Speed dial: show most visited sites', 'The new-tab page fills with your most visited sites (from your local history) next to the sites you pinned.', s.speedDial !== false, v => call('settings:set', { speedDial: v })),
+        sw('Speed dial: also add most visited sites', 'Off by default: Speed dial shows only the sites you pinned yourself. Turn this on to also fill it with your most visited sites (from your local history).', s.speedDialVisited === true, v => call('settings:set', { speedDialVisited: v })),
         sw('Hide empty ad boxes', 'Removes the blank “Advertisement” spaces left where ads and trackers were blocked, so the page closes up.', s.hideAds !== false, v => call('settings:set', { hideAds: v })),
         sw('Warn before risky links', 'Raw IP addresses, @ tricks, lookalike brand names and abused domain endings get a warning page first.', s.warnRiskyLinks, v => call('settings:set', { warnRiskyLinks: v }))),
       h('div', { class: 'sec' }, h('h3', { text: 'Search engine' }), seg([['duckduckgo', 'DuckDuckGo'], ['startpage', 'Startpage'], ['google', 'Google'], ['bing', 'Bing']], s.searchEngine, v => call('settings:set', { searchEngine: v }))),

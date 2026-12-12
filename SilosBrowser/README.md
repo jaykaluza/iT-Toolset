@@ -59,7 +59,7 @@ Heuristics, not a guarantee. The threat lists could not be downloaded in the bui
 - Any request carrying one of those tokens to a non-Microsoft address is cancelled and logged. A password typed into a fake Microsoft page is blocked. Consent-phishing permission requests and device-code pages are flagged.
 
 ## Speed dial
-The new-tab page is a speed dial: a search box and a grid of large tiles (about six per row) with your pinned sites first, then your most visited sites from local history (only when history is kept; switch off in Settings → Speed dial). Site icons are fetched once per site, stored locally as small images, and fall back to a coloured letter. Hover a tile and press × to unpin it or hide it from the page.
+The new-tab page is a speed dial: a search box and a grid of large tiles (about six per row) with only the sites you pinned yourself (drag a tile to rearrange them, click the + tile to add a site by name and address; its own icon is fetched for you). Most visited sites from local history are added only if you switch that on in Settings ("Speed dial: also add most visited sites", off by default). Site icons are fetched once per site, stored locally as small images, and fall back to a coloured letter. Hover a tile and press × to unpin it or hide it from the page.
 
 ## Pins
 Pin button next to the star: pinned sites appear as gently animated tiles on the new-tab page (respects reduced-motion).

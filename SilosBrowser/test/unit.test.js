@@ -261,3 +261,23 @@ test('email check: registration record and domain age', () => {
   assert.equal(E.worst('ok', [{ level: 'info' }]), 'ok'); assert.equal(E.worst('ok', [{ level: 'warn' }]), 'suspicious'); assert.equal(E.worst('suspicious', [{ level: 'high' }]), 'danger');
   assert.equal(E.parseRdap(null), null);
 });
+
+test('state file: pins and bookmarks survive upgrades, crashes and a damaged file', () => {
+  const fs = require('fs'), os = require('os'), path = require('path'); const { Store } = require('../src/store');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'st-')); const file = path.join(dir, 'silo-browser-state.json');
+  let s = new Store(dir); s.data.pins = [{ url: 'https://a.example/', title: 'A' }, { url: 'https://b.example/', title: 'B' }]; s.data.bookmarks = [{ url: 'https://c.example/', title: 'C' }]; s.data.futureThing = { keep: 1 };
+  s.noteVersion('0.1.18'); assert.equal(s.data.lastVersion, '0.1.18');
+  // a newer program version starts: an older copy is kept, nothing is lost, unknown keys are carried along
+  s = new Store(dir); assert.equal(s.data.pins.length, 2); assert.equal(s.data.bookmarks.length, 1); assert.deepEqual(s.data.futureThing, { keep: 1 });
+  s.noteVersion('0.1.19'); assert.ok(fs.existsSync(path.join(dir, 'silo-browser-state.before-0.1.18.json')));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'silo-browser-state.before-0.1.18.json'), 'utf8')).pins.length, 2);
+  s.data.pins.push({ url: 'https://d.example/', title: 'D' }); s.save();
+  assert.ok(!fs.existsSync(file + '.tmp'));                       // the write finished: no half-written leftover
+  // the file gets damaged (crash, disk full): it is set aside, the last good copy is used, and the damaged file is not overwritten
+  fs.writeFileSync(file, '{"pins": [ {"url": "https://x'); const r = new Store(dir);
+  assert.ok(r.data.pins.length >= 2 && r.data.bookmarks.length === 1, 'recovered from a backup'); assert.ok(r.recovered);
+  assert.ok(fs.readdirSync(dir).some(n => /corrupt-/.test(n)));
+  r.save(); assert.equal(new Store(dir).data.pins.length, r.data.pins.length);
+  // a brand-new profile starts empty and creates no backups
+  const e = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'st2-'))); assert.equal(e.data.pins.length, 0); assert.equal(e.data.settings.speedDialVisited, false);
+});
