@@ -99,7 +99,7 @@ function render() {
   if (lastFinished !== null && finished > lastFinished) { btn.classList.add('dldone'); setTimeout(() => btn.classList.remove('dldone'), 3200); }
   lastFinished = finished;
   { const v = S.threat && !S.threat.trusted ? S.threat.verdict : 'ok'; const b = $('#thrbtn'); b.classList.toggle('tbad', v === 'danger'); b.classList.toggle('twarn', v === 'suspicious'); $('#thrn').textContent = v === 'danger' ? '!' : v === 'suspicious' ? '?' : ''; $('#thrn').classList.toggle('bad', v !== 'ok'); }
-  $('#pinbtn').classList.toggle('on', !!S.pinned); $('#pinbtn').title = S.pinned ? 'Unpin this site' : 'Pin this site to the new-tab page';
+  $('#pinbtn').classList.toggle('on', !!S.pinned); $('#pinbtn').title = S.pinned ? 'Unpin from Speed dial' : 'Pin to Speed dial';
   $('#cirn').textContent = S.guardNew ? String(S.guardNew) : ''; $('#cirn').classList.toggle('bad', !!S.guardNew);
   { const show = !!(S.m365Tabs || S.m365Alerts); $('#tokbtn').hidden = !show; $('#tokn').textContent = S.m365Alerts ? String(S.m365Alerts) : ''; $('#tokn').classList.toggle('bad', !!S.m365Alerts); $('#tokbtn').classList.toggle('tbad', !!S.m365Alerts); }
   $('#inspbtn').classList.toggle('on', !!S.inspecting); $('#inspbtn').classList.toggle('rec', !!S.inspecting); $('#inspn').textContent = S.inspecting && S.inspectWarn ? String(S.inspectWarn) : ''; $('#inspn').classList.toggle('bad', !!S.inspectWarn);
@@ -604,6 +604,7 @@ $('#addr').addEventListener('focus', e => e.target.select());
 $('#star').onclick = () => call('bookmark:toggle');
 $('#brand').onclick = e => { e.preventDefault(); call('app:site'); };
 document.querySelectorAll('.mnu').forEach(b => { b.onclick = () => { const r = b.getBoundingClientRect(); call('menu:popup', b.dataset.m, r.left, r.bottom); }; });
+$('#zoombtn').onclick = () => { const r = $('#zoombtn').getBoundingClientRect(); call('zoom:pop', Math.round(r.left + r.width / 2), Math.round(r.bottom)); };
 $('#thmbtn').onclick = () => openPanel('theme'); $('#shield').onclick = () => openPanel('site'); $('#vpn').onclick = () => openPanel('vpn'); $('#mediabtn').onclick = () => openPanel('media'); $('#privbtn').onclick = () => openPanel('privacy'); $('#histbtn').onclick = () => openPanel('history'); $('#inspbtn').onclick = () => openPanel('inspect'); $('#cirbtn').onclick = () => openPanel('circles'); $('#tokbtn').onclick = () => openPanel('m365'); $('#pinbtn').onclick = () => { const b = $('#pinbtn'); b.classList.remove('pinpop'); void b.offsetWidth; b.classList.add('pinpop'); call('pin:toggle').then(r => { if (r === false) toast('Open a website first, then pin it.'); else toast(r ? 'Pinned. It now shows on the new-tab page.' : 'Unpinned.'); }); }; $('#thrbtn').onclick = () => openPanel('threat'); $('#fsbtn').onclick = () => call('window:fullscreen'); $('#dlbtn').onclick = () => openPanel('downloads'); $('#setbtn').onclick = () => openPanel('settings');
 $('#pclose').onclick = closePanel;
 window.silo.on('state', s => { S = s; render(); });

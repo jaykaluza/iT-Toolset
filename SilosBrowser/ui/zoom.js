@@ -1,0 +1,10 @@
+'use strict';
+const sl = document.getElementById('sl'), pct = document.getElementById('pct');
+const show = l => { sl.value = String(l); pct.textContent = Math.round(Math.pow(1.2, l) * 100) + '%'; };
+const put = async l => show(await window.zoomApi.set(Math.max(-5, Math.min(5, l))));
+zoomApi.get().then(show);
+sl.addEventListener('input', () => put(Number(sl.value)));
+document.getElementById('in').onclick = () => put(Number(sl.value) + 0.5);
+document.getElementById('out').onclick = () => put(Number(sl.value) - 0.5);
+document.getElementById('rs').onclick = async () => show(await window.zoomApi.reset());
+window.addEventListener('keydown', e => { if (e.key === 'Escape') zoomApi.close(); });

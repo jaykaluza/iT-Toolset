@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'">
+<title>Zoom</title>
+<link rel="stylesheet" href="zoom.css">
+<body>
+<button id="in" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+<input id="sl" type="range" min="-5" max="5" step="0.5" value="0" aria-label="Page zoom" aria-orientation="vertical">
+<button id="out" type="button" title="Zoom out" aria-label="Zoom out">&minus;</button>
+<div id="pct" aria-live="polite">100%</div>
+<button id="rs" type="button" title="Back to 100%">Reset</button>
+<script src="zoom.js"></script>

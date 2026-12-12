@@ -61,7 +61,7 @@ const S = () => store.data.settings;
 /* ---------- pages we generate (data: URLs; they carry no scripts) ---------- */
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const PAGE_CSS = 'body{font:16px/1.5 system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#f2f5f8;color:#16202e}@media(prefers-color-scheme:dark){body{background:#0f1620;color:#e4ebf3}.c{background:#16202c!important;border-color:#2a3748!important}}.c{max-width:560px;margin:24px;padding:28px;background:#fff;border:1px solid #dbe2ea;border-radius:12px}h1{font-size:22px;margin:0 0 8px}p,li{color:inherit;opacity:.85}a.b{display:inline-block;margin:6px 8px 0 0;padding:9px 16px;border-radius:8px;border:1px solid #0d6a8c;text-decoration:none;color:#0d6a8c;font-weight:600}a.p{background:#0d6a8c;color:#fff}a.d{border-color:#b4231a;color:#b4231a}code{overflow-wrap:anywhere}input{width:100%;box-sizing:border-box;padding:12px 14px;font-size:16px;border-radius:10px;border:1px solid #9aa7b8;margin-top:12px}';
-const dataPage = (title, body, imgs) => 'data:text/html;charset=utf-8,' + encodeURIComponent('<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; ' + (imgs ? 'img-src data:; ' : '') + 'form-action https:"><title>' + esc(title) + '</title><style>' + PAGE_CSS + '</style><div class="c">' + body + '</div>');
+const dataPage = (title, body, imgs, nonce) => 'data:text/html;charset=utf-8,' + encodeURIComponent('<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; ' + (imgs ? 'img-src data:; ' : '') + (nonce ? 'script-src \'nonce-' + nonce + '\'; ' : '') + 'form-action https:"><title>' + esc(title) + '</title><style>' + PAGE_CSS + '</style><div class="c">' + body + '</div>');
 const originOf = u => { try { return new URL(u).origin; } catch (e) { return ''; } };
 const iconBusy = new Set();
 async function cacheIcon(tab, favUrl) {
@@ -78,8 +78,8 @@ async function cacheIcon(tab, favUrl) {
 function speedDialTiles() {
   const pins = (store.data.pins || []).map(p => ({ url: p.url, title: p.title, pinned: true }));
   const seen = new Set(pins.map(p => originOf(p.url))); const hidden = store.data.hiddenTiles || [];
-  const rest = (S().speedDial !== false && hist && S().keepHistory ? hist.mostVisited(40, [...seen, ...hidden]) : []);
-  return pins.concat(rest).slice(0, 24);
+  const rest = (S().speedDial !== false && hist && S().keepHistory ? hist.mostVisited(60, [...seen, ...hidden]) : []);
+  return pins.concat(rest).slice(0, 120);   // pinned sites first (always kept), then the most visited; the page shows what fits and hides the rest behind a button
 }
 function newTabPage() {
   const engines = { duckduckgo: ['https://duckduckgo.com/', 'DuckDuckGo'], google: ['https://www.google.com/search', 'Google'], bing: ['https://www.bing.com/search', 'Bing'], startpage: ['https://www.startpage.com/do/search', 'Startpage'] };
@@ -87,16 +87,20 @@ function newTabPage() {
   const tiles = speedDialTiles().map((p, i) => {
     const o = originOf(p.url); const host = policy.hostOf(p.url).replace(/^www\./, ''); const hue = [...host].reduce((a, c) => a + c.charCodeAt(0), 0) % 360; const t = (p.title || host).slice(0, 40);
     const ic = icons[o] ? '<img src="' + icons[o] + '" alt="">' : '<span class="l">' + esc((host[0] || '?').toUpperCase()) + '</span>';
-    return '<div class="tile" style="--i:' + i + ';--h:' + hue + '"><a class="ta" href="' + esc(p.url) + '" title="' + esc(p.title || p.url) + '"><span class="card">' + ic + '</span><span class="tt">' + esc(t) + '</span></a><a class="tx" title="' + (p.pinned ? 'Unpin' : 'Remove from this page') + '" href="silo-action:' + (p.pinned ? 'unpin' : 'hide') + '?u=' + encodeURIComponent(p.url) + '">×</a></div>'; }).join('');
+    return '<div class="tile" data-k="' + esc((host + ' ' + (p.title || '') + ' ' + p.url).toLowerCase()) + '" style="--i:' + i + ';--h:' + hue + '"><a class="ta" href="' + esc(p.url) + '" title="' + esc(p.title || p.url) + '"><span class="card">' + ic + '</span><span class="tt">' + esc(t) + '</span></a><a class="tx" title="' + (p.pinned ? 'Unpin' : 'Remove from this page') + '" href="silo-action:' + (p.pinned ? 'unpin' : 'hide') + '?u=' + encodeURIComponent(p.url) + '">×</a></div>'; }).join('');
   const css = '<style>html,body{margin:0;min-height:100%}body{display:block!important;background:#111418;color:#e8eaed;font:14px system-ui,"Segoe UI",sans-serif}@media (prefers-color-scheme:light){body{background:#f4f6f8;color:#1f2328}.card{background:#e3e7ec!important}.sb{background:#fff!important;box-shadow:0 1px 6px rgba(0,0,0,.2)!important}}' +
     '.c{width:100%;box-sizing:border-box;max-width:1180px;margin:0 auto;padding:56px 32px 40px;border:0;background:none;box-shadow:none}.sf{display:flex;justify-content:center}.sb{display:flex;align-items:center;gap:12px;width:min(640px,100%);height:52px;border-radius:26px;background:#fff;padding:0 20px;box-sizing:border-box;box-shadow:0 1px 6px rgba(0,0,0,.4)}.sb svg{flex:none;opacity:.55}.sb input{flex:1;border:0;outline:0;background:none;font:17px system-ui;color:#202124}' +
-    '.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:22px 18px;margin-top:54px}.tile{position:relative;animation:pop .45s cubic-bezier(.2,.9,.3,1.15) both;animation-delay:calc(var(--i)*35ms)}.ta{display:flex;flex-direction:column;align-items:center;gap:10px;text-decoration:none;color:inherit;transition:transform .18s}.ta:hover{transform:translateY(-4px)}.ta:hover .card{box-shadow:0 10px 24px rgba(0,0,0,.4);background:#4a4d51}' +
+    '.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:22px 18px;margin-top:54px}.tile{position:relative;animation:pop .45s cubic-bezier(.2,.9,.3,1.15) both;animation-delay:min(calc(var(--i)*35ms),420ms)}.grid{max-height:430px;overflow:hidden;padding:8px 10px 0;margin:14px -10px 0}#more{position:absolute;opacity:0;pointer-events:none}#more:checked+.grid,.grid.filtering{max-height:none}.mb{display:none;justify-content:center;margin-top:18px}.mb.on{display:flex}.mb label{cursor:pointer;padding:8px 20px;border-radius:999px;background:rgba(127,127,127,.22);font-size:13px}.mb label:hover{background:rgba(127,127,127,.34)}#more:checked~.mb .m1,#more:not(:checked)~.mb .m2{display:none}#more:focus-visible~.mb label{outline:2px solid currentColor}.mb.off{display:none!important}#nomatch{text-align:center;opacity:.7;margin-top:40px}.fw{display:flex;justify-content:flex-end}#flt{width:min(260px,100%);box-sizing:border-box;height:32px;border-radius:999px;border:1px solid rgba(127,127,127,.4);background:rgba(127,127,127,.14);color:inherit;font:13px system-ui,sans-serif;padding:0 14px;outline:none}#flt:focus{border-color:#8aa;box-shadow:0 0 0 2px rgba(120,160,200,.35)}.ta{display:flex;flex-direction:column;align-items:center;gap:10px;text-decoration:none;color:inherit;transition:transform .18s}.ta:hover{transform:translateY(-4px)}.ta:hover .card{box-shadow:0 10px 24px rgba(0,0,0,.4);background:#4a4d51}' +
     '.card{width:100%;height:96px;border-radius:22px;background:#3c4043;display:flex;align-items:center;justify-content:center;transition:box-shadow .18s,background .18s;overflow:hidden}.card img{width:44px;height:44px;border-radius:10px;object-fit:contain}.l{width:48px;height:48px;border-radius:14px;display:flex;align-items:center;justify-content:center;font:700 22px system-ui;color:#fff;background:linear-gradient(135deg,hsl(var(--h),65%,50%),hsl(calc(var(--h) + 40),65%,36%))}' +
     '.tt{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px}.tx{position:absolute;top:6px;right:8px;opacity:0;color:#fff;text-decoration:none;font:18px/1 system-ui;width:22px;height:22px;text-align:center;border-radius:50%;background:rgba(0,0,0,.55);transition:opacity .15s}.tile:hover .tx{opacity:.9}.tx:hover{opacity:1!important}' +
     '.hint{text-align:center;opacity:.55;margin-top:46px;font-size:12px}@keyframes pop{from{opacity:0;transform:translateY(14px) scale(.9)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){.tile{animation:none}}</style>';
-  const search = '<form class="sf" action="' + eng[0] + '" method="get"><label class="sb"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#5f6368" stroke-width="2" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="6"/><path d="M13 13l5 5"/></svg><input name="q" placeholder="Search ' + eng[1] + ' or type an address" autofocus autocomplete="off"></label></form>';
-  const empty = tiles ? '' : '<div class="hint" style="margin-top:80px">Your most visited sites will appear here. Use the pin button next to the star to add a site yourself.</div>';
-  return dataPage('New tab', css + search + (tiles ? '<div class="grid">' + tiles + '</div>' : '') + empty + '<div class="hint">' + APP_NAME + ': every tab is its own sealed silo.</div>', true);
+  const search = tiles ? '<div class="fw"><input id="flt" type="search" placeholder="Find a pinned site" aria-label="Find a pinned site" autocomplete="off" spellcheck="false"></div>' : '';
+  const empty = tiles ? '' : '<div class="hint" style="margin-top:80px">Your most visited sites will appear here. Use the pin button next to the star to pin a site to Speed dial yourself.</div>';
+  const nonce = require('crypto').randomBytes(12).toString('base64').replace(/[^A-Za-z0-9]/g, 'x');
+  const n = speedDialTiles().length;
+  const more = tiles ? '<input type="checkbox" id="more" aria-label="Show all sites"><div class="grid" id="grid">' + tiles + '</div><div class="mb" id="mb"><label for="more"><span class="m1">Show more (' + n + ' sites)</span><span class="m2">Show less</span></label></div><div id="nomatch" hidden>No pinned or visited site matches.</div>' : '';
+  const script = tiles ? '<script nonce="' + nonce + '">(function(){var q=document.getElementById("flt"),g=document.getElementById("grid"),mb=document.getElementById("mb"),nm=document.getElementById("nomatch"),ts=[].slice.call(document.querySelectorAll(".tile"));function fit(){if(!g)return;var f=g.classList.contains("filtering");var o=!f&&g.scrollHeight>g.clientHeight+4;var m=document.getElementById("more");mb.className="mb"+((o||(m&&m.checked))&&!f?" on":" off");}q.addEventListener("input",function(){var s=q.value.trim().toLowerCase(),c=0;ts.forEach(function(t){var ok=!s||t.getAttribute("data-k").indexOf(s)>-1;t.style.display=ok?"":"none";if(ok)c++;});g.classList.toggle("filtering",!!s);nm.hidden=!(s&&!c);fit();});window.addEventListener("resize",fit);fit();setTimeout(fit,600);})();</script>' : '';
+  return dataPage('New tab', css + search + more + empty + '<div class="hint">' + APP_NAME + ': every tab is its own sealed silo.</div>' + script, true, nonce);
 }
 function warnPage(url, reasons) {
   return dataPage('Check this link', '<h1>This address looks risky</h1><p><code>' + esc(url) + '</code></p><ul>' + reasons.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul><p>Opening it in this tab is still isolated from your other tabs, but you may be asked to sign in or download something.</p><a class="b p" href="silo-action:back">Go back</a><a class="b d" href="silo-action:proceed?u=' + encodeURIComponent(url) + '">Continue anyway</a>');
@@ -865,6 +869,29 @@ handle('sha:verify', async () => {
   if (same) { const a = same.assets.find(x => x.name === name); return out('nomatch', 'This file is named ' + name + ', but its fingerprint does NOT match the official file of that name in release ' + same.tag_name + (a.digest ? ' (GitHub lists ' + String(a.digest).replace(/^sha256:/, '') + ')' : '') + '. It may be damaged, an older or newer build, or tampered with. Do not run it; download it again from nesiam.com.', { release: same.tag_name }); }
   return out('nomatch', 'No official Silos release on GitHub contains a file with this fingerprint. If you expected a Silos download, do not run it and download it again from nesiam.com.');
 });
+/* Zoom slider: a small popup window (the page view is layered above the toolbar, so an HTML dropdown would be hidden behind it). */
+let zoomWin = null;
+const ZOOM_MIN = -5, ZOOM_MAX = 5;
+const zoomTab = () => { const t = tabs.get(activeId); return t && t.wc && !t.wc.isDestroyed() ? t : null; };
+const zoomSenderOk = e => !!zoomWin && !zoomWin.isDestroyed() && e.sender === zoomWin.webContents;
+ipcMain.handle('zoom:get', e => { if (!zoomSenderOk(e)) return 0; const t = zoomTab(); return t ? t.wc.getZoomLevel() : 0; });
+ipcMain.handle('zoom:set', (e, l) => { if (!zoomSenderOk(e)) return 0; const t = zoomTab(); l = Number(l); if (!t || !isFinite(l)) return 0; l = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(l * 2) / 2)); t.wc.setZoomLevel(l); return l; });
+ipcMain.handle('zoom:reset', e => { if (!zoomSenderOk(e)) return 0; const t = zoomTab(); if (t) t.wc.setZoomLevel(0); return 0; });
+ipcMain.on('zoom:close', e => { if (zoomSenderOk(e)) zoomWin.close(); });
+handle('zoom:pop', (x, y) => {
+  if (!win) return;
+  if (zoomWin && !zoomWin.isDestroyed()) { zoomWin.close(); return; }          // second click closes it
+  x = Number(x); y = Number(y); if (!isFinite(x) || !isFinite(y)) return;
+  const cb = win.getContentBounds(), W = 76, H = 250;
+  zoomWin = new BrowserWindow({ parent: win, x: Math.round(cb.x + x - W / 2), y: Math.round(cb.y + y + 4), width: W, height: H, frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, show: false, alwaysOnTop: false, backgroundColor: '#ffffff',
+    webPreferences: { preload: path.join(__dirname, 'ui', 'zoom-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  const z = zoomWin; z.setMenuBarVisibility(false);
+  z.webContents.on('will-navigate', ev => ev.preventDefault()); z.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  z.once('ready-to-show', () => { if (!z.isDestroyed() && (!TEST || process.env.MTL_SHOW === '1')) z.show(); });
+  z.on('blur', () => { if (!TEST && !z.isDestroyed()) z.close(); });
+  z.on('closed', () => { if (zoomWin === z) zoomWin = null; });
+  z.loadFile(path.join(__dirname, 'ui', 'zoom.html'));
+});
 /* The installer this session downloaded and verified. Only this file can be shown or run, and it is checked again right before it runs. */
 let updDone = null;
 handle('update:reveal', () => { if (updDone && fs.existsSync(updDone.path)) shell.showItemInFolder(updDone.path); });
@@ -1051,7 +1078,7 @@ handle('vault:paste', id => { const x = vaultCtx(); if (!x) return false; const 
 handle('vault:remove', id => { const x = vaultCtx(); if (x) vault.remove(x.c, id); });
 handle('m365:get', () => ({ tokens: tokens.slice(0, 40), log: m365log.slice(0, 40), protect: S().protectM365 !== false, container: M365C, activeId, tabs: [...tabs.values()].filter(t => t.m365).map(t => ({ id: t.id, title: t.title, container: t.container })) }));
 handle('m365:clear', () => { tokens.length = 0; secrets.clear(); m365log.length = 0; pushState(); });
-handle('pin:toggle', () => { const t = tabs.get(activeId); if (!t || !/^https?:/i.test(t.url || '')) return false; const pins = store.data.pins = store.data.pins || []; const i = pins.findIndex(p => p.url === t.url); if (i >= 0) pins.splice(i, 1); else pins.push({ url: t.url, title: t.title || policy.hostOf(t.url) }); if (pins.length > 24) pins.shift(); store.save(); for (const x of tabs.values()) if (x.special === 'newtab') x.wc.loadURL(newTabPage()); pushState(); return i < 0; });
+handle('pin:toggle', () => { const t = tabs.get(activeId); if (!t || !/^https?:/i.test(t.url || '')) return false; const pins = store.data.pins = store.data.pins || []; const i = pins.findIndex(p => p.url === t.url); if (i >= 0) pins.splice(i, 1); else if (pins.length >= 100) { toUi('toast', 'Speed dial is full (100 pinned sites). Unpin one first.'); return false; } else pins.push({ url: t.url, title: t.title || policy.hostOf(t.url) }); store.save(); for (const x of tabs.values()) if (x.special === 'newtab') x.wc.loadURL(newTabPage()); pushState(); return i < 0; });
 handle('pin:remove', url => { store.data.pins = (store.data.pins || []).filter(p => p.url !== url); store.save(); for (const x of tabs.values()) if (x.special === 'newtab') x.wc.loadURL(newTabPage()); pushState(); });
 const geoBusy = new Set();
 handle('inspect:geo', async ip => {

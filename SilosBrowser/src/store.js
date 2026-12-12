@@ -45,7 +45,7 @@ class Store {
       return {
         settings: Object.assign({}, DEFAULTS.settings, raw.settings, { proxy: Object.assign({}, DEFAULTS.settings.proxy, (raw.settings || {}).proxy) }),
         bookmarks: Array.isArray(raw.bookmarks) ? raw.bookmarks : [],
-        pins: Array.isArray(raw.pins) ? raw.pins.filter(p => p && /^https?:/i.test(p.url)).slice(0, 24) : [],
+        pins: Array.isArray(raw.pins) ? raw.pins.filter(p => p && /^https?:/i.test(p.url)).slice(0, 100) : [],
         blockedSites: Array.isArray(raw.blockedSites) ? raw.blockedSites : [],
         icons: raw.icons && typeof raw.icons === 'object' ? raw.icons : {},
         hiddenTiles: Array.isArray(raw.hiddenTiles) ? raw.hiddenTiles : [],
