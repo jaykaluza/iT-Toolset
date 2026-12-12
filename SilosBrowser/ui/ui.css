@@ -138,11 +138,12 @@ select.field{width:100%;margin:4px 0;padding:8px;border:1px solid var(--line);bo
 #updpill{flex:0 0 auto;margin-left:6px;border:0;border-radius:999px;padding:2px 10px;font:700 11px system-ui,sans-serif;cursor:pointer;background:var(--bar-ink);color:var(--bar);-webkit-app-region:no-drag}#updpill:hover{filter:brightness(.92)}
 #bm .more{flex:0 0 auto;border:0;background:none;color:inherit;font:700 14px system-ui,sans-serif;padding:0 8px;height:22px;border-radius:5px;cursor:pointer}#bm .more:hover{background:var(--barhi)}
 
-/* Audio and video panel: cards, one text size, a small link to the explanation */
-.mp .sec{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 12px}.mp .sec h3{margin:0 0 6px}
-.mp .hint,.mp .btn,.mp .field label,.mp select,.mp input[type=text],.mp .item,.mp .item .u,.mp .pill{font-size:13px}
-.mp .hint{margin:4px 0 6px;line-height:1.45}.mp .field label{font-weight:600}
-.mphead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 10px}.mphead .hint{margin:0}
+/* Audio and video panel: same look as Containers & guard (12px text, 13px bold headings, plain cards) */
+.mp .sec{border:1px solid var(--line);border-radius:8px;padding:8px;margin:10px 0}
+.mp .sec h3{margin:0 0 4px;font-size:13px;font-weight:700;letter-spacing:0;text-transform:none;color:var(--ink)}
+.mp .hint,.mp .btn,.mp .field label,.mp select,.mp input[type=text],.mp .item,.mp .item .u,.mp .pill{font-size:12px}
+.mp .hint{margin:4px 0 6px;line-height:1.4}.mp .field label{font-weight:600}.mp .item .u,.mp .pill{font-size:11px}
+.mphead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 6px;flex-wrap:nowrap}.mphead .hint{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}.mphead .linkbtn{font-size:12px;flex:none}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.row2 .field{margin:4px 0}
 .row.stack{flex-direction:column;align-items:stretch}.row.stack .btn{text-align:center}
 .linkbtn{white-space:nowrap;flex:none;border:0;background:none;color:var(--accent-fg,var(--accent));font-size:13px;cursor:pointer;padding:2px 0;text-decoration:underline;text-underline-offset:2px}.linkbtn:hover{filter:brightness(1.15)}
@@ -164,3 +165,8 @@ select.field{width:100%;margin:4px 0;padding:8px;border:1px solid var(--line);bo
 .rescard.hl{border-color:#f5a524;background:rgba(245,165,36,.14);animation:guardhl 1.2s ease-in-out infinite}
 @media (prefers-reduced-motion:reduce){.rescard.hl{animation:none;box-shadow:0 0 0 3px rgba(245,165,36,.75)}}
 .gh{display:flex;align-items:center;gap:8px;width:100%;margin:8px 0 2px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font-size:13px;cursor:pointer;text-align:left}.gh:hover{background:var(--line)}.gh .gcaret{width:12px;opacity:.8}.gh b{flex:1}.gh .gcount{min-width:20px;text-align:center;padding:1px 7px;border-radius:10px;background:var(--line);font-size:11px}
+.mp .row.stack{flex-direction:row;flex-wrap:wrap;gap:8px}.mp .row.stack .btn{flex:1 1 0;min-width:0;white-space:nowrap}
+.mp .linkbtn{font-size:12px}
+/* compact container rows */
+.ccard{display:flex;align-items:center;gap:8px;margin:4px 0;padding:4px 8px;border:1px solid var(--line);border-radius:8px;font-size:12px}.ccard b{font-size:12px;font-weight:650}.ccard .hint{margin:0;font-size:11px;flex:1}.ccard .cbtns{display:flex;gap:4px;flex:none}.ccard .btn{font-size:11px;padding:2px 9px;border-radius:999px}
+.ccard .cbtns{opacity:0;pointer-events:none;transition:opacity .12s}.ccard:hover .cbtns,.ccard:focus-within .cbtns{opacity:1;pointer-events:auto}.ccard .btn{font-size:10.5px;padding:1px 7px}.ccard{min-height:28px}

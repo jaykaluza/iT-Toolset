@@ -331,9 +331,8 @@ function drawCircles(body, title) {
   if (!cirData) { body.append(h('div', { class: 'hint', text: 'Loading…' })); return; }
   const g = cirData, v = vaultData;
   body.append(h('div', { class: 'hint', text: 'Every tab is a sealed silo. Tabs in the same container share sign-ins and can pass things to each other through an encrypted vault. No page can add itself to a container: only you can, here. Anything that tries is logged below.' }));
-  body.append(h('div', { class: 'sh big', text: 'Containers' }));
-  for (const c of g.containers) body.append(h('div', { class: 'rescard' }, h('div', { class: 'row' }, h('span', { class: 'cdot', style: 'background:' + c.color }), h('b', { text: c.name }), h('span', { class: 'hint', text: c.tabs + (c.tabs === 1 ? ' tab' : ' tabs') })),
-    h('div', { class: 'row' }, c.name === 'Microsoft 365' || c.name === 'Google' ? null : h('button', { class: 'btn', type: 'button', text: 'Rename…', onclick: () => renameContainer(c.name) }), h('button', { class: 'btn', type: 'button', text: 'Delete…', title: 'Sign out of everything in it and erase its saved data', onclick: () => call('container:delete', c.name).then(r => { if (r && r.ok) { toast('Container deleted'); loadCircles(true); } else if (r && r.msg) toast(r.msg); }) }))
+  body.append(h('button', { class: 'gh', type: 'button', 'aria-expanded': String(guardOpen.containers), title: guardOpen.containers ? 'Click to fold' : 'Click to unfold', onclick: () => { guardOpen.containers = !guardOpen.containers; schedulePanel(); } }, h('span', { class: 'gcaret', text: guardOpen.containers ? '\u25BE' : '\u25B8' }), h('b', { text: 'Containers' }), h('span', { class: 'gcount', text: String(g.containers.length) })));
+  if (guardOpen.containers) for (const c of g.containers) body.append(h('div', { class: 'ccard' }, h('span', { class: 'cdot', style: 'background:' + c.color }), h('b', { text: c.name }), h('span', { class: 'hint', text: c.tabs + (c.tabs === 1 ? ' tab' : ' tabs') }), h('span', { class: 'cbtns' }, c.name === 'Microsoft 365' || c.name === 'Google' ? null : h('button', { class: 'btn', type: 'button', text: 'Rename…', onclick: () => renameContainer(c.name) }), h('button', { class: 'btn', type: 'button', text: 'Delete…', title: 'Sign out of everything in it and erase its saved data', onclick: () => call('container:delete', c.name).then(r => { if (r && r.ok) { toast('Container deleted'); loadCircles(true); } else if (r && r.msg) toast(r.msg); }) }))
   ));
   body.append(h('div', { class: 'sh big', text: 'Encrypted vault' }));
   if (!v || !v.container) body.append(h('div', { class: 'hint', text: 'This tab is an isolated silo, so it has no vault. Move it into a container above, or open a container tab, to share text with other tabs in the same container.' }));
@@ -577,7 +576,7 @@ function drawPanel() {
   } else if (panel === 'media') {
     title.textContent = 'Audio and video';
     const wrap = h('div', { class: 'mp' }); body.append(wrap);
-    wrap.append(h('div', { class: 'mphead' }, h('span', { class: 'hint', text: 'Download copies a file from the site. Record captures what you see and hear.' }), h('button', { class: 'linkbtn', type: 'button', text: 'How it works', onclick: () => { panel = 'mediahelp'; drawPanel(); body.scrollTop = 0; } })));
+    wrap.append(h('div', { class: 'mphead' }, h('span', { class: 'hint', text: 'Download copies a file. Record films the tab.' }), h('button', { class: 'linkbtn', type: 'button', text: 'How it works', onclick: () => { panel = 'mediahelp'; drawPanel(); body.scrollTop = 0; } })));
     const strip = dlStrip(); if (strip) wrap.append(strip);
     const rc = recording();
     const biggest = k => S.media.filter(m => m.kind === k).sort((x, y) => (y.size || 0) - (x.size || 0))[0];
@@ -585,11 +584,11 @@ function drawPanel() {
     const ts = toolsInfo;
     const web = !!t && /^https?:/i.test(t.url || ''), noWeb = web ? null : 'Open a web page first';
     // 1. the easy way
-    wrap.append(h('div', { class: 'sec' }, h('h3', { text: '1. Download this page\u2019s video' }),
+    wrap.append(h('div', { class: 'sec' }, h('h3', null, '1. ' + 'Download this page\u2019s video'),
       h('div', { class: 'hint', text: web ? 'The simplest way. Gets the best picture and sound and joins them into one file.' : 'Open a web page with a video first. This works on the page you are viewing.' }),
-      h('div', { class: 'row stack' }, h('button', { class: 'btn pri', disabled: !web, title: noWeb, text: 'Download video with sound', onclick: () => call('media:page', false).then(started) }), h('button', { class: 'btn', disabled: !web, title: noWeb, text: 'Download sound only (mp3)', onclick: () => call('media:page', true).then(started) }))));
+      h('div', { class: 'row stack' }, h('button', { class: 'btn pri', disabled: !web, title: noWeb, text: 'Video with sound', onclick: () => call('media:page', false).then(started) }), h('button', { class: 'btn', disabled: !web, title: noWeb, text: 'Sound only (mp3)', onclick: () => call('media:page', true).then(started) }))));
     // 2. what the page itself loads
-    wrap.append(h('div', { class: 'sec' }, h('h3', { text: '2. Found on this page (' + S.media.length + ')' }),
+    wrap.append(h('div', { class: 'sec' }, h('h3', null, '2. ' + 'Found on this page (' + S.media.length + ')'),
       bv && ba ? [h('div', { class: 'hint', text: 'This page keeps picture and sound in separate files. One button downloads both and joins them.' }),
         h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Download video with sound', onclick: () => call('media:download', { mode: 'together', videoUrl: bv.url, audioUrl: ba.url }).then(started) }))] : null,
       S.media.length ? S.media.map(m => h('div', { class: 'item' }, h('div', null, h('span', { class: 'pill', text: m.kind.toUpperCase() }), m.size ? fmt(m.size) : ''), h('div', { class: 'u', text: m.url.length > 140 ? m.url.slice(0, 140) + '…' : m.url }),
@@ -598,7 +597,7 @@ function drawPanel() {
         : h('div', { class: 'hint', text: 'Nothing found yet. Press play on the page, then open this panel again.' }),
       bv && !ba ? h('div', { class: 'hint', text: 'Only a picture file was found. If the downloaded video has no sound, use option 1.' }) : null));
     // 3. record the tab
-    wrap.append(h('div', { class: 'sec' }, h('h3', { text: '3. Record this tab' }),
+    wrap.append(h('div', { class: 'sec' }, h('h3', null, '3. ' + 'Record this tab'),
       rc ? [h('div', { class: 'hint', text: 'Recording ' + rc.name + ' \u00b7 ' + fmt(rc.received) + '. Keep this tab in front.' }), h('div', { class: 'row' }, h('button', { class: 'btn dng', text: 'Stop and save', onclick: () => call('rec:stop', rc.id) }))]
         : [h('div', { class: 'hint', text: 'For pages the other options cannot download. Records what you see and hear.' }),
           h('div', { class: 'row2' },
@@ -608,7 +607,7 @@ function drawPanel() {
           web ? null : h('div', { class: 'hint', text: 'Open the page you want to record first.' }),
           ts && !ts.ffmpeg.ok ? h('div', { class: 'hint', text: 'Formats other than WebM need the video tools (below).' }) : null]));
     // 4. tools
-    wrap.append(h('div', { class: 'sec' }, h('h3', { text: '4. Video tools' }),
+    wrap.append(h('div', { class: 'sec' }, h('h3', null, '4. ' + 'Video tools'),
       h('div', { class: 'hint', text: !ts ? 'Checking\u2026' : (ts.ytdlp.ok ? 'yt-dlp ready' : 'yt-dlp not installed') + ' \u00b7 ' + (ts.ffmpeg.ok ? 'ffmpeg ready' : ts.ffmpegInstallable ? 'ffmpeg not installed' : 'ffmpeg not installed (Mac: brew install ffmpeg)') }),
       ts && (!ts.ytdlp.ok || (!ts.ffmpeg.ok && ts.ffmpegInstallable)) ? h('div', { class: 'row' }, h('button', { class: 'btn pri', disabled: ts.installing, text: ts.installing ? 'Installing\u2026 see Downloads' : 'Install video tools', onclick: () => { call('tools:install').then(s => { toolsInfo = s; if (panel === 'media') drawPanel(); }); toolsInfo = Object.assign({}, ts, { installing: true }); drawPanel(); toast('Downloading from github.com and checking checksums'); } })) : null,
       h('div', { class: 'row' }, h('button', { class: 'linkbtn', type: 'button', text: mediaAdv ? 'Hide tool paths' : 'Tool paths\u2026', onclick: () => { mediaAdv = !mediaAdv; drawPanel(); } })),
@@ -774,7 +773,7 @@ window.silo.on('toast', toast);
    On the note, the status word (Blocked) opens a list: Blocked, Allowed, Info. Clicking the rest of the note opens Containers & guard at that entry. */
 const shakeAt = new Map(), pendingNote = new Map();   // pendingNote: tabs with an attempt the user has not looked at yet
 let guardFocus = { gid: 0, until: 0 }, guardInfoUntil = 0, guardScroll = false;
-const guardOpen = { blocked: true, allowed: true, trusted: false, contained: false };   // which lists are expanded in Containers & guard
+const guardOpen = { blocked: true, allowed: true, trusted: false, contained: false, containers: true };   // which lists are expanded in Containers & guard
 function showGuard(gid, info) {
   guardFocus = { gid: gid || 0, until: Date.now() + 15000 };
   if (info) guardInfoUntil = Date.now() + 15000;
