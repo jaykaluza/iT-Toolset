@@ -47,6 +47,12 @@ darkMq.addEventListener('change', () => { applyTheme(); if (S && S.panelOpen && 
 
 /* Bookmarks that do not fit in the top row move into a dropdown behind a \u00bb button. */
 function closeBmMore() { const m = document.getElementById('bmmore'); if (m) m.remove(); }
+function openBmMenu(anchor, list) {
+  if (document.getElementById('bmmore')) return closeBmMore();
+  const r = anchor.getBoundingClientRect();
+  const m = h('div', { id: 'bmmore', role: 'menu' }, list.length ? list.map(b => h('a', { role: 'menuitem', title: b.url, text: b.title || b.url, onclick: () => { closeBmMore(); call('nav:go', S.activeId, b.url); } })) : h('div', { class: 'hint', style: 'padding:8px 10px', text: 'No bookmarks yet. Press the star in the toolbar to add the page you are on.' }));
+  m.style.left = Math.max(4, Math.min(r.left, innerWidth - 344)) + 'px'; document.body.append(m);
+}
 function fitBm() {
   const bm = document.getElementById('bm'); if (!bm) return; closeBmMore();
   const old = bm.querySelector('.more'); if (old) old.remove();
@@ -58,14 +64,11 @@ function fitBm() {
   while (cut > 0 && links[cut - 1].offsetLeft - bm.offsetLeft + links[cut - 1].offsetWidth > room - 34) cut--;
   const hidden = S.bookmarks.slice(cut); links.slice(cut).forEach(a => { a.style.display = 'none'; });
   bm.append(h('button', { class: 'more', type: 'button', title: hidden.length + ' more bookmark' + (hidden.length === 1 ? '' : 's'), 'aria-label': 'More bookmarks', 'aria-haspopup': 'true', onclick: e => {
-    if (document.getElementById('bmmore')) return closeBmMore();
-    const r = e.currentTarget.getBoundingClientRect();
-    const m = h('div', { id: 'bmmore', role: 'menu' }, hidden.map(b => h('a', { role: 'menuitem', title: b.url, text: b.title || b.url, onclick: () => { closeBmMore(); call('nav:go', S.activeId, b.url); } })));
-    m.style.left = Math.max(4, Math.min(r.left, innerWidth - 344)) + 'px'; document.body.append(m);
+    openBmMenu(e.currentTarget, hidden);
   } }, '\u00bb'));
 }
 addEventListener('resize', () => { if (typeof S !== 'undefined' && S) fitBm(); });
-document.addEventListener('mousedown', e => { if (!e.target.closest || (!e.target.closest('#bmmore') && !e.target.closest('#bm .more'))) closeBmMore(); });
+document.addEventListener('mousedown', e => { if (!e.target.closest || (!e.target.closest('#bmmore') && !e.target.closest('#bm .more') && !e.target.closest('#bmlabel'))) closeBmMore(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeBmMore(); });
 function render() {
   if (!S) return;
@@ -607,6 +610,7 @@ $('#thmbtn').onclick = () => openPanel('theme'); $('#shield').onclick = () => op
 $('#pclose').onclick = closePanel;
 window.silo.on('state', s => { S = s; render(); });
 window.silo.on('toast', toast);
+$('#bmlabel').addEventListener('click', () => openBmMenu($('#bmlabel'), S.bookmarks || []));
 $('#updpill').addEventListener('click', () => { if (!S.panelOpen || panel !== 'settings') openPanel('settings'); });
 window.silo.on('focus-address', () => $('#addr').focus());
 window.silo.on('open-panel', n => { if (!S.panelOpen || panel !== n) openPanel(n); });
