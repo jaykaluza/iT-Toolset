@@ -16,7 +16,8 @@ function h(tag, props, ...kids) {
 let S = null, panel = null;
 const upd = { current: '', latest: '', newer: false, canDownload: false, busy: false, msg: '' };
 function checkUpdates() { upd.busy = true; upd.msg = ''; drawPanel(); call('update:check').then(r => { upd.busy = false; Object.assign(upd, { newer: false, canDownload: false }, r); upd.msg = r.error ? r.error : r.note ? r.note : r.newer ? 'Version ' + r.latest + ' is available.' + (r.canDownload ? ' The download is checked against the release checksum before you run it.' : '') : 'You have the latest version (' + r.current + ').'; drawPanel(); }); }
-function downloadUpdate() { upd.msg = 'Downloading…'; upd.canDownload = false; drawPanel(); call('update:download').then(r => { upd.msg = r.msg; drawPanel(); }); }
+function verifyFile() { call('sha:verify').then(r => { if (r && r.msg) { upd.verify = r; drawPanel(); } }); }
+function downloadUpdate() { upd.msg = 'Downloading…'; upd.canDownload = false; drawPanel(); call('update:download').then(r => { upd.msg = r.msg; if (r.ok && r.file) upd.file = r.file; drawPanel(); }); }
 const call = (ch, ...a) => window.silo.invoke(ch, ...a).catch(err => toast(String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '')));
 let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 4000); }
 const active = () => S && S.tabs.find(t => t.id === S.activeId);
@@ -569,7 +570,11 @@ function drawPanel() {
         h('div', { class: 'row' }, h('button', { class: 'btn', text: upd.busy ? 'Checking…' : 'Check for updates', onclick: checkUpdates }),
           upd.canDownload ? h('button', { class: 'btn pri', text: 'Download ' + upd.latest, onclick: downloadUpdate }) : null,
           upd.newer && !upd.canDownload ? h('button', { class: 'btn pri', text: 'Get ' + upd.latest + ' at nesiam.com', onclick: () => call('app:site') }) : null),
-        upd.msg ? h('div', { class: 'hint', text: upd.msg }) : null),
+        upd.msg ? h('div', { class: 'hint', text: upd.msg }) : null,
+        h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Check a downloaded file…', title: 'Pick a Silos download and compare its SHA-256 with the official one on GitHub', onclick: verifyFile })),
+        upd.verify ? h('div', { class: 'hint', style: 'color:' + (upd.verify.verdict === 'match' ? 'var(--ok)' : upd.verify.verdict === 'nomatch' ? 'var(--bad)' : 'inherit') + ';font-weight:600;user-select:text', text: (upd.verify.verdict === 'match' ? 'OK: ' : upd.verify.verdict === 'nomatch' ? 'WARNING: ' : '') + upd.verify.file + ' — ' + upd.verify.msg }) : null,
+        upd.verify && upd.verify.sha ? h('div', { class: 'hint', style: 'user-select:text;word-break:break-all', text: 'SHA-256: ' + upd.verify.sha }) : null,
+        upd.file ? h('div', { class: 'row' }, h('button', { class: 'ibtn', type: 'button', title: 'Show in folder', 'aria-label': 'Show the downloaded file in its folder', text: '\u{1F4C1}', onclick: () => call('update:reveal') }), h('b', { text: upd.file }), h('button', { class: 'btn pri', type: 'button', text: 'Run installer', onclick: () => call('update:run').then(r => { upd.msg = r.msg; drawPanel(); }) })) : null),
       h('div', { class: 'sec' }, h('h3', { text: 'Isolation' }), seg([[true, 'Strict: every tab sealed'], [false, 'Allow containers']].map(([v, l]) => [String(v), l]), String(s.strictIsolation), v => call('settings:set', { strictIsolation: v === 'true' })), h('div', { class: 'hint', text: s.strictIsolation ? 'Every tab is its own sealed silo and forgets everything when closed. You will need to sign in again each time.' : 'You can open tabs in named containers (Work, Personal) that keep sign-ins, shared only by tabs in the same container. Isolated tabs stay sealed.' })),
       h('div', { class: 'sec' }, h('h3', { text: 'Cookies' }), seg([['all', 'Allow all'], ['third-party', 'Block third-party'], ['none', 'Block all']], s.cookieMode, v => call('settings:set', { cookieMode: v })), h('div', { class: 'hint', text: 'Third-party cookies are the ones ad and tracking sites set from inside other pages. Per-site exceptions are under the shield button.' })),
       h('div', { class: 'sec' }, h('h3', { text: 'Security' }),
@@ -603,6 +608,8 @@ $('#thmbtn').onclick = () => openPanel('theme'); $('#shield').onclick = () => op
 $('#pclose').onclick = closePanel;
 window.silo.on('state', s => { S = s; render(); });
 window.silo.on('toast', toast);
+window.silo.on('verify-file', () => { if (!S.panelOpen || panel !== 'settings') openPanel('settings'); verifyFile(); });
+window.silo.on('check-updates', () => { if (!S.panelOpen || panel !== 'settings') openPanel('settings'); checkUpdates(); });
 $('#bmlabel').addEventListener('click', () => openBmMenu($('#bmlabel'), 'all', 0));
 $('#updpill').addEventListener('click', () => { if (!S.panelOpen || panel !== 'settings') openPanel('settings'); });
 window.silo.on('focus-address', () => $('#addr').focus());

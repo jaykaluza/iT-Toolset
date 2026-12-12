@@ -805,7 +805,7 @@ handle('nav:forward', id => { const t = tabs.get(id); if (t && t.wc.navigationHi
 handle('nav:reload', id => { const t = tabs.get(id); if (t) { if (t.loading) t.wc.stop(); else t.wc.reload(); } });
 /* One slim row replaces the system title bar and menu bar. The menus are still the native ones (so shortcuts keep working); the row only pops them open. */
 handle('menu:popup', (name, x, y) => {
-  if (!win || !['Tab', 'Edit', 'View'].includes(name)) return;
+  if (!win || !['Tab', 'Edit', 'View', 'About'].includes(name)) return;
   const it = (Menu.getApplicationMenu() || { items: [] }).items.find(i => i.label === name); if (!it || !it.submenu) return;
   it.submenu.popup({ window: win, x: Math.round(+x) || 0, y: Math.round(+y) || 0 });
 });
@@ -837,6 +837,44 @@ async function doUpdateCheck() {
   } catch (e) { return { current, error: 'Could not check: ' + String(e.message || e).slice(0, 160) }; }
 }
 handle('update:check', async () => { const r = await doUpdateCheck(); pushState(); return r; });
+/* Verify a file you downloaded earlier: fingerprint it (SHA-256) and compare with what GitHub publishes for the official releases (the digest GitHub records for each file, confirmed
+   against the checksum file shipped with that release). Nothing is uploaded; only the public release list is read. */
+function sha256File(p) { return new Promise((res, rej) => { const h = require('crypto').createHash('sha256'); fs.createReadStream(p).on('data', d => h.update(d)).on('end', () => res(h.digest('hex'))).on('error', rej); }); }
+handle('sha:verify', async () => {
+  if (!win) return { msg: '' };
+  const pick = TEST && process.env.SILO_VERIFY_FILE ? { filePaths: [process.env.SILO_VERIFY_FILE] } : await dialog.showOpenDialog(win, { title: 'Choose the Silos file to check', properties: ['openFile'] });
+  if (pick.canceled || !pick.filePaths[0]) return { msg: '' };
+  const file = pick.filePaths[0], name = path.basename(file); let hash;
+  try { hash = await sha256File(file); } catch (e) { return { verdict: 'unknown', file: name, msg: 'Could not read that file: ' + String(e.message || e).slice(0, 100) }; }
+  const out = (verdict, msg, extra) => Object.assign({ verdict, file: name, sha: hash, msg }, extra || {});
+  let rels;
+  try {
+    const r = await (await appSession()).fetch(UPD_API + '/repos/' + UPDATE_REPO + '/releases?per_page=100', { credentials: 'omit', headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(20000) });
+    if (!r.ok) throw new Error('GitHub answered HTTP ' + r.status);
+    rels = (await r.json()).filter(x => x && !x.draft && typeof x.tag_name === 'string' && /^browser(-drm)?-v\d+\.\d+\.\d+$/.test(x.tag_name) && Array.isArray(x.assets));
+  } catch (e) { return out('unknown', 'Could not reach GitHub to compare (' + String(e.message || e).slice(0, 100) + '). The fingerprint is shown so you can compare it yourself.'); }
+  const sumsOf = rel => rel.assets.find(a => /^SHA256SUMS(-windows|-drm)?\.txt$/.test(a.name) && typeof a.browser_download_url === 'string' && a.browser_download_url.startsWith(UPD_DL));
+  const listed = async (rel, assetName) => { const s = sumsOf(rel); if (!s) return null; try { const t = await (await (await appSession()).fetch(s.browser_download_url, { credentials: 'omit', signal: AbortSignal.timeout(15000) })).text(); return t.split(/\r?\n/).some(l => { const m = l.trim().match(/^([0-9a-f]{64})\s+\*?(.+)$/i); return m && m[1].toLowerCase() === hash && m[2] === assetName; }); } catch (e) { return null; } };
+  const tagsNewestFirst = rels.slice().sort((a, b) => newer(b.tag_name.replace(/^browser(-drm)?-v/, ''), a.tag_name.replace(/^browser(-drm)?-v/, '')) ? 1 : -1);
+  for (const rel of tagsNewestFirst) for (const a of rel.assets) if (typeof a.digest === 'string' && a.digest.toLowerCase() === 'sha256:' + hash) {
+    const ver = rel.tag_name.replace(/^browser(-drm)?-v/, ''), ed = /^browser-drm-/.test(rel.tag_name) ? 'Silos with DRM Enabled' : 'Silos Browser', conf = await listed(rel, a.name);
+    return out('match', 'Matches the official ' + ed + ' ' + ver + ' file ' + a.name + ' on GitHub' + (conf === true ? ', and the checksum file published with that release lists the same fingerprint.' : conf === false ? '. GitHub records this fingerprint, but the release checksum file does not list it for this file, so treat it with care.' : '. (The release checksum file could not be read, so only GitHub\u2019s own record was compared.)'), { release: rel.tag_name, asset: a.name, confirmed: conf });
+  }
+  for (const rel of tagsNewestFirst.filter(r => !r.assets.some(a => typeof a.digest === 'string')).slice(0, 8)) for (const a of rel.assets) if (a.name === name && await listed(rel, a.name) === true) return out('match', 'Matches the official file ' + a.name + ' in release ' + rel.tag_name + ' (checksum file).', { release: rel.tag_name, asset: a.name, confirmed: true });
+  const same = tagsNewestFirst.find(rel => rel.assets.some(a => a.name === name));
+  if (same) { const a = same.assets.find(x => x.name === name); return out('nomatch', 'This file is named ' + name + ', but its fingerprint does NOT match the official file of that name in release ' + same.tag_name + (a.digest ? ' (GitHub lists ' + String(a.digest).replace(/^sha256:/, '') + ')' : '') + '. It may be damaged, an older or newer build, or tampered with. Do not run it; download it again from nesiam.com.', { release: same.tag_name }); }
+  return out('nomatch', 'No official Silos release on GitHub contains a file with this fingerprint. If you expected a Silos download, do not run it and download it again from nesiam.com.');
+});
+/* The installer this session downloaded and verified. Only this file can be shown or run, and it is checked again right before it runs. */
+let updDone = null;
+handle('update:reveal', () => { if (updDone && fs.existsSync(updDone.path)) shell.showItemInFolder(updDone.path); });
+handle('update:run', async () => {
+  if (!updDone || !fs.existsSync(updDone.path)) return { ok: false, msg: 'The downloaded file is not there any more. Download it again.' };
+  let got = ''; try { got = require('crypto').createHash('sha256').update(fs.readFileSync(updDone.path)).digest('hex'); } catch (e) { return { ok: false, msg: 'Could not read the file: ' + String(e.message || e).slice(0, 100) }; }
+  if (got !== updDone.sha) return { ok: false, msg: 'The file changed after it was checked, so it was not run. Delete it and download again.' };
+  const err = await shell.openPath(updDone.path);
+  return err ? { ok: false, msg: 'Could not start it: ' + err } : { ok: true, msg: 'Installer started. When it asks to close Silos, say yes; your bookmarks and settings are kept.' };
+});
 handle('update:download', async () => {
   if (!updInfo || !updInfo.exe || !updInfo.sums || process.platform !== 'win32') return { ok: false, msg: 'Nothing to download. Check for updates first.' };
   // Ask where to save it (the Save dialog also asks before replacing a file that is already there).
@@ -854,9 +892,9 @@ handle('update:download', async () => {
     await fetchToFile(ses, updInfo.exe, out, f => { rec.received = Math.round(f * 100); pushState(); }, ac.signal);
     const got = require('crypto').createHash('sha256').update(fs.readFileSync(out)).digest('hex');
     if (got.toLowerCase() !== line[1].toLowerCase()) { removeAll(out); throw new Error('The download does not match the release checksum. It was deleted.'); }
-    rec.state = 'completed'; rec.received = rec.total = 100; rec.kill = null; pushState();
+    rec.state = 'completed'; rec.received = rec.total = 100; rec.kill = null; updDone = { path: out, sha: line[1].toLowerCase() }; pushState();
     toUi('toast', 'Update ' + updInfo.latest + ' downloaded and verified. Close Silos, then run ' + out + '.');
-    return { ok: true, msg: 'Saved to ' + out + ' (checksum matches). Close Silos and run it.' };
+    return { ok: true, file: path.basename(out), msg: 'Saved to ' + out + ' (checksum matches). Press Run installer when you are ready.' };
   } catch (e) { rec.state = rec.cancelled ? 'cancelled' : 'interrupted'; rec.error = String(e.message || e); rec.kill = null; removeAll(out); pushState(); return { ok: false, msg: rec.error }; }
 });
 handle('app:site', () => { shell.openExternal('https://nesiam.com'); });
@@ -1190,7 +1228,14 @@ function buildMenu() {
       { label: 'What am I sending? (inspector)', accelerator: ctrl + '+Shift+E', click: () => toUi('open-panel', 'inspect') },
       { type: 'separator' }, { role: 'quit' }] },
     { role: 'editMenu' },
-    { label: 'View', submenu: [{ label: 'Theme', submenu: [{ label: 'Theme panel\u2026', click: () => toUi('open-panel', 'theme') }, { type: 'separator' }, { label: 'Match my PC', click: () => setTheme({ mode: 'system' }) }, { label: 'Light', click: () => setTheme({ mode: 'light' }) }, { label: 'Dark', click: () => setTheme({ mode: 'dark' }) }, { type: 'separator' }, ...THEME_ACCENTS.map(([id, label]) => ({ label, click: () => setTheme({ accent: id }) }))] }, { type: 'separator' }, { label: 'Developer tools for this tab', accelerator: 'F12', click: go(t => t.wc.toggleDevTools()) }, { label: 'Full screen', accelerator: process.platform === 'darwin' ? 'Ctrl+Cmd+F' : 'F11', click: () => toggleFullscreen() }, { label: 'Zoom in', accelerator: ctrl + '+=', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() + .5)) }, { label: 'Zoom out', accelerator: ctrl + '+-', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() - .5)) }, { label: 'Reset zoom', accelerator: ctrl + '+0', click: go(t => t.wc.setZoomLevel(0)) }] }
+    { label: 'View', submenu: [{ label: 'Theme', submenu: [{ label: 'Theme panel\u2026', click: () => toUi('open-panel', 'theme') }, { type: 'separator' }, { label: 'Match my PC', click: () => setTheme({ mode: 'system' }) }, { label: 'Light', click: () => setTheme({ mode: 'light' }) }, { label: 'Dark', click: () => setTheme({ mode: 'dark' }) }, { type: 'separator' }, ...THEME_ACCENTS.map(([id, label]) => ({ label, click: () => setTheme({ accent: id }) }))] }, { type: 'separator' }, { label: 'Developer tools for this tab', accelerator: 'F12', click: go(t => t.wc.toggleDevTools()) }, { label: 'Full screen', accelerator: process.platform === 'darwin' ? 'Ctrl+Cmd+F' : 'F11', click: () => toggleFullscreen() }, { label: 'Zoom in', accelerator: ctrl + '+=', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() + .5)) }, { label: 'Zoom out', accelerator: ctrl + '+-', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() - .5)) }, { label: 'Reset zoom', accelerator: ctrl + '+0', click: go(t => t.wc.setZoomLevel(0)) }] },
+    { label: 'About', submenu: [
+      { label: (DRM ? 'Silos with DRM Enabled ' : 'Silos Browser ') + app.getVersion(), enabled: false },
+      { label: 'Electron ' + process.versions.electron + ' · Chromium ' + process.versions.chrome, enabled: false },
+      { type: 'separator' },
+      { label: 'Check for updates…', click: () => toUi('check-updates') },
+      { label: 'Verify a downloaded file…', click: () => toUi('verify-file') },
+      { label: 'Website: nesiam.com', click: () => shell.openExternal('https://nesiam.com') }] }
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
   if (win && process.platform === 'win32') win.setMenuBarVisibility(false);
