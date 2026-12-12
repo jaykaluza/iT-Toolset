@@ -866,7 +866,7 @@ handle('bookmark:toggle', () => { const t = act(); if (!t || !t.url) return; con
 /* Bookmarks export / import: a standard bookmarks HTML file (opens in Chrome, Edge, Firefox) or this browser's own JSON. Only http(s) addresses are kept. */
 const escHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const unEsc = s => String(s).replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0*39;|&apos;/g, "'").replace(/&amp;/g, '&');
-handle('bm:export', async () => {
+async function bmExport() {
   if (!win) return { msg: '' }; const list = store.data.bookmarks || [];
   const r = TEST && process.env.SILO_BM_FILE ? { filePath: process.env.SILO_BM_FILE } : await dialog.showSaveDialog(win, { title: 'Export bookmarks', defaultPath: path.join(app.getPath('downloads'), 'silos-bookmarks.html'), filters: [{ name: 'Bookmarks (HTML)', extensions: ['html'] }, { name: 'Bookmarks (JSON)', extensions: ['json'] }] });
   if (r.canceled || !r.filePath) return { msg: '' };
@@ -875,8 +875,9 @@ handle('bm:export', async () => {
       : '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n' + list.map(b => '    <DT><A HREF="' + escHtml(b.url) + '">' + escHtml(b.title || b.url) + '</A>').join('\n') + '\n</DL><p>\n';
     fs.writeFileSync(r.filePath, out, 'utf8'); return { msg: 'Exported ' + list.length + ' bookmark' + (list.length === 1 ? '' : 's') + '.' };
   } catch (e) { return { msg: 'Could not save the file: ' + String(e.message || e).slice(0, 120) }; }
-});
-handle('bm:import', async () => {
+}
+handle('bm:export', bmExport);
+async function bmImport() {
   if (!win) return { msg: '' };
   const r = TEST && process.env.SILO_BM_FILE ? { filePaths: [process.env.SILO_BM_FILE] } : await dialog.showOpenDialog(win, { title: 'Import bookmarks', properties: ['openFile'], filters: [{ name: 'Bookmarks (HTML or JSON)', extensions: ['html', 'htm', 'json'] }] });
   if (r.canceled || !r.filePaths[0]) return { msg: '' };
@@ -894,6 +895,17 @@ handle('bm:import', async () => {
     store.save(); pushState();
     return { msg: 'Imported ' + added + ' bookmark' + (added === 1 ? '' : 's') + (skipped ? ' (' + skipped + ' skipped: duplicates or not web addresses).' : '.') };
   } catch (e) { return { msg: 'Could not read that file: ' + String(e.message || e).slice(0, 120) }; }
+}
+handle('bm:import', bmImport);
+/* The Bookmarks: menu and the » menu are native menus, so they always open above the page. */
+handle('bm:menu', (mode, cut, x, y) => {
+  if (!win) return; const all = store.data.bookmarks || [];
+  const list = mode === 'more' ? all.slice(Math.max(0, Math.floor(+cut) || 0)) : all;
+  const say = r => { if (r && r.msg) toUi('toast', r.msg); };
+  const tpl = mode === 'more' ? [] : [{ label: 'Export bookmarks…', click: () => bmExport().then(say) }, { label: 'Import bookmarks…', click: () => bmImport().then(say) }, { type: 'separator' }];
+  if (!list.length) tpl.push({ label: 'No bookmarks yet (press the star in the toolbar)', enabled: false });
+  for (const b of list) tpl.push({ label: String(b.title || b.url).slice(0, 60).replace(/&/g, '&&'), toolTip: b.url, click: () => { const t = tabs.get(activeId); if (t) openUrl(t, b.url); } });
+  Menu.buildFromTemplate(tpl).popup({ window: win, x: Math.round(+x) || 0, y: Math.round(+y) || 0 });
 });
 handle('bookmark:remove', url => { store.data.bookmarks = store.data.bookmarks.filter(b => b.url !== url); store.save(); pushState(); });
 handle('settings:set', patch => {
