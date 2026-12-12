@@ -45,6 +45,7 @@ if (!gotLock) {
 const UI_TOP = 114;            // height of title row (with the bookmarks) + tab strip + toolbar (see ui/ui.css)
 const PANEL_W = 380;           // width of the side panel when open
 const TEST = process.env.SILO_TEST === '1' && !app.isPackaged;   // test hooks never exist in an installed build
+if (TEST && process.env.SILO_DOWNLOADS) app.setPath('downloads', process.env.SILO_DOWNLOADS);   // tests save into a scratch folder
 
 let win = null, store = null;
 let seq = 0, activeId = 0, panelOpen = false;
@@ -731,7 +732,7 @@ function onDownload(ses, e, item) {
   item.on('updated', (ev, st) => { rec.received = item.getReceivedBytes(); rec.total = item.getTotalBytes(); rec.state = st === 'interrupted' ? 'interrupted' : item.isPaused() ? 'paused' : 'progressing'; pushState(); });
   rec.kill = () => item.cancel();
   rec.cleanup = () => removeAll(out);
-  item.once('done', (ev, st) => { if (!rec.cancelled) rec.state = st; rec.received = item.getReceivedBytes(); if (st !== 'completed') removeAll(out); rec.kill = null; pushState(); });
+  item.once('done', (ev, st) => { if (!rec.cancelled) rec.state = st; rec.received = item.getReceivedBytes(); if (st !== 'completed') removeAll(out); rec.kill = null; pushState(); if (st === 'completed' && !rec.cancelled) toUi('open-panel', 'downloads'); });
   pushState();
 }
 /* Stop a program AND everything it started (yt-dlp runs a helper process underneath itself, so a plain kill leaves the download going). */
@@ -896,6 +897,7 @@ let updInfo = null;
 /* Test hook, never present in an installed build (TEST is false when packaged): point the check at a local mock of GitHub. */
 const UPD_API = TEST && process.env.SILO_UPDATE_API ? process.env.SILO_UPDATE_API : 'https://api.github.com';
 const UPD_DL = TEST && process.env.SILO_UPDATE_DL ? process.env.SILO_UPDATE_DL : 'https://github.com/' + UPDATE_REPO + '/releases/download/';
+const UPD_FEED = TEST && process.env.SILO_UPDATE_FEED ? process.env.SILO_UPDATE_FEED : 'https://github.com/' + UPDATE_REPO + '/releases.atom';
 const semver = v => String(v).split('.').map(n => parseInt(n, 10) || 0);
 const newer = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
 let updNotice = null;   // set when a newer release of this edition exists; shown as a button in the top row
@@ -919,31 +921,63 @@ handle('update:check', async () => { const r = await doUpdateCheck(); pushState(
 /* Verify a file you downloaded earlier: fingerprint it (SHA-256) and compare with what GitHub publishes for the official releases (the digest GitHub records for each file, confirmed
    against the checksum file shipped with that release). Nothing is uploaded; only the public release list is read. */
 function sha256File(p) { return new Promise((res, rej) => { const h = require('crypto').createHash('sha256'); fs.createReadStream(p).on('data', d => h.update(d)).on('end', () => res(h.digest('hex'))).on('error', rej); }); }
+async function verifyAgainstGitHub(file) {
+  const name = path.basename(file); let hash;
+  try { hash = await sha256File(file); } catch (e) { return { verdict: 'unknown', file: name, msg: 'Could not read that file: ' + String(e.message || e).slice(0, 100) }; }
+  const out = (verdict, msg, extra) => Object.assign({ verdict, file: name, sha: hash, msg }, extra || {});
+  const ses = await appSession(), ed = rel => /^browser-drm-/.test(rel.tag_name) ? 'Silos with DRM Enabled' : 'Silos Browser', ver = rel => rel.tag_name.replace(/^browser(-drm)?-v/, '');
+  /* 1) the list of releases: GitHub's API (it also records a fingerprint for every file); if that is refused (anonymous use is rate limited) the public release feed, which has no such limit */
+  let rels = null, why = '';
+  try {
+    const r = await ses.fetch(UPD_API + '/repos/' + UPDATE_REPO + '/releases?per_page=100', { credentials: 'omit', headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(20000) });
+    if (!r.ok) throw new Error('GitHub answered HTTP ' + r.status);
+    rels = (await r.json()).filter(x => x && !x.draft && typeof x.tag_name === 'string' && /^browser(-drm)?-v\d+\.\d+\.\d+$/.test(x.tag_name) && Array.isArray(x.assets));
+  } catch (e) { why = String(e.message || e).slice(0, 100); }
+  if (!rels) {
+    try {
+      const r = await ses.fetch(UPD_FEED, { credentials: 'omit', signal: AbortSignal.timeout(20000) });
+      if (!r.ok) throw new Error('GitHub answered HTTP ' + r.status);
+      const tags = [...new Set([...(await r.text()).matchAll(/releases\/tag\/(browser(?:-drm)?-v\d+\.\d+\.\d+)/g)].map(m => m[1]))].slice(0, 14);
+      if (!tags.length) throw new Error('no releases listed');
+      rels = tags.map(t => ({ tag_name: t, assets: ['SHA256SUMS.txt', 'SHA256SUMS-windows.txt', 'SHA256SUMS-drm.txt'].map(n => ({ name: n, browser_download_url: UPD_DL + t + '/' + n })) }));
+    } catch (e2) { return out('unknown', 'Could not reach GitHub to compare (' + (why || String(e2.message || e2).slice(0, 100)) + '). Check your internet connection or VPN and try again. The fingerprint is shown so you can compare it yourself with the one on the release page.'); }
+  }
+  rels.sort((x, y) => newer(ver(y), ver(x)) ? 1 : -1);
+  /* 2) the checksum files published with each release: every one of them is read, since the exe files and the zip files are listed in different ones */
+  const sumsCache = new Map();
+  const readSums = async url => {
+    if (sumsCache.has(url)) return sumsCache.get(url);
+    let rows = null; try { const t = await (await ses.fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(15000) })).text(); rows = t.split(/\r?\n/).map(l => l.trim().match(/^([0-9a-f]{64})\s+\*?(.+)$/i)).filter(Boolean).map(m => [m[1].toLowerCase(), m[2].replace(/^\.?[\\/]/, '')]); } catch (e) { /* unreadable */ }
+    sumsCache.set(url, rows); return rows;
+  };
+  const sumsOf = rel => rel.assets.filter(a => /^SHA256SUMS(-windows|-drm)?\.txt$/.test(a.name) && typeof a.browser_download_url === 'string' && a.browser_download_url.startsWith(UPD_DL));
+  const listedIn = async rel => { let read = false; for (const sa of sumsOf(rel)) { const rows = await readSums(sa.browser_download_url); if (!rows) continue; read = true; const row = rows.find(x => x[0] === hash); if (row) return row[1]; } return read ? false : null; };
+  /* 3) look for the fingerprint: GitHub's record first, then the checksum files (newest releases first) */
+  for (const rel of rels) for (const a of rel.assets) if (typeof a.digest === 'string' && a.digest.toLowerCase() === 'sha256:' + hash) {
+    const conf = await listedIn(rel);
+    return out('match', 'Matches the official ' + ed(rel) + ' ' + ver(rel) + ' file ' + a.name + ' on GitHub' + (typeof conf === 'string' ? ', and the checksum file published with that release lists the same fingerprint.' : conf === false ? '. GitHub records this fingerprint, but the release checksum files do not list it, so treat it with care.' : '. (The release checksum file could not be read, so only GitHub\u2019s own record was compared.)'), { release: rel.tag_name, asset: a.name, confirmed: typeof conf === 'string' });
+  }
+  for (const rel of rels.slice(0, 14)) { const nm = await listedIn(rel); if (typeof nm === 'string') return out('match', 'Matches the official ' + ed(rel) + ' ' + ver(rel) + ' file ' + nm + ' (the checksum file published with that release lists the same fingerprint).' + (nm !== name ? ' Your copy is named differently (' + name + '), which is fine.' : ''), { release: rel.tag_name, asset: nm, confirmed: true }); }
+  const same = rels.find(rel => rel.assets.some(a => a.name === name));
+  if (same) { const a = same.assets.find(x => x.name === name); return out('nomatch', 'This file is named ' + name + ', but its fingerprint does NOT match the official file of that name in release ' + same.tag_name + (a.digest ? ' (GitHub lists ' + String(a.digest).replace(/^sha256:/, '') + ')' : '') + '. It may be damaged, an older or newer build, or tampered with. Do not run it; download it again from nesiam.com.', { release: same.tag_name }); }
+  return out('nomatch', 'No official Silos release on GitHub contains a file with this fingerprint. If you expected a Silos download, do not run it and download it again from nesiam.com.');
+}
 handle('sha:verify', async () => {
   if (!win) return { msg: '' };
   const pick = TEST && process.env.SILO_VERIFY_FILE ? { filePaths: [process.env.SILO_VERIFY_FILE] } : await dialog.showOpenDialog(win, { title: 'Choose the Silos file to check', properties: ['openFile'] });
   if (pick.canceled || !pick.filePaths[0]) return { msg: '' };
-  const file = pick.filePaths[0], name = path.basename(file); let hash;
-  try { hash = await sha256File(file); } catch (e) { return { verdict: 'unknown', file: name, msg: 'Could not read that file: ' + String(e.message || e).slice(0, 100) }; }
-  const out = (verdict, msg, extra) => Object.assign({ verdict, file: name, sha: hash, msg }, extra || {});
-  let rels;
-  try {
-    const r = await (await appSession()).fetch(UPD_API + '/repos/' + UPDATE_REPO + '/releases?per_page=100', { credentials: 'omit', headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(20000) });
-    if (!r.ok) throw new Error('GitHub answered HTTP ' + r.status);
-    rels = (await r.json()).filter(x => x && !x.draft && typeof x.tag_name === 'string' && /^browser(-drm)?-v\d+\.\d+\.\d+$/.test(x.tag_name) && Array.isArray(x.assets));
-  } catch (e) { return out('unknown', 'Could not reach GitHub to compare (' + String(e.message || e).slice(0, 100) + '). The fingerprint is shown so you can compare it yourself.'); }
-  const sumsOf = rel => rel.assets.find(a => /^SHA256SUMS(-windows|-drm)?\.txt$/.test(a.name) && typeof a.browser_download_url === 'string' && a.browser_download_url.startsWith(UPD_DL));
-  const listed = async (rel, assetName) => { const s = sumsOf(rel); if (!s) return null; try { const t = await (await (await appSession()).fetch(s.browser_download_url, { credentials: 'omit', signal: AbortSignal.timeout(15000) })).text(); return t.split(/\r?\n/).some(l => { const m = l.trim().match(/^([0-9a-f]{64})\s+\*?(.+)$/i); return m && m[1].toLowerCase() === hash && m[2] === assetName; }); } catch (e) { return null; } };
-  const tagsNewestFirst = rels.slice().sort((a, b) => newer(b.tag_name.replace(/^browser(-drm)?-v/, ''), a.tag_name.replace(/^browser(-drm)?-v/, '')) ? 1 : -1);
-  for (const rel of tagsNewestFirst) for (const a of rel.assets) if (typeof a.digest === 'string' && a.digest.toLowerCase() === 'sha256:' + hash) {
-    const ver = rel.tag_name.replace(/^browser(-drm)?-v/, ''), ed = /^browser-drm-/.test(rel.tag_name) ? 'Silos with DRM Enabled' : 'Silos Browser', conf = await listed(rel, a.name);
-    return out('match', 'Matches the official ' + ed + ' ' + ver + ' file ' + a.name + ' on GitHub' + (conf === true ? ', and the checksum file published with that release lists the same fingerprint.' : conf === false ? '. GitHub records this fingerprint, but the release checksum file does not list it for this file, so treat it with care.' : '. (The release checksum file could not be read, so only GitHub\u2019s own record was compared.)'), { release: rel.tag_name, asset: a.name, confirmed: conf });
-  }
-  for (const rel of tagsNewestFirst.filter(r => !r.assets.some(a => typeof a.digest === 'string')).slice(0, 8)) for (const a of rel.assets) if (a.name === name && await listed(rel, a.name) === true) return out('match', 'Matches the official file ' + a.name + ' in release ' + rel.tag_name + ' (checksum file).', { release: rel.tag_name, asset: a.name, confirmed: true });
-  const same = tagsNewestFirst.find(rel => rel.assets.some(a => a.name === name));
-  if (same) { const a = same.assets.find(x => x.name === name); return out('nomatch', 'This file is named ' + name + ', but its fingerprint does NOT match the official file of that name in release ' + same.tag_name + (a.digest ? ' (GitHub lists ' + String(a.digest).replace(/^sha256:/, '') + ')' : '') + '. It may be damaged, an older or newer build, or tampered with. Do not run it; download it again from nesiam.com.', { release: same.tag_name }); }
-  return out('nomatch', 'No official Silos release on GitHub contains a file with this fingerprint. If you expected a Silos download, do not run it and download it again from nesiam.com.');
+  return verifyAgainstGitHub(pick.filePaths[0]);
 });
+/* Downloads list, like a browser's download panel: click the name to open the file, the folder button shows it, Verify compares its SHA-256 with the official one on GitHub.
+   The file is always looked up by the download's id, never by a path sent from the page. */
+const dlFile = id => { const d = downloads.find(x => x.id === id); return d && d.state === 'completed' && d.path && fs.existsSync(d.path) ? d : null; };
+if (TEST) handle('test:fakedl', p => { const rec = { id: ++dlSeq, name: path.basename(String(p)), kind: 'file', state: 'completed', received: 1, total: 100, path: String(p), error: '' }; downloads.unshift(rec); pushState(); toUi('open-panel', 'downloads'); });   // tests only
+handle('download:open', id => {
+  const d = dlFile(id); if (!d) return { ok: false, msg: 'The file is not there any more.' };
+  if (policy.dangerousFile(path.basename(d.path)) && dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Cancel', 'Open anyway'], defaultId: 0, cancelId: 0, title: 'File can run code', message: path.basename(d.path) + ' can run code on your computer.', detail: 'Only open it if you trust where it came from. "Verify" compares it with the official file on GitHub for Silos downloads.' }) === 0) return { ok: false, msg: '' };
+  return shell.openPath(d.path).then(err => err ? { ok: false, msg: 'Could not open it: ' + err } : { ok: true, msg: '' });
+});
+handle('download:verify', async id => { const d = dlFile(id); if (!d) return { verdict: 'unknown', file: '', msg: 'The file is not there any more.' }; return verifyAgainstGitHub(d.path); });
 /* Zoom slider: a small popup window (the page view is layered above the toolbar, so an HTML dropdown would be hidden behind it). */
 let zoomWin = null;
 const ZOOM_MIN = -5, ZOOM_MAX = 5;
