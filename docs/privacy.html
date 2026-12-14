@@ -18,7 +18,7 @@
 </header>
 <div class="band"><div>
   <h2>Privacy policy and terms</h2>
-  <p>My Connections and My Silos Browser, by Nesiam.com. Last updated 14 December 2026.</p>
+  <p>All Nesiam.com apps: My Connections, My Security, My Network, My Disk, My Active Directory Traffic, My DHCP and My Silos Browser. Last updated 14 December 2026.</p>
 </div></div>
 <main>
 <p class="intro">My Connections shows which programs on your PC are connected to the internet. Everything it learns stays on your PC. We have no servers, no accounts, no advertising and no tracking, and we collect nothing about you.</p>
@@ -51,6 +51,21 @@
 <section>
 <h3>Children, sharing and selling data</h3>
 <p>We do not collect data, so we cannot share or sell it.</p>
+</section>
+
+<section id="all-apps">
+<h3>All apps at a glance</h3>
+<p>Every app runs on your PC and shows its results to you there. None of them sends your results, files or browsing to Nesiam.com. Here is what each one reads, and the few things it fetches from the internet.</p>
+<ul>
+<li><b>My Connections</b> reads your PC's network connections and the programs behind them. It asks GitHub for the published fingerprint of its own version only when you hover over its name. Details are above.</li>
+<li><b>My Security</b> checks your PC's settings, open ports, patches and signs of malware. To do that it may download public security lists (Microsoft security updates, the US CISA list of known exploited vulnerabilities, the NIST vulnerability database and a list of malicious browser extensions). Its "outside" test finds your public IP address with ipify and asks Shodan (internetdb.shodan.io) what it has recorded for that address, so those two services see your public address.</li>
+<li><b>My Network</b> shows the devices around you and the traffic between them. It downloads public lists of known bad addresses (Feodo Tracker and Spamhaus DROP) and the public list of network card makers (from Wireshark), and compares them on your PC. It links to Npcap, a separate packet-capture tool you can choose to install.</li>
+<li><b>My Disk</b> reads your drives and their health, and can resize, check or repair them when you ask. It makes no internet requests of its own. Its page in your browser loads its text font from Google Fonts, so Google may see that request.</li>
+<li><b>My Active Directory Traffic</b> reads your PC's calls to domain controllers and DNS from Windows logs. It makes no internet requests of its own.</li>
+<li><b>My DHCP</b> shows DHCP servers and messages on your network, and can renew this PC's address when you ask. It makes no internet requests of its own.</li>
+<li><b>My Silos Browser</b> is a web browser. See its terms below.</li>
+</ul>
+<p>Things the apps change on your PC (a firewall rule, stopping a program, resizing a drive, renewing an address) happen only when you press the button for it.</p>
 </section>
 
 <section id="silos-browser">
