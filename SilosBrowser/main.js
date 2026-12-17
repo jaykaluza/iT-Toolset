@@ -681,6 +681,9 @@ app.on('login', (e, wc, req, auth, cb) => {
 /* ---------- tabs ---------- */
 function containerInfo(name) { if (name === 'iso') return { label: 'Isolated', color: COLORS[0] }; const c = store.data.containers.find(x => x.name === name); return { label: name, color: c ? c.color : COLORS[1] }; }
 
+/* does the page show a menu of its own after a right-click (Outlook does)? Watch for a new floating box, then look for a menu element. */
+const OWN_WATCH_JS = '(()=>{window.__siloOwn=0;const big=n=>{if(n.nodeType!==1)return false;const r=n.getBoundingClientRect();if(r.width<60||r.height<40)return false;const p=getComputedStyle(n).position;return p==="fixed"||p==="absolute"||/menu/i.test(n.getAttribute("role")||"")||/menu|popover|flyout/i.test(String(n.className))};const o=new MutationObserver(m=>{for(const x of m)for(const n of x.addedNodes)if(big(n)||(n.querySelector&&[...n.querySelectorAll("[role=menu],[class*=enuPopover],[class*=ontextualMenu]")].some(big)))window.__siloOwn++});o.observe(document.documentElement,{childList:true,subtree:true,attributes:false});setTimeout(()=>o.disconnect(),2000)})()';
+const OWN_CHECK_JS = '(()=>{if(window.__siloOwn>0)return true;const v=e=>e.offsetWidth>20&&e.offsetHeight>20&&getComputedStyle(e).visibility!=="hidden";for(const e of document.querySelectorAll("[role=menu],[class*=enuPopover],[class*=ontextualMenu],[class*=ontextMenu],[class*=ontextmenu]"))if(v(e))return true;return false})()';
 let fallbackMenu = null, popupMenu = null;   // kept so the menu and its click handlers cannot be cleaned up while it is open
 async function scanVisible(tab, quiet) {
   try { const f = await scanAsync(await tab.wc.capturePage(), 'what is on this page'); if (!f.length) toUi('toast', 'No QR code found on the visible part of the page.'); else toUi('open-panel', 'threat'); return f.length; }
@@ -737,10 +740,10 @@ function wireTab(tab) {
       const t0 = Date.now(); if ((global.__rmbLog = (global.__rmbLog || 0) + 1) <= 12) startupLog('right-click seen on ' + (tab.isPdf ? 'a PDF tab' : 'a page'));
       const force = (mouse.modifiers || []).includes('shift') || !!tab.shiftDown;   // Shift + right-click always gets ours
       /* watch the page for a menu of its own (Outlook shows one): a new floating box, or a menu element, within the next moments */
-      if (!force && !wc.isDestroyed()) wc.executeJavaScript('(()=>{window.__siloOwn=0;const big=n=>{if(n.nodeType!==1)return false;const r=n.getBoundingClientRect();if(r.width<60||r.height<40)return false;const p=getComputedStyle(n).position;return p==="fixed"||p==="absolute"||/menu/i.test(n.getAttribute("role")||"")||/menu|popover|flyout/i.test(String(n.className))};const o=new MutationObserver(m=>{for(const x of m)for(const n of x.addedNodes)if(big(n)||(n.querySelector&&[...n.querySelectorAll("[role=menu],[class*=enuPopover],[class*=ontextualMenu]")].some(big)))window.__siloOwn++});o.observe(document.documentElement,{childList:true,subtree:true,attributes:false});setTimeout(()=>o.disconnect(),2000)})()').catch(() => {});
+      if (!force && !wc.isDestroyed()) wc.executeJavaScript(OWN_WATCH_JS).catch(() => {});
       setTimeout(async () => {
         if ((tab.ctxSeen || 0) >= t0 || wc.isDestroyed() || !win) return;
-        let own = false; if (!force) { try { own = await wc.executeJavaScript('(()=>{if(window.__siloOwn>0)return true;const v=e=>e.offsetWidth>20&&e.offsetHeight>20&&getComputedStyle(e).visibility!=="hidden";for(const e of document.querySelectorAll("[role=menu],[class*=enuPopover],[class*=ontextualMenu],[class*=ontextMenu],[class*=ontextmenu]"))if(v(e))return true;return false})()'); } catch (er) { /* a frame or a blocked page: assume none */ } }
+        let own = false; if (!force) { try { own = await wc.executeJavaScript(OWN_CHECK_JS); } catch (er) { /* a frame or a blocked page: assume none */ } }
         if (!own) showFallbackMenu(tab);
       }, 500); } });
   wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown') tab.lastInput = Date.now(); if (insp.on && mouse.type === 'mouseDown' && (mouse.button === 'left' || mouse.button === 'middle')) inspectAction(tab, { x: mouse.x, y: mouse.y }); });
@@ -774,18 +777,27 @@ function wireTab(tab) {
   /* A window the page opened for itself after your click (Outlook's message window): same silo, a menu of its own, and links in it open as tabs of the same container. */
   wc.on('did-create-window', child => {
     const cw = child.webContents; let childInput = 0; child.setMenu(null);
-    cw.on('before-mouse-event', (e, m) => { if (m.type === 'mouseDown') childInput = Date.now(); });
+    let childCtx = 0;
+    cw.on('before-mouse-event', (e, m) => {
+      if (m.type === 'mouseDown') childInput = Date.now();
+      if (m.type === 'mouseDown' && m.button === 'right') {   // the message window may swallow the right-click, as Outlook's main window does: then show a menu of our own
+        const t0 = Date.now(), force = !!tab.shiftDown;
+        if (!force) cw.executeJavaScript(OWN_WATCH_JS).catch(() => {});
+        setTimeout(async () => { if (childCtx >= t0 || cw.isDestroyed()) return; let own = false; if (!force) { try { own = await cw.executeJavaScript(OWN_CHECK_JS); } catch (er) { /* none */ } } if (!own) showPopupMenu({}); }, 500);
+      }
+    });
     cw.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url) && Date.now() - childInput < 2500) createTab({ url, container: tab.container, proxied: tab.proxied }); return { action: 'deny' }; });
     cw.on('will-navigate', (e, url) => { try { if (!/^https?:/i.test(cw.getURL())) return;   // the first step out of the blank window is the page's own doing
       if (policy.registrable(policy.hostOf(url)) !== policy.registrable(policy.hostOf(cw.getURL())) && !(m365.isM365Host(policy.hostOf(url)) && m365.isM365Host(policy.hostOf(cw.getURL())))) { e.preventDefault(); if (/^https?:/i.test(url) && Date.now() - childInput < 2500) createTab({ url, container: tab.container, proxied: tab.proxied }); } } catch (er) { e.preventDefault(); } });
-    cw.on('context-menu', (e, p) => {
+    const showPopupMenu = p => {
       const items = [];
       if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Open link in a new tab', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied }) }, { label: 'Open link in a new silo tab', click: () => createTab({ url: p.linkURL, container: 'iso', proxied: tab.proxied }) }, { label: 'Copy link address', click: () => clipboard.writeText(p.linkURL) }, { label: 'Check this link\u2019s safety', click: () => { const lr = analyzeText(p.linkURL, 'link you right-clicked'); autoFollow(lr); toUi('hold-result', { ids: [lr.id], text: p.linkURL }); } }, { type: 'separator' });
       if (p.mediaType === 'image' && p.srcURL) items.push({ label: 'Analyze image / read QR code', click: async () => { try { const ir = imageReport(await fetchImageBuf(tab, p.srcURL), 'image in the message window'); toUi('hold-result', { ids: [ir.id], text: '' }); } catch (er) { toUi('toast', 'Could not read that image: ' + er.message); } } }, { type: 'separator' });
-      if (p.isEditable) items.push({ role: 'cut' }, { role: 'copy' }, { role: 'paste' }); else if (p.selectionText) items.push({ role: 'copy' });
+      if (p.isEditable) items.push({ role: 'cut' }, { role: 'copy' }, { role: 'paste' }); else if (p.selectionText !== undefined ? p.selectionText : true) items.push({ role: 'copy' });
       items.push({ role: 'selectAll' }, { type: 'separator' }, { label: 'Scan this window for QR codes', click: () => scanVisible({ wc: cw }) }, { label: 'Print\u2026', click: () => { try { cw.print(); } catch (er) { /* closed */ } } }, { label: 'Reload', click: () => cw.reload() });
       popupMenu = Menu.buildFromTemplate(items); popupMenu.popup({ window: child, callback: () => { try { if (!cw.isDestroyed()) cw.focus(); } catch (er) { /* closed */ } } });
-    });
+    };
+    cw.on('context-menu', (e, p) => { childCtx = Date.now(); showPopupMenu(p); });
   });
   wc.on('context-menu', (e, p) => {
     tab.ctxSeen = Date.now(); if ((global.__ctxLog = (global.__ctxLog || 0) + 1) <= 12) startupLog('context-menu event: ' + (p.mediaType || 'none') + (p.frameURL ? ' frame ' + String(p.frameURL).slice(0, 80) : '') + (tab.isPdf ? ' [pdf tab]' : ''));

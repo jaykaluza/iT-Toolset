@@ -4,7 +4,7 @@ const { _electron: electron } = require('playwright'); const http = require('htt
     if (q.url === '/list') { r.setHeader('set-cookie','sid=abc; Path=/'); r.end('<title>Inbox</title><body><div id="m" style="padding:40px">Mail row</div><script>' +
       'm.ondblclick=()=>{ const w=window.open("","_blank"); w.location="/mail/1"; };' +                       // blank popup, then navigate (Outlook style)
       'window.slow=()=>setTimeout(()=>window.open("/mail/2","_blank"),4000);</script></body>'); }
-    else if (q.url.startsWith('/mail/')) r.end('<title>Message</title><script>document.title="cookie="+document.cookie</script>message body');
+    else if (q.url.startsWith('/mail/')) r.end('<title>Message</title><script>document.addEventListener("contextmenu",e=>e.preventDefault(),true);document.title="cookie="+document.cookie</script>message body');
     else r.end('ok'); });
   await new Promise(r => srv.listen(0, '127.0.0.1', r)); const base = 'http://127.0.0.1:' + srv.address().port;
   const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'ud-'));
@@ -23,6 +23,9 @@ const { _electron: electron } = require('playwright'); const http = require('htt
   // the popup window has a right-click menu of its own
   const menu = await app.evaluate((el) => { let got = null; const orig = el.Menu.prototype.popup; el.Menu.prototype.popup = function () { got = this.items.map(i => i.label || i.role || '-'); }; const w = el.BrowserWindow.getAllWindows().find(x => /\/mail\//.test(x.webContents.getURL())); w.webContents.emit('context-menu', {}, { linkURL: 'https://example.org/x', mediaType: 'none', selectionText: 'abc', isEditable: false }); el.Menu.prototype.popup = orig; return got; });
   chk('the message window has a right-click menu (link, copy, select all, scan)', !!menu && menu.includes('Open link in a new tab') && menu.includes('Copy link address') && menu.some(x => /^copy$/i.test(x)) && menu.some(x => /^select ?all$/i.test(x)) && menu.includes('Scan this window for QR codes'), JSON.stringify(menu));
+  // a message window that swallows the right-click still gets a menu (like the main window)
+  const fb = await app.evaluate(async (el) => { let got = null; el.Menu.prototype.popup = function () { got = this.items.map(i => i.label || i.role || '-'); }; const w = el.BrowserWindow.getAllWindows().find(x => /\/mail\//.test(x.webContents.getURL())); w.webContents.sendInputEvent({ type: 'mouseDown', x: 60, y: 60, button: 'right', clickCount: 1 }); w.webContents.sendInputEvent({ type: 'mouseUp', x: 60, y: 60, button: 'right', clickCount: 1 }); await new Promise(r => setTimeout(r, 1300)); return got; });
+  chk('a message window that blocks right-click still gets a menu (scan, copy, select all)', !!fb && fb.includes('Scan this window for QR codes') && fb.some(x => /select ?all/i.test(x)), JSON.stringify(fb));
   // slow popup (async work before window.open) from the same site
   await app.evaluate(() => { const t = [...global.__silo.tabs.values()][0]; t.wc.sendInputEvent({ type: 'mouseDown', x: 60, y: 60, button: 'left', clickCount: 1 }); t.wc.executeJavaScript('window.slow()'); }); await wait(6500);
   s = await seen(); chk('same-site popup a few seconds after a click is allowed', [...s.tabs, ...s.wins].some(u => /\/mail\/2/.test(u)), JSON.stringify(s));
