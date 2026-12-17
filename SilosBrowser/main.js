@@ -2,7 +2,7 @@
 const path = require('path');
 const fs = require('fs');
 const { spawn, spawnSync } = require('child_process');
-const { clipboard, app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, safeStorage, nativeImage, net, nativeTheme, screen } = require('electron');
+const { clipboard, app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, safeStorage, nativeImage, net, nativeTheme, screen, utilityProcess } = require('electron');
 const policy = require('./src/policy');
 const media = require('./src/media');
 const report = require('./src/report');
@@ -305,6 +305,28 @@ async function emailEnrich(r) {
     } catch (e) { em.rdap = { error: 'Could not look up the registration record (' + String(e.message || e).slice(0, 60) + ').' }; }
   };
   try { await Promise.all([doMx(), doRdap()]); } finally { em.busy = false; r.verdict = emailc.worst(r.assess ? r.assess.verdict : 'ok', r.notes); }
+}
+/* Reading QR codes off a screen capture happens in a helper process: on a dense page it can take many seconds, and doing that here froze the whole browser. A scan that takes too long is cut off. */
+let qrProc = null, qrSeq = 0; const qrWait = new Map();
+function qrChild() {
+  if (qrProc) return qrProc;
+  qrProc = utilityProcess.fork(path.join(__dirname, 'src', 'qrworker.js'), [], { serviceName: 'QR reader' });
+  qrProc.on('message', m => { const f = qrWait.get(m && m.id); if (f) { qrWait.delete(m.id); f(m.hits || []); } });
+  qrProc.on('exit', () => { qrProc = null; for (const f of qrWait.values()) f([]); qrWait.clear(); });
+  return qrProc;
+}
+function scanAsync(img, source, maxMs) {
+  return new Promise(resolve => {
+    let im = img; const sz0 = img.getSize(); if (!sz0.width || !sz0.height) return resolve([]);
+    if (sz0.width > 1600) im = img.resize({ width: 1600, quality: 'good' });   // a QR code on screen is large; this keeps the work small
+    const s = im.getSize(), bm = im.toBitmap(), rgba = new Uint8Array(bm.length);
+    for (let i = 0; i < bm.length; i += 4) { rgba[i] = bm[i + 2]; rgba[i + 1] = bm[i + 1]; rgba[i + 2] = bm[i]; rgba[i + 3] = 255; }
+    const id = ++qrSeq; let done = false;
+    const fin = hits => { if (done) return; done = true; clearTimeout(timer); resolve((hits || []).map(h => analyzeText(h.text, source, { box: h.box }))); };
+    const timer = setTimeout(() => { qrWait.delete(id); if (done) return; try { qrProc && qrProc.kill(); } catch (e) { /* gone */ } qrProc = null; toUi('toast', 'Reading the page took too long, so it was stopped.'); fin([]); }, maxMs || 15000);
+    qrWait.set(id, fin);
+    try { qrChild().postMessage({ id, rgba, w: s.width, h: s.height }); } catch (e) { qrWait.delete(id); fin([]); }
+  });
 }
 function scanImageObject(img, source) {
   const sz = img.getSize(); if (!sz.width || !sz.height) return [];
@@ -659,9 +681,9 @@ app.on('login', (e, wc, req, auth, cb) => {
 /* ---------- tabs ---------- */
 function containerInfo(name) { if (name === 'iso') return { label: 'Isolated', color: COLORS[0] }; const c = store.data.containers.find(x => x.name === name); return { label: name, color: c ? c.color : COLORS[1] }; }
 
-let fallbackMenu = null;   // kept so the menu and its click handlers cannot be cleaned up while it is open
+let fallbackMenu = null, popupMenu = null;   // kept so the menu and its click handlers cannot be cleaned up while it is open
 async function scanVisible(tab, quiet) {
-  try { const f = scanImageObject(await tab.wc.capturePage(), 'what is on this page'); if (!f.length) toUi('toast', 'No QR code found on the visible part of the page.'); else toUi('open-panel', 'threat'); return f.length; }
+  try { const f = await scanAsync(await tab.wc.capturePage(), 'what is on this page'); if (!f.length) toUi('toast', 'No QR code found on the visible part of the page.'); else toUi('open-panel', 'threat'); return f.length; }
   catch (er) { startupLog('scan failed: ' + (er && er.message)); toUi('toast', 'Could not scan this page.'); return 0; }
 }
 function showFallbackMenu(tab) {
@@ -711,23 +733,16 @@ function wireTab(tab) {
   wc.on('did-navigate', () => { tab.threat = null; tab.threatShown = ''; setTimeout(() => checkTab(tab, false), 0); });
   wc.on('did-navigate-in-page', (e, u, isMain) => { if (isMain) setTimeout(() => checkTab(tab, true), 600); });
   /* some pages (Outlook, Gmail) swallow the right-click so no menu appears at all: if none came, show a small one of our own */
-  wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown' && mouse.button === 'right') { const t0 = Date.now(); if ((global.__rmbLog = (global.__rmbLog || 0) + 1) <= 12) startupLog('right-click seen on ' + (tab.isPdf ? 'a PDF tab' : 'a page')); setTimeout(() => { if ((tab.ctxSeen || 0) < t0 && !wc.isDestroyed() && win) showFallbackMenu(tab); }, 250); } });
-  wc.on('before-mouse-event', (e, mouse) => {
-    if (mouse.type === 'mouseDown') tab.holdFired = false;   // a new press always starts clean, so a lost release can never swallow a later click
-    if (S().holdScan === false) return;
-    if (mouse.type === 'mouseDown' && mouse.button === 'left' && /^https?:/i.test(tab.url || '')) {
-      clearTimeout(tab.holdTimer); const x0 = mouse.x, y0 = mouse.y; tab.holdAt = { x: x0, y: y0 };
-      tab.holdTimer = setTimeout(async () => { tab.holdTimer = null; if (Date.now() - (tab.guardHoldAt || 0) < 2500) return; /* the page's own hold check (a link, picture or address) already handled this press */ tab.holdFired = true; tab.holdFiredAt = Date.now(); if (wc.isDestroyed()) return; try { toUi('toast', 'Scanning\u2026');
-        const found = scanImageObject(await wc.capturePage(), 'what is on this page'); let link = '';
-        try { link = await wc.executeJavaScript('(()=>{const e=document.elementFromPoint(' + (x0 | 0) + ',' + (y0 | 0) + ');const a=e&&e.closest&&e.closest("a[href]");return a?a.href:""})()'); } catch (er) { /* inside a frame: no link */ }
-        const lr = /^https?:/i.test(link || '') ? analyzeText(link, 'link you held down') : null;
-        if (found.length || lr) toUi('open-panel', 'threat'); else toUi('toast', 'Nothing found: no QR code on screen and no link under the pointer.');
-      } catch (er) { toUi('toast', 'Could not scan this page.'); } }, 900);
-    } else if (mouse.type === 'mouseUp') { clearTimeout(tab.holdTimer); tab.holdTimer = null; if (tab.holdFired && mouse.button === 'left' && Date.now() - (tab.holdFiredAt || 0) < 20000) e.preventDefault(); tab.holdFired = false; }   // the release after a hold must not click the link
-    else if (mouse.type === 'mouseMove' && tab.holdTimer && tab.holdAt && (Math.abs(mouse.x - tab.holdAt.x) > 8 || Math.abs(mouse.y - tab.holdAt.y) > 8)) { clearTimeout(tab.holdTimer); tab.holdTimer = null; }
-  });
+  wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown' && mouse.button === 'right') { const t0 = Date.now(); if ((global.__rmbLog = (global.__rmbLog || 0) + 1) <= 12) startupLog('right-click seen on ' + (tab.isPdf ? 'a PDF tab' : 'a page')); const force = (mouse.modifiers || []).includes('shift') || !!tab.shiftDown;   // Shift + right-click always gets ours
+      setTimeout(async () => {
+        if ((tab.ctxSeen || 0) >= t0 || wc.isDestroyed() || !win) return;
+        /* the page may show a menu of its own (Outlook does): then ours would be a second menu on top of it */
+        let own = false; if (!force) { try { own = await wc.executeJavaScript('(()=>{const v=e=>e.offsetWidth>20&&e.offsetHeight>20&&getComputedStyle(e).visibility!=="hidden";for(const e of document.querySelectorAll("[role=menu],.ms-ContextualMenu,[class*=ontextMenu],[class*=ontextmenu]"))if(v(e))return true;return false})()'); } catch (er) { /* a frame or a blocked page: assume none */ } }
+        if (!own) showFallbackMenu(tab);
+      }, 250); } });
   wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown') tab.lastInput = Date.now(); if (insp.on && mouse.type === 'mouseDown' && (mouse.button === 'left' || mouse.button === 'middle')) inspectAction(tab, { x: mouse.x, y: mouse.y }); });
   wc.on('before-input-event', (e, input) => {
+    if (input.key === 'Shift') tab.shiftDown = input.type === 'keyDown';
     if (input.type === 'keyDown') tab.lastInput = Date.now();
     if (insp.on && input.type === 'keyDown' && input.key === 'Enter') inspectAction(tab, null); if (input.type === 'keyDown' && input.key === 'Escape' && win && win.isFullScreen() && !htmlFs) win.setFullScreen(false); });
   wc.on('did-fail-load', (e, code, desc, url, isMain) => {
@@ -753,7 +768,22 @@ function wireTab(tab) {
     if (!byUser || strict) { noteGuard(tab, strict ? 'popup-restricted' : 'popup', url, { url, canOpen: true }); toUi('toast', 'A page tried to open a new tab by itself. Blocked. See Containers & guard.'); return { action: 'deny' }; }
     createTab({ url, container: tab.container, proxied: tab.proxied }); return { action: 'deny' };
   });
-  wc.on('did-create-window', child => { child.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); child.setMenu(null); });
+  /* A window the page opened for itself after your click (Outlook's message window): same silo, a menu of its own, and links in it open as tabs of the same container. */
+  wc.on('did-create-window', child => {
+    const cw = child.webContents; let childInput = 0; child.setMenu(null);
+    cw.on('before-mouse-event', (e, m) => { if (m.type === 'mouseDown') childInput = Date.now(); });
+    cw.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url) && Date.now() - childInput < 2500) createTab({ url, container: tab.container, proxied: tab.proxied }); return { action: 'deny' }; });
+    cw.on('will-navigate', (e, url) => { try { if (!/^https?:/i.test(cw.getURL())) return;   // the first step out of the blank window is the page's own doing
+      if (policy.registrable(policy.hostOf(url)) !== policy.registrable(policy.hostOf(cw.getURL())) && !(m365.isM365Host(policy.hostOf(url)) && m365.isM365Host(policy.hostOf(cw.getURL())))) { e.preventDefault(); if (/^https?:/i.test(url) && Date.now() - childInput < 2500) createTab({ url, container: tab.container, proxied: tab.proxied }); } } catch (er) { e.preventDefault(); } });
+    cw.on('context-menu', (e, p) => {
+      const items = [];
+      if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Open link in a new tab', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied }) }, { label: 'Open link in a new silo tab', click: () => createTab({ url: p.linkURL, container: 'iso', proxied: tab.proxied }) }, { label: 'Copy link address', click: () => clipboard.writeText(p.linkURL) }, { label: 'Check this link\u2019s safety', click: () => { const lr = analyzeText(p.linkURL, 'link you right-clicked'); autoFollow(lr); toUi('hold-result', { ids: [lr.id], text: p.linkURL }); } }, { type: 'separator' });
+      if (p.mediaType === 'image' && p.srcURL) items.push({ label: 'Analyze image / read QR code', click: async () => { try { const ir = imageReport(await fetchImageBuf(tab, p.srcURL), 'image in the message window'); toUi('hold-result', { ids: [ir.id], text: '' }); } catch (er) { toUi('toast', 'Could not read that image: ' + er.message); } } }, { type: 'separator' });
+      if (p.isEditable) items.push({ role: 'cut' }, { role: 'copy' }, { role: 'paste' }); else if (p.selectionText) items.push({ role: 'copy' });
+      items.push({ role: 'selectAll' }, { type: 'separator' }, { label: 'Scan this window for QR codes', click: () => scanVisible({ wc: cw }) }, { label: 'Print\u2026', click: () => { try { cw.print(); } catch (er) { /* closed */ } } }, { label: 'Reload', click: () => cw.reload() });
+      popupMenu = Menu.buildFromTemplate(items); popupMenu.popup({ window: child, callback: () => { try { if (!cw.isDestroyed()) cw.focus(); } catch (er) { /* closed */ } } });
+    });
+  });
   wc.on('context-menu', (e, p) => {
     tab.ctxSeen = Date.now(); if ((global.__ctxLog = (global.__ctxLog || 0) + 1) <= 12) startupLog('context-menu event: ' + (p.mediaType || 'none') + (p.frameURL ? ' frame ' + String(p.frameURL).slice(0, 80) : '') + (tab.isPdf ? ' [pdf tab]' : ''));
     const items = [];
@@ -775,6 +805,7 @@ function wireTab(tab) {
     if (p.selectionText) items.push({ role: 'copy' });
     if (p.isEditable) items.push({ role: 'paste' });
     const zl = wc.getZoomLevel(), zp = Math.round(Math.pow(1.2, zl) * 100);
+    items.push({ label: 'Scan this page for QR codes', click: () => scanVisible(tab) }, { label: 'Check this page\u2019s safety', click: () => toUi('open-panel', 'threat') }, { type: 'separator' });
     items.push({ label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }, { type: 'separator' },
       { label: 'Zoom in', click: () => wc.setZoomLevel(Math.min(5, wc.getZoomLevel() + .5)) }, { label: 'Zoom out', click: () => wc.setZoomLevel(Math.max(-5, wc.getZoomLevel() - .5)) }, { label: 'Reset zoom (' + zp + '%)', enabled: zl !== 0, click: () => wc.setZoomLevel(0) },
       { type: 'separator' }, { label: 'Print\u2026', click: () => printPage(tab) }, { label: 'Save page as PDF\u2026', click: () => savePagePdf(tab) }, { label: 'Screenshot', submenu: screenshotMenuTemplate(() => tab) }, { label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
@@ -1712,7 +1743,7 @@ handle('bookmark:remove', url => { store.data.bookmarks = store.data.bookmarks.f
 handle('settings:set', patch => {
   const s = S(); const p = patch || {};
   if (['all', 'third-party', 'none'].includes(p.cookieMode)) s.cookieMode = p.cookieMode;
-  for (const k of ['keepHistory', 'httpsOnly', 'blockTrackers', 'warnRiskyLinks', 'threatCheck', 'threatFeeds', 'hideAds', 'holdScan', 'protectM365', 'protectGoogle', 'speedDialVisited', 'updateNotify', 'freezeBackground']) if (typeof p[k] === 'boolean') s[k] = p[k];
+  for (const k of ['keepHistory', 'httpsOnly', 'blockTrackers', 'warnRiskyLinks', 'threatCheck', 'threatFeeds', 'hideAds', 'protectM365', 'protectGoogle', 'speedDialVisited', 'updateNotify', 'freezeBackground']) if (typeof p[k] === 'boolean') s[k] = p[k];
   if (p.freezeBackground === false) for (const t of tabs.values()) thaw(t);
   if (policy.SEARCH[p.searchEngine]) s.searchEngine = p.searchEngine;
   if ([7, 30, 90, 365].includes(p.historyDays)) { s.historyDays = p.historyDays; if (hist) hist.prune(s.historyDays); }
@@ -1761,7 +1792,7 @@ handle('frames:blockAll', rule => { const t = tabs.get(activeId); if (!t || !t.t
 handle('threat:trust', host => { host = String(host || '').toLowerCase(); if (!/^[a-z0-9.-]+$/.test(host)) { toUi('toast', 'There is no website address to trust on this page.'); return false; } const s = S(); s.trustedSites = [...new Set([...(s.trustedSites || []), host])].slice(-200); store.save && store.save(); const t = tabs.get(activeId); if (t && t.threat) t.threat.trusted = true; pushState(); return true; });
 handle('threat:leave', () => { const t = tabs.get(activeId); if (t) { t.threat = null; if (tabs.size > 1) closeTab(t.id); else { t.wc.loadURL('about:blank'); } } pushState(); });
 handle('threat:feeds:update', async () => { if (!feeds) return null; return feeds.update(fetchFeed); });
-handle('qr:page', async () => { const t = tabs.get(activeId); if (!t || t.wc.isDestroyed()) return []; const img = await t.wc.capturePage(); const f = scanImageObject(img, 'what is on this page'); if (!f.length) toUi('toast', 'No QR code found on the visible part of the page.'); return f.map(x => x.id); });
+handle('qr:page', async () => { const t = tabs.get(activeId); if (!t || t.wc.isDestroyed()) return []; const img = await t.wc.capturePage(); const f = await scanAsync(img, 'what is on this page'); if (!f.length) toUi('toast', 'No QR code found on the visible part of the page.'); return f.map(x => x.id); });
 handle('qr:clipboard', async () => { let buf = null; try { const items = await Promise.race([clipboard.read(), new Promise((_, rj) => setTimeout(() => rj(new Error('timeout')), 3000))]); for (const it of items || []) { const ty = (it.types || []).find(x => /^image\//.test(x)); if (ty) { buf = Buffer.from(await (await it.getType(ty)).arrayBuffer()); break; } } } catch (e) { /* none */ } if (!buf) { toUi('toast', 'There is no image on the clipboard.'); return null; } return imageReport(buf, 'clipboard image').id; });
 handle('qr:file', async () => { const r = await dialog.showOpenDialog(win, { title: 'Choose an image', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'] }] }); if (r.canceled || !r.filePaths[0]) return null; const st = fs.statSync(r.filePaths[0]); if (st.size > 25e6) { toUi('toast', 'That file is too large.'); return null; } return imageReport(fs.readFileSync(r.filePaths[0]), path.basename(r.filePaths[0])).id; });
 handle('inspect:set', on => { insp.setOn(!!on); pushState(); if (insp.on) for (const t of tabs.values()) inspectScan(t); return insp.on; });
@@ -2112,7 +2143,7 @@ app.whenReady().then(widevineGate).then(() => {
   if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (TEST) global.__silo = { openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });

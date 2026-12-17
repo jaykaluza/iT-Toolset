@@ -20,6 +20,9 @@ const { _electron: electron } = require('playwright'); const http = require('htt
   let s = await seen(); chk('double-click that opens a blank popup then navigates is NOT lost', [...s.tabs, ...s.wins].some(u => /\/mail\/1/.test(u)), JSON.stringify(s));
   const titles = await app.evaluate((el) => el.BrowserWindow.getAllWindows().map(w => w.webContents.getTitle()));
   chk('the popup window shares the tab\'s cookies (stays signed in)', titles.some(t => t === 'cookie=sid=abc'), JSON.stringify(titles));
+  // the popup window has a right-click menu of its own
+  const menu = await app.evaluate((el) => { let got = null; const orig = el.Menu.prototype.popup; el.Menu.prototype.popup = function () { got = this.items.map(i => i.label || i.role || '-'); }; const w = el.BrowserWindow.getAllWindows().find(x => /\/mail\//.test(x.webContents.getURL())); w.webContents.emit('context-menu', {}, { linkURL: 'https://example.org/x', mediaType: 'none', selectionText: 'abc', isEditable: false }); el.Menu.prototype.popup = orig; return got; });
+  chk('the message window has a right-click menu (link, copy, select all, scan)', !!menu && menu.includes('Open link in a new tab') && menu.includes('Copy link address') && menu.some(x => /^copy$/i.test(x)) && menu.some(x => /^select ?all$/i.test(x)) && menu.includes('Scan this window for QR codes'), JSON.stringify(menu));
   // slow popup (async work before window.open) from the same site
   await app.evaluate(() => { const t = [...global.__silo.tabs.values()][0]; t.wc.sendInputEvent({ type: 'mouseDown', x: 60, y: 60, button: 'left', clickCount: 1 }); t.wc.executeJavaScript('window.slow()'); }); await wait(6500);
   s = await seen(); chk('same-site popup a few seconds after a click is allowed', [...s.tabs, ...s.wins].some(u => /\/mail\/2/.test(u)), JSON.stringify(s));

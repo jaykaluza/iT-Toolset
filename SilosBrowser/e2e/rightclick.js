@@ -2,6 +2,7 @@ const { _electron: electron } = require('playwright'); const http = require('htt
 (async () => {
   const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html');
     if (q.url === '/swallow') r.end('<title>Mail</title><body style="margin:0"><div style="height:300px;background:#eee">swallows right-click</div><script>document.addEventListener("contextmenu",e=>e.preventDefault(),true)</script></body>');
+    else if (q.url === '/ownmenu') r.end('<title>Own</title><body style="margin:0"><div style="height:300px">custom menu page</div><script>document.addEventListener("contextmenu",e=>{e.preventDefault();const m=document.createElement("div");m.setAttribute("role","menu");m.style.cssText="position:fixed;left:100px;top:100px;width:120px;height:60px;background:#fff";m.textContent="my menu";document.body.appendChild(m)},true)</script></body>');
     else if (q.url === '/plain') r.end('<title>Plain</title><body style="margin:0"><div style="height:300px">plain page</div></body>');
     else r.end('ok'); });
   await new Promise(r => srv.listen(0, '127.0.0.1', r)); const base = 'http://127.0.0.1:' + srv.address().port;
@@ -18,6 +19,12 @@ const { _electron: electron } = require('playwright'); const http = require('htt
   await app.evaluate(() => { global.__menus.length = 0; });
   await inv('nav:go', await aid(), base + '/plain'); await wait(1500); await rclick(); await wait(900);
   m = await app.evaluate(() => global.__menus);
-  chk('a normal page shows exactly one menu (the usual one, no duplicate)', m.length === 1 && !m[0].includes('Scan this page for QR codes'), JSON.stringify(m));
+  chk('a normal page shows exactly one menu (the usual one, now with the scan choices)', m.length === 1 && m[0].includes('Scan this page for QR codes') && m[0].includes('Back'), JSON.stringify(m));
+  // a page that shows its own menu: ours must stay away; Shift + right-click still gets ours
+  await inv('nav:go', await aid(), base + '/ownmenu'); await wait(1500); await app.evaluate(() => { global.__menus.length = 0; }); await rclick(); await wait(900);
+  m = await app.evaluate(() => global.__menus); chk('a page with its own menu does not get a second one', m.length === 0, JSON.stringify(m));
+  await app.evaluate(() => { const t = [...global.__silo.tabs.values()][0]; t.wc.sendInputEvent({ type: 'keyDown', keyCode: 'Shift' }); t.wc.sendInputEvent({ type: 'mouseDown', x: 100, y: 100, button: 'right', clickCount: 1, modifiers: ['shift'] }); t.wc.sendInputEvent({ type: 'mouseUp', x: 100, y: 100, button: 'right', clickCount: 1, modifiers: ['shift'] }); }); await wait(900);
+  await app.evaluate(() => { const t = [...global.__silo.tabs.values()][0]; t.wc.sendInputEvent({ type: 'keyUp', keyCode: 'Shift' }); });
+  m = await app.evaluate(() => global.__menus); chk('Shift + right-click still shows ours', m.some(x => x.includes('Scan this page for QR codes')), JSON.stringify(m));
   await app.close(); srv.close(); process.exit(fails ? 1 : 0);
 })().catch(e => { console.error('ERR', e); process.exit(2); });
