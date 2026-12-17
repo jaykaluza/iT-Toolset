@@ -659,6 +659,17 @@ app.on('login', (e, wc, req, auth, cb) => {
 /* ---------- tabs ---------- */
 function containerInfo(name) { if (name === 'iso') return { label: 'Isolated', color: COLORS[0] }; const c = store.data.containers.find(x => x.name === name); return { label: name, color: c ? c.color : COLORS[1] }; }
 
+let fallbackMenu = null;   // kept so the menu and its click handlers cannot be cleaned up while it is open
+async function scanVisible(tab, quiet) {
+  try { const f = scanImageObject(await tab.wc.capturePage(), 'what is on this page'); if (!f.length) toUi('toast', 'No QR code found on the visible part of the page.'); else toUi('open-panel', 'threat'); return f.length; }
+  catch (er) { startupLog('scan failed: ' + (er && er.message)); toUi('toast', 'Could not scan this page.'); return 0; }
+}
+function showFallbackMenu(tab) {
+  const wc = tab.wc, open = () => { startupLog('safety panel from the right-click menu'); toUi('open-panel', 'threat'); };
+  fallbackMenu = Menu.buildFromTemplate([{ label: 'Scan this page for QR codes', click: () => { startupLog('scan from the right-click menu'); scanVisible(tab); } }, { label: 'Check this page\u2019s safety', click: open }, { type: 'separator' }, { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }]);
+  startupLog('right-click menu shown (the page blocked its own)');
+  fallbackMenu.popup({ window: win, callback: () => { try { if (!wc.isDestroyed()) wc.focus(); } catch (e) { /* gone */ } } });   // hand the keyboard and mouse back to the page afterwards
+}
 function createTab(opts) {
   opts = opts || {};
   const id = ++seq; const container = opts.container && (opts.container === 'iso' || store.data.containers.some(c => c.name === opts.container)) ? opts.container : 'iso';
@@ -700,8 +711,7 @@ function wireTab(tab) {
   wc.on('did-navigate', () => { tab.threat = null; tab.threatShown = ''; setTimeout(() => checkTab(tab, false), 0); });
   wc.on('did-navigate-in-page', (e, u, isMain) => { if (isMain) setTimeout(() => checkTab(tab, true), 600); });
   /* some pages (Outlook, Gmail) swallow the right-click so no menu appears at all: if none came, show a small one of our own */
-  wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown' && mouse.button === 'right') { const t0 = Date.now(); setTimeout(() => { if ((tab.ctxSeen || 0) < t0 && !wc.isDestroyed() && win) { const sc = async () => { try { const f = scanImageObject(await wc.capturePage(), 'what is on this page'); if (!f.length) toUi('toast', 'No QR code found on the visible part of the page.'); else toUi('open-panel', 'threat'); } catch (er) { toUi('toast', 'Could not scan this page.'); } }; Menu.buildFromTemplate([{ label: 'Scan this page for QR codes', click: sc }, { label: 'Check this page\u2019s safety', click: () => toUi('open-panel', 'threat') }, { type: 'separator' }, { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }]).popup({ window: win }); } }, 250); } });
-  /* press and hold the left button (about a second, without moving) to scan: the link under the pointer, and any QR code visible on screen */
+  wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown' && mouse.button === 'right') { const t0 = Date.now(); if ((global.__rmbLog = (global.__rmbLog || 0) + 1) <= 12) startupLog('right-click seen on ' + (tab.isPdf ? 'a PDF tab' : 'a page')); setTimeout(() => { if ((tab.ctxSeen || 0) < t0 && !wc.isDestroyed() && win) showFallbackMenu(tab); }, 250); } });
   wc.on('before-mouse-event', (e, mouse) => {
     if (S().holdScan === false) return;
     if (mouse.type === 'mouseDown' && mouse.button === 'left' && /^https?:/i.test(tab.url || '')) {
@@ -744,7 +754,7 @@ function wireTab(tab) {
   });
   wc.on('did-create-window', child => { child.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); child.setMenu(null); });
   wc.on('context-menu', (e, p) => {
-    tab.ctxSeen = Date.now();
+    tab.ctxSeen = Date.now(); if ((global.__ctxLog = (global.__ctxLog || 0) + 1) <= 12) startupLog('context-menu event: ' + (p.mediaType || 'none') + (p.frameURL ? ' frame ' + String(p.frameURL).slice(0, 80) : '') + (tab.isPdf ? ' [pdf tab]' : ''));
     const items = [];
     if (p.linkURL) items.push({ label: 'Open link in new silo tab', click: () => createTab({ url: p.linkURL, container: 'iso', proxied: tab.proxied }) }, { label: 'Open link in this container', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied }) }, { label: 'Copy link address', click: () => require('electron').clipboard.writeText(p.linkURL) }, { type: 'separator' });
     if (tab.container !== 'iso') { const lab = labelOf(tab.container);
@@ -2033,6 +2043,8 @@ function buildMenu() {
       { label: 'Print\u2026', accelerator: ctrl + '+P', click: () => printPage(act()) },
       { label: 'Save page as PDF\u2026', accelerator: ctrl + '+Shift+P', click: () => savePagePdf(act()) },
       { label: 'Screenshot', submenu: screenshotMenuTemplate(() => act(), true) },
+      { label: 'Scan this page for QR codes', accelerator: ctrl + '+Shift+Q', click: () => { const t = act(); if (t) scanVisible(t); } },
+      { label: 'Check this page\u2019s safety', accelerator: ctrl + '+Shift+Y', click: () => toUi('open-panel', 'threat') },
       { label: 'Downloads', accelerator: ctrl + '+J', click: () => toUi('open-panel', 'downloads') },
       { label: 'History', accelerator: ctrl + '+H', click: () => toUi('open-panel', 'history') },
       { label: 'What am I sending? (inspector)', accelerator: ctrl + '+Shift+E', click: () => toUi('open-panel', 'inspect') },
