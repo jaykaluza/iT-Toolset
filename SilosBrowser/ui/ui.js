@@ -287,11 +287,23 @@ function drawCheck(body, title) {
   body.append(sec('Check something else', h('div', { class: 'field' }, h('input', { type: 'text', id: 'chkin', placeholder: 'Paste a link or what a QR code says', value: chkIn, autocomplete: 'off', oninput: e => { chkIn = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') $('#chkgo').click(); } })),
     h('div', { class: 'row' }, h('button', { class: 'btn', id: 'chkgo', text: 'Check', onclick: () => { if (chkIn.trim()) call('check:run', chkIn).then(r => { chkIn = ''; thrHeld = r ? [r.id] : []; loadThreat(true); }); } }), h('button', { class: 'btn', text: 'Safety of this page\u2026', onclick: () => openPanel('threat') }), h('button', { class: 'btn', text: 'Clear', onclick: () => { thrHeld = []; drawPanel(); } }))));
 }
+/* collapsed result sections: a coloured header (OK green, Warning orange, Threat red) that opens on a click */
+const thrOpen = {};
+const VRANK = { ok: 0, suspicious: 1, danger: 2 };
+const worstOf = list => list.reduce((w, v) => (VRANK[v] > VRANK[w] ? v : w), 'ok');
+const imgVerdict = r => { const n = (r.image && r.image.notes) || []; return n.some(x => x.level === 'high') ? 'danger' : n.some(x => x.level === 'warn') ? 'suspicious' : 'ok'; };
+const foldSection = (key, name, verdict, ...kids) => {
+  const open = !!thrOpen[key], cls = verdict === 'danger' ? 'danger' : verdict === 'suspicious' ? 'warn' : 'ok', word = verdict === 'danger' ? 'Threat' : verdict === 'suspicious' ? 'Warning' : 'OK';
+  return h('div', { class: 'fold ' + cls + (open ? ' open' : '') },
+    h('button', { type: 'button', class: 'fh', 'aria-expanded': String(open), title: open ? 'Click to fold' : 'Click to see the details', onclick: () => { thrOpen[key] = !thrOpen[key]; schedulePanel(); } },
+      h('span', { class: 'vp ' + cls, text: word }), h('span', { text: name }), h('span', { class: 'ch', text: '\u203a' })),
+    open ? h('div', { class: 'fb' }, ...kids) : null);
+};
 function drawThreat(body, title) {
   title.textContent = 'Link, QR & page safety';
   if (!thrData) { body.append(h('div', { class: 'hint', text: 'Loading…' })); return; }
   const set = S.settings || {}; const pg = thrData.page;
-  body.append(h('div', { class: 'sh big', text: 'This page' }));
+  const outer = body; body = h('div', {});   // the page checks are collected here and folded below
   if (pg && !pg.trusted) {
     body.append(verdictCard(pg));
     if (pg.verdict !== 'ok') body.append(h('div', { class: 'hint', text: 'Safest: close this tab and open the real site by typing its address yourself. If you already typed a password here, change it on the real site now.' }), h('div', { class: 'row' }, h('button', { class: 'btn dng', text: 'Close this tab', onclick: () => call('threat:leave') }), confirmBtn('I trust this site', 'trust', () => call('threat:trust', pg.host), 'btn')));
@@ -309,6 +321,8 @@ function drawThreat(body, title) {
         : h('div', { class: 'hacts' }, h('button', { class: 'btn sm', text: 'Block', onclick: () => call('host:rule', f.host, 'block').then(() => loadThreat(true)) }), h('button', { class: 'btn sm', text: 'Redirect to empty', onclick: () => call('host:rule', f.host, 'redirect').then(() => loadThreat(true)) }))));
     body.append(h('div', { class: 'row' }, confirmBtn('Block all of these hosts', 'blkframes', () => call('frames:blockAll', 'block').then(n => { toast('Blocked ' + n + ' host(s) for all future visits. Reload the page.'); loadThreat(true); }))));
   }
+  { const pv = !pg || pg.trusted ? 'ok' : (pg.verdict || 'ok'), cv = pg && pg.cert && (pg.cert.status === 'mismatch' || pg.cert.status === 'invalid') ? 'danger' : 'ok';
+    outer.append(foldSection('page', 'This page', worstOf([pv, cv]), body)); body = outer; }
   body.append(h('div', { class: 'sh big', text: 'Check a link or QR text' }), h('div', { class: 'field' }, h('input', { type: 'text', id: 'thrin', placeholder: 'Paste a link or what a QR code says', value: thrCheck, autocomplete: 'off', oninput: e => { thrCheck = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') $('#thrgo').click(); } })),
     h('div', { class: 'row' }, h('button', { class: 'btn', id: 'thrgo', text: 'Check', onclick: () => { if (thrCheck.trim()) call('threat:check', thrCheck).then(() => { thrCheck = ''; loadThreat(); }); } })));
   body.append(h('div', { class: 'sh big', text: 'Read a QR code or analyze an image' }), h('div', { class: 'hint', text: 'Shows exactly what is hidden inside and where it leads, and checks it. Right-click any image on a page for “Analyze image”.' }),
@@ -317,10 +331,10 @@ function drawThreat(body, title) {
   /* the results, kept apart: links, QR codes, pictures (the page itself is "This page" above) */
   const isQr = r => !r.image && (r.source.startsWith('what') || /image|clipboard|\./.test(r.source));
   const seenTxt = new Set(); const links = res.filter(r => !r.image && !isQr(r) && !seenTxt.has(r.text) && seenTxt.add(r.text)), qrs = res.filter(isQr), pics = res.filter(r => r.image);
-  const block = (name, note, list) => { if (!list.length) return; body.append(h('div', { class: 'sh big', text: name + ' (' + list.length + ')' })); if (note) body.append(h('div', { class: 'hint', text: note })); for (const r of list.slice(0, 8)) body.append(resultCard(r)); };
-  block('Links checked', '', links);
-  block('QR codes found', 'Only square QR codes can be read, not ordinary striped barcodes.', qrs);
-  block('Pictures analyzed', '', pics);
+  const block = (key, name, note, list, vOf) => { if (!list.length) return; body.append(foldSection(key, name + ' (' + list.length + ')', worstOf(list.map(vOf)), ...(note ? [h('div', { class: 'hint', text: note })] : []), ...list.slice(0, 8).map(resultCard))); };
+  block('links', 'Links checked', '', links, r => r.verdict || 'ok');
+  block('qr', 'QR codes found', 'Only square QR codes can be read, not ordinary striped barcodes.', qrs, r => r.verdict || 'ok');
+  block('pics', 'Pictures analyzed', '', pics, imgVerdict);
   if (!res.length) body.append(h('div', { class: 'hint', text: 'No links, QR codes or pictures checked yet. Press and hold the left mouse button on a link or picture, or on any part of the page to look for a QR code on screen.' }));
   if (res.length) body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear results', onclick: () => { call('threat:clear').then(loadThreat); } })));
   body.append(h('div', { class: 'sh big', text: 'Settings and threat lists' }), sw('Check pages automatically', 'Looks for fake sign-in pages, look-alike addresses and hidden tricks, and opens this panel when something looks wrong.', set.threatCheck !== false, v => call('settings:set', { threatCheck: v })),

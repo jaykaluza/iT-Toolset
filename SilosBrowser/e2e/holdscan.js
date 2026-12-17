@@ -24,6 +24,11 @@ const { _electron: electron } = require('playwright'); const http = require('htt
   chk('the safety panel opens by itself', await win.isVisible('#panel'));
   const txt = await win.textContent('#pbody');
   chk('no raw "[object" text in the panel', !/\[object /.test(txt));
+  chk('sections are collapsed, with a coloured header', (await win.locator('#pbody .fold').count()) >= 2 && (await win.locator('#pbody .fold.open').count()) === 0, txt.slice(0, 120));
+  chk('the QR section header reads Threat in red (look-alike address)', await win.locator('#pbody .fold.danger .vp.danger', { hasText: 'Threat' }).count() >= 1);
+  chk('the page section header reads OK in green', await win.locator('#pbody .fold.ok .vp.ok', { hasText: 'OK' }).count() >= 1);
+  await win.locator('#pbody .fold.danger .fh').first().click(); await wait(500);
+  chk('a click on the header opens the details', (await win.locator('#pbody .fold.open').count()) === 1 && /micr0soft|Link|QR/.test(await win.textContent('#pbody .fold.open .fb')));
   chk('results are in separate sections (QR codes)', /QR codes found \(1\)/.test(txt), txt.slice(0, 160));
   // press and hold on a link: the page\'s own hold check handles it once, and releasing does not follow the link
   await evy('mouseDown', 30, 15); await wait(1800); await evy('mouseUp', 30, 15); await wait(1500);
