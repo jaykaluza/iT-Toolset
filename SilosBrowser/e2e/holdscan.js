@@ -35,5 +35,11 @@ const { _electron: electron } = require('playwright'); const http = require('htt
   chk('releasing after a hold on a link does not follow it', /127\.0\.0\.1/.test(await app.evaluate(() => [...global.__silo.tabs.values()][0].url)));
   t = await inv('threat:get'); rs = t.results || [];
   chk('the held link is checked once', rs.filter(r => /bit\.ly/.test(r.text || '')).length === 1, JSON.stringify(rs.map(r => r.text)));
+  // a hold whose release never arrives must not swallow a later right-click release
+  await evy('mouseDown', 700, 400); await wait(1500);   // hold fires, no mouseUp for the left button
+  await evy('mouseDown', 700, 400);                     // the next press clears the state
+  const stuck = await app.evaluate(() => [...global.__silo.tabs.values()][0].holdFired);
+  chk('a new press clears a lost hold release', stuck === false, String(stuck));
+  await evy('mouseUp', 700, 400);
   await app.close(); srv.close(); process.exit(fails ? 1 : 0);
 })().catch(e => { console.error('ERR', e); process.exit(2); });

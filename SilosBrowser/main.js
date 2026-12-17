@@ -713,16 +713,17 @@ function wireTab(tab) {
   /* some pages (Outlook, Gmail) swallow the right-click so no menu appears at all: if none came, show a small one of our own */
   wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown' && mouse.button === 'right') { const t0 = Date.now(); if ((global.__rmbLog = (global.__rmbLog || 0) + 1) <= 12) startupLog('right-click seen on ' + (tab.isPdf ? 'a PDF tab' : 'a page')); setTimeout(() => { if ((tab.ctxSeen || 0) < t0 && !wc.isDestroyed() && win) showFallbackMenu(tab); }, 250); } });
   wc.on('before-mouse-event', (e, mouse) => {
+    if (mouse.type === 'mouseDown') tab.holdFired = false;   // a new press always starts clean, so a lost release can never swallow a later click
     if (S().holdScan === false) return;
     if (mouse.type === 'mouseDown' && mouse.button === 'left' && /^https?:/i.test(tab.url || '')) {
       clearTimeout(tab.holdTimer); const x0 = mouse.x, y0 = mouse.y; tab.holdAt = { x: x0, y: y0 };
-      tab.holdTimer = setTimeout(async () => { tab.holdTimer = null; if (Date.now() - (tab.guardHoldAt || 0) < 2500) return; /* the page's own hold check (a link, picture or address) already handled this press */ tab.holdFired = true; if (wc.isDestroyed()) return; try { toUi('toast', 'Scanning\u2026');
+      tab.holdTimer = setTimeout(async () => { tab.holdTimer = null; if (Date.now() - (tab.guardHoldAt || 0) < 2500) return; /* the page's own hold check (a link, picture or address) already handled this press */ tab.holdFired = true; tab.holdFiredAt = Date.now(); if (wc.isDestroyed()) return; try { toUi('toast', 'Scanning\u2026');
         const found = scanImageObject(await wc.capturePage(), 'what is on this page'); let link = '';
         try { link = await wc.executeJavaScript('(()=>{const e=document.elementFromPoint(' + (x0 | 0) + ',' + (y0 | 0) + ');const a=e&&e.closest&&e.closest("a[href]");return a?a.href:""})()'); } catch (er) { /* inside a frame: no link */ }
         const lr = /^https?:/i.test(link || '') ? analyzeText(link, 'link you held down') : null;
         if (found.length || lr) toUi('open-panel', 'threat'); else toUi('toast', 'Nothing found: no QR code on screen and no link under the pointer.');
       } catch (er) { toUi('toast', 'Could not scan this page.'); } }, 900);
-    } else if (mouse.type === 'mouseUp') { clearTimeout(tab.holdTimer); tab.holdTimer = null; if (tab.holdFired) { tab.holdFired = false; e.preventDefault(); } }   // the release after a hold must not click the link
+    } else if (mouse.type === 'mouseUp') { clearTimeout(tab.holdTimer); tab.holdTimer = null; if (tab.holdFired && mouse.button === 'left' && Date.now() - (tab.holdFiredAt || 0) < 20000) e.preventDefault(); tab.holdFired = false; }   // the release after a hold must not click the link
     else if (mouse.type === 'mouseMove' && tab.holdTimer && tab.holdAt && (Math.abs(mouse.x - tab.holdAt.x) > 8 || Math.abs(mouse.y - tab.holdAt.y) > 8)) { clearTimeout(tab.holdTimer); tab.holdTimer = null; }
   });
   wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown') tab.lastInput = Date.now(); if (insp.on && mouse.type === 'mouseDown' && (mouse.button === 'left' || mouse.button === 'middle')) inspectAction(tab, { x: mouse.x, y: mouse.y }); });
