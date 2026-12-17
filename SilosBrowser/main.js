@@ -701,6 +701,20 @@ function wireTab(tab) {
   wc.on('did-navigate-in-page', (e, u, isMain) => { if (isMain) setTimeout(() => checkTab(tab, true), 600); });
   /* some pages (Outlook, Gmail) swallow the right-click so no menu appears at all: if none came, show a small one of our own */
   wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown' && mouse.button === 'right') { const t0 = Date.now(); setTimeout(() => { if ((tab.ctxSeen || 0) < t0 && !wc.isDestroyed() && win) { const sc = async () => { try { const f = scanImageObject(await wc.capturePage(), 'what is on this page'); if (!f.length) toUi('toast', 'No QR code found on the visible part of the page.'); else toUi('open-panel', 'threat'); } catch (er) { toUi('toast', 'Could not scan this page.'); } }; Menu.buildFromTemplate([{ label: 'Scan this page for QR codes', click: sc }, { label: 'Check this page\u2019s safety', click: () => toUi('open-panel', 'threat') }, { type: 'separator' }, { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }]).popup({ window: win }); } }, 250); } });
+  /* press and hold the left button (about a second, without moving) to scan: the link under the pointer, and any QR code visible on screen */
+  wc.on('before-mouse-event', (e, mouse) => {
+    if (S().holdScan === false) return;
+    if (mouse.type === 'mouseDown' && mouse.button === 'left' && /^https?:/i.test(tab.url || '')) {
+      clearTimeout(tab.holdTimer); const x0 = mouse.x, y0 = mouse.y; tab.holdAt = { x: x0, y: y0 };
+      tab.holdTimer = setTimeout(async () => { tab.holdTimer = null; if (Date.now() - (tab.guardHoldAt || 0) < 2500) return; /* the page's own hold check (a link, picture or address) already handled this press */ tab.holdFired = true; if (wc.isDestroyed()) return; try { toUi('toast', 'Scanning\u2026');
+        const found = scanImageObject(await wc.capturePage(), 'what is on this page'); let link = '';
+        try { link = await wc.executeJavaScript('(()=>{const e=document.elementFromPoint(' + (x0 | 0) + ',' + (y0 | 0) + ');const a=e&&e.closest&&e.closest("a[href]");return a?a.href:""})()'); } catch (er) { /* inside a frame: no link */ }
+        const lr = /^https?:/i.test(link || '') ? analyzeText(link, 'link you held down') : null;
+        if (found.length || lr) toUi('open-panel', 'threat'); else toUi('toast', 'Nothing found: no QR code on screen and no link under the pointer.');
+      } catch (er) { toUi('toast', 'Could not scan this page.'); } }, 900);
+    } else if (mouse.type === 'mouseUp') { clearTimeout(tab.holdTimer); tab.holdTimer = null; if (tab.holdFired) { tab.holdFired = false; e.preventDefault(); } }   // the release after a hold must not click the link
+    else if (mouse.type === 'mouseMove' && tab.holdTimer && tab.holdAt && (Math.abs(mouse.x - tab.holdAt.x) > 8 || Math.abs(mouse.y - tab.holdAt.y) > 8)) { clearTimeout(tab.holdTimer); tab.holdTimer = null; }
+  });
   wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown') tab.lastInput = Date.now(); if (insp.on && mouse.type === 'mouseDown' && (mouse.button === 'left' || mouse.button === 'middle')) inspectAction(tab, { x: mouse.x, y: mouse.y }); });
   wc.on('before-input-event', (e, input) => {
     if (input.type === 'keyDown') tab.lastInput = Date.now();
@@ -1642,7 +1656,7 @@ handle('bookmark:remove', url => { store.data.bookmarks = store.data.bookmarks.f
 handle('settings:set', patch => {
   const s = S(); const p = patch || {};
   if (['all', 'third-party', 'none'].includes(p.cookieMode)) s.cookieMode = p.cookieMode;
-  for (const k of ['keepHistory', 'httpsOnly', 'blockTrackers', 'warnRiskyLinks', 'threatCheck', 'threatFeeds', 'hideAds', 'protectM365', 'protectGoogle', 'speedDialVisited', 'updateNotify', 'freezeBackground']) if (typeof p[k] === 'boolean') s[k] = p[k];
+  for (const k of ['keepHistory', 'httpsOnly', 'blockTrackers', 'warnRiskyLinks', 'threatCheck', 'threatFeeds', 'hideAds', 'holdScan', 'protectM365', 'protectGoogle', 'speedDialVisited', 'updateNotify', 'freezeBackground']) if (typeof p[k] === 'boolean') s[k] = p[k];
   if (p.freezeBackground === false) for (const t of tabs.values()) thaw(t);
   if (policy.SEARCH[p.searchEngine]) s.searchEngine = p.searchEngine;
   if ([7, 30, 90, 365].includes(p.historyDays)) { s.historyDays = p.historyDays; if (hist) hist.prune(s.historyDays); }
@@ -1699,6 +1713,7 @@ handle('inspect:get', o => insp.view({ reveal: !!(o && o.reveal), onlyClicks: !(
 /* Press-and-hold on a link or image (see guard-preload.js): run the same safety check as the right-click menu and open the explanation. */
 ipcMain.on('hold:check', async (e, a) => {
   const tab = byWc.get(e.sender.id); if (!tab || !a || typeof a !== 'object') return;
+  tab.guardHoldAt = Date.now();
   const email = typeof a.email === 'string' && /^[^\s@]{1,64}@[^\s@]{3,253}$/.test(a.email) ? a.email : '', shown = typeof a.shown === 'string' ? a.shown.slice(0, 200) : '';
   const link = typeof a.link === 'string' && /^https?:/i.test(a.link) ? a.link.slice(0, 2000) : '', img = typeof a.img === 'string' && (/^https?:/i.test(a.img) || /^data:image\//i.test(a.img)) ? a.img : '';
   if (!link && !img && !email) return;

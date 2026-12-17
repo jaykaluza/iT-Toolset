@@ -199,7 +199,7 @@ function urlActions(body, r, auto) {
     const f = thrFollow[r.id];
     body.append(h('div', { class: 'row' }, auto ? null : h('button', { class: 'btn', text: f === 'busy' ? 'Following…' : 'Follow redirects (contacts the site)', onclick: () => { thrFollow[r.id] = 'busy'; drawPanel(); call('threat:follow', r.url).then(x => { thrFollow[r.id] = x; drawPanel(); }); } }),
       r.verdict === 'danger' ? confirmBtn('Open anyway', 'open' + r.id, () => call('tab:new', { url: r.url }), 'btn dng') : h('button', { class: 'btn', text: 'Open in new silo', onclick: () => call('tab:new', { url: r.url }) })));
-    if (f && f !== 'busy') { body.append(h('div', { class: 'sh', text: 'Path it takes' }), f.hops.map((p, i) => h('div', { class: 'hop' }, h('span', { text: (i + 1) + '. ' + (p.status || '–') + '  ' }), h('span', { class: 'fu', text: p.url }), p.note ? h('i', { text: ' ' + p.note }) : null))); if (f.hops.length > 1) body.append(h('div', { class: 'sh', text: 'Final destination' }), verdictCard(f.assess)); else body.append(h('div', { class: 'hint', text: 'It did not redirect anywhere.' })); }
+    if (f && f !== 'busy') { body.append(h('div', { class: 'sh', text: 'Path it takes' }), ...f.hops.map((p, i) => h('div', { class: 'hop' }, h('span', { text: (i + 1) + '. ' + (p.status || '–') + '  ' }), h('span', { class: 'fu', text: p.url }), p.note ? h('i', { text: ' ' + p.note }) : null))); if (f.hops.length > 1) body.append(h('div', { class: 'sh', text: 'Final destination' }), verdictCard(f.assess)); else body.append(h('div', { class: 'hint', text: 'It did not redirect anywhere.' })); }
 }
 function resultCard(r) {
   const body = h('div', { class: 'rescard' });
@@ -314,7 +314,14 @@ function drawThreat(body, title) {
   body.append(h('div', { class: 'sh big', text: 'Read a QR code or analyze an image' }), h('div', { class: 'hint', text: 'Shows exactly what is hidden inside and where it leads, and checks it. Right-click any image on a page for “Analyze image”.' }),
     h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Scan this page', onclick: () => call('qr:page').then(loadThreat) }), h('button', { class: 'btn', text: 'Open image file…', onclick: () => call('qr:file').then(loadThreat) }), h('button', { class: 'btn', text: 'Clipboard image', onclick: () => call('qr:clipboard').then(loadThreat) })));
   const res = (thrData.results || []).filter(r => !(thrData.results || []).some(i => i.qr && i.qr.includes(r.id)));
-  for (const r of res.slice(0, 8)) body.append(resultCard(r));
+  /* the results, kept apart: links, QR codes, pictures (the page itself is "This page" above) */
+  const isQr = r => !r.image && (r.source.startsWith('what') || /image|clipboard|\./.test(r.source));
+  const seenTxt = new Set(); const links = res.filter(r => !r.image && !isQr(r) && !seenTxt.has(r.text) && seenTxt.add(r.text)), qrs = res.filter(isQr), pics = res.filter(r => r.image);
+  const block = (name, note, list) => { if (!list.length) return; body.append(h('div', { class: 'sh big', text: name + ' (' + list.length + ')' })); if (note) body.append(h('div', { class: 'hint', text: note })); for (const r of list.slice(0, 8)) body.append(resultCard(r)); };
+  block('Links checked', '', links);
+  block('QR codes found', 'Only square QR codes can be read, not ordinary striped barcodes.', qrs);
+  block('Pictures analyzed', '', pics);
+  if (!res.length) body.append(h('div', { class: 'hint', text: 'No links, QR codes or pictures checked yet. Press and hold the left mouse button on a link or picture, or on any part of the page to look for a QR code on screen.' }));
   if (res.length) body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear results', onclick: () => { call('threat:clear').then(loadThreat); } })));
   body.append(h('div', { class: 'sh big', text: 'Settings and threat lists' }), sw('Check pages automatically', 'Looks for fake sign-in pages, look-alike addresses and hidden tricks, and opens this panel when something looks wrong.', set.threatCheck !== false, v => call('settings:set', { threatCheck: v })),
     sw('Download public threat lists', 'Fetches the OpenPhish and URLhaus lists (about once a day). Pages are checked on your computer; the sites you visit are never sent anywhere.', set.threatFeeds !== false, v => call('settings:set', { threatFeeds: v })));
@@ -738,6 +745,7 @@ function drawPanel() {
         sw('HTTPS only', 'Upgrade plain http to https. If the secure version fails you are asked before using http. Local addresses are exempt.', s.httpsOnly, v => call('settings:set', { httpsOnly: v })),
         sw('Block known trackers', 'Stops requests to common ad and tracking hosts.', s.blockTrackers, v => call('settings:set', { blockTrackers: v })),
         sw('Speed dial: also add most visited sites', 'Off by default: Speed dial shows only the sites you pinned yourself. Turn this on to also fill it with your most visited sites (from your local history).', s.speedDialVisited === true, v => call('settings:set', { speedDialVisited: v })),
+        sw('Hold the mouse button to scan', 'Press and hold the left mouse button for about a second, without moving, to check the link under the pointer and read any QR code on screen.', s.holdScan !== false, v => call('settings:set', { holdScan: v })),
         sw('Hide empty ad boxes', 'Removes the blank “Advertisement” spaces left where ads and trackers were blocked, so the page closes up.', s.hideAds !== false, v => call('settings:set', { hideAds: v })),
         sw('Warn before risky links', 'Raw IP addresses, @ tricks, lookalike brand names and abused domain endings get a warning page first.', s.warnRiskyLinks, v => call('settings:set', { warnRiskyLinks: v }))),
       h('div', { class: 'sec' }, h('h3', { text: 'Search engine' }), seg([['duckduckgo', 'DuckDuckGo'], ['startpage', 'Startpage'], ['google', 'Google'], ['bing', 'Bing']], s.searchEngine, v => call('settings:set', { searchEngine: v }))),

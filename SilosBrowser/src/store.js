@@ -9,6 +9,7 @@ const DEFAULTS = {
     blockTrackers: true,
     warnRiskyLinks: true,
     hideAds: true,
+    holdScan: true,
     updateNotify: true,
     speedDialVisited: false,
     recVideoFormat: 'webm',
