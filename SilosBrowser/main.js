@@ -766,7 +766,7 @@ function wireTab(tab) {
     const zl = wc.getZoomLevel(), zp = Math.round(Math.pow(1.2, zl) * 100);
     items.push({ label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }, { type: 'separator' },
       { label: 'Zoom in', click: () => wc.setZoomLevel(Math.min(5, wc.getZoomLevel() + .5)) }, { label: 'Zoom out', click: () => wc.setZoomLevel(Math.max(-5, wc.getZoomLevel() - .5)) }, { label: 'Reset zoom (' + zp + '%)', enabled: zl !== 0, click: () => wc.setZoomLevel(0) },
-      { type: 'separator' }, { label: 'Print\u2026', click: () => printPage(tab) }, { label: 'Save page as PDF\u2026', click: () => savePagePdf(tab) }, { label: 'Screenshot of the whole page', click: () => screenshotPage(tab) }, { label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
+      { type: 'separator' }, { label: 'Print\u2026', click: () => printPage(tab) }, { label: 'Save page as PDF\u2026', click: () => savePagePdf(tab) }, { label: 'Screenshot', submenu: screenshotMenuTemplate(() => tab) }, { label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
     Menu.buildFromTemplate(items).popup({ window: win });
   });
 }
@@ -1023,7 +1023,7 @@ const shotOk = e => !!shotWin && !shotWin.isDestroyed() && e.sender === shotWin.
 function openShotViewer(png, tab, cut, full) {
   if (shotWin && !shotWin.isDestroyed()) shotWin.close();
   rmShotDir(); shotData = { png, host: siteName(tab.url), cut, full: full || null };
-  const z = shotWin = new BrowserWindow({ parent: win, width: 980, height: 740, minWidth: 560, minHeight: 360, title: 'Screenshot of the whole page', show: false, autoHideMenuBar: true, backgroundColor: '#e9eef3',
+  const z = shotWin = new BrowserWindow({ parent: win, width: 980, height: 740, minWidth: 560, minHeight: 360, title: 'Screenshot', show: false, autoHideMenuBar: true, backgroundColor: '#e9eef3',
     webPreferences: { preload: path.join(__dirname, 'ui', 'shot-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   z.setMenuBarVisibility(false);
   z.webContents.on('will-navigate', ev => ev.preventDefault()); z.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -1151,8 +1151,40 @@ async function expandScroller(d) {
   try { const r = await d.sendCommand('Runtime.evaluate', { expression: js, awaitPromise: true, returnByValue: true }); return r && r.result && typeof r.result.value === 'number' ? r.result.value : 0; } catch (e) { return 0; }
 }
 async function restoreScroller(d) { try { await d.sendCommand('Runtime.evaluate', { expression: '(()=>{const s=window.__siloRestore||[];for(const [e,c] of s)e.style.cssText=c;window.__siloRestore=null;scrollTo(0,0)})()', returnByValue: true }); } catch (e) { /* page gone */ } }
-async function screenshotPage(t) {
+/* The screenshot choices: what is visible now (the default), the entire document (up to 10 pages of the window's height), or an area you drag a box around. */
+const SHOT_PAGES = 10;
+function screenshotMenuTemplate(getTab, accel) {
+  const go = mode => () => { const t = getTab(); if (t) screenshotPage(t, mode); };
+  return [{ label: 'Currently visible (default)', accelerator: accel ? (process.platform === 'darwin' ? 'Cmd' : 'Ctrl') + '+Shift+S' : undefined, click: go('visible') }, { label: 'Entire document (up to ' + SHOT_PAGES + ' pages)', click: go('full') }, { label: 'Entire page, the whole thing', click: go('all') }, { label: 'Select an area\u2026', click: go('area') }];
+}
+const AREA_JS = '(()=>new Promise(res=>{const host=document.createElement("div");host.style.cssText="position:fixed;inset:0;z-index:2147483647;cursor:crosshair;";const sh=host.attachShadow({mode:"closed"});' +
+  'sh.innerHTML=\'<style>.box{position:fixed;border:2px solid #fff;outline:1px solid #1a73e8;box-shadow:0 0 0 9999px rgba(0,0,0,.45);display:none}.tip{position:fixed;left:50%;top:14px;transform:translateX(-50%);background:#111;color:#fff;font:14px system-ui;padding:8px 14px;border-radius:8px}</style><div class="box"></div><div class="tip">Drag to choose what to capture. Esc cancels.</div>\';' +
+  'const box=sh.querySelector(".box");let sx=0,sy=0,on=false;const done=v=>{removeEventListener("keydown",kd,true);host.remove();res(v)};' +
+  'const rect=(x,y)=>({x:Math.min(sx,x),y:Math.min(sy,y),w:Math.abs(x-sx),h:Math.abs(y-sy)});' +
+  'const kd=e=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();done(null)}};addEventListener("keydown",kd,true);' +
+  'host.addEventListener("mousedown",e=>{e.preventDefault();sx=e.clientX;sy=e.clientY;on=true;box.style.display="block";box.style.left=sx+"px";box.style.top=sy+"px";box.style.width="0";box.style.height="0"},true);' +
+  'host.addEventListener("mousemove",e=>{if(!on)return;const r=rect(e.clientX,e.clientY);box.style.left=r.x+"px";box.style.top=r.y+"px";box.style.width=r.w+"px";box.style.height=r.h+"px"},true);' +
+  'host.addEventListener("mouseup",e=>{if(!on)return;on=false;const r=rect(e.clientX,e.clientY);done(r.w>5&&r.h>5?r:null)},true);' +
+  'document.documentElement.appendChild(host)}))()';
+async function screenshotPage(t, mode) {
+  mode = mode || 'full';
   if (!t || t.wc.isDestroyed() || t.special || !/^https?:/i.test(t.url || '')) { toUi('toast', 'Open a web page first, then take the screenshot.'); return { ok: false }; }
+  if (mode === 'visible' || mode === 'area') {
+    if (t.shotBusy) { toUi('toast', 'Still taking the screenshot\u2026'); return { ok: false }; }
+    t.shotBusy = true;
+    try {
+      let rect = null;
+      if (mode === 'area') {
+        toUi('toast', 'Drag a box over what you want to capture.');
+        const r = await t.wc.executeJavaScript(AREA_JS); if (!r) { toUi('toast', 'Screenshot cancelled.'); return { ok: false, cancelled: true }; }
+        const z = t.wc.getZoomFactor ? t.wc.getZoomFactor() : 1; rect = { x: Math.round(r.x * z), y: Math.round(r.y * z), width: Math.max(1, Math.round(r.w * z)), height: Math.max(1, Math.round(r.h * z)) };
+        await new Promise(r2 => setTimeout(r2, 120));   // let the dimming box disappear before the picture is taken
+      }
+      const img = rect ? await t.wc.capturePage(rect) : await t.wc.capturePage(); const sz = img.getSize();
+      openShotViewer(img.toPNG(), t, false, null); return { ok: true, width: sz.width, height: sz.height, mode };
+    } catch (e) { toUi('toast', 'Could not take the screenshot: ' + String(e.message || e).slice(0, 120)); return { ok: false }; }
+    finally { t.shotBusy = false; }
+  }
   if (t.shotBusy) { toUi('toast', 'Still taking the screenshot\u2026'); return { ok: false }; }
   t.shotBusy = true; toUi('toast', 'Taking the screenshot\u2026'); const T0 = Date.now(), tm = [];
   const d = t.wc.debugger; let expanded = 0;
@@ -1167,7 +1199,8 @@ async function screenshotPage(t) {
     const dsf = Math.max(1, screen.getDisplayMatching(win.getBounds()).scaleFactor || 1);
     const w = Math.max(1, Math.min(SHOT_MAX, Math.ceil(cs.width)));
     /* One browser capture is limited to about 16000 device pixels, so a taller page is taken in slices from the top and the slices are stacked into one long picture. The total is capped by memory (SHOT_AREA pixels). */
-const sliceCss = Math.max(500, Math.floor(15000 / dsf)), maxCss = sliceCss * SHOT_SLICES;
+const vhCss = Math.max(300, Math.round((m.cssLayoutViewport && m.cssLayoutViewport.clientHeight) || 700));   // one "page" is the window's height
+    const sliceCss = Math.max(500, Math.floor(15000 / dsf)), maxCss = Math.min(sliceCss * SHOT_SLICES, mode === 'all' ? Infinity : SHOT_PAGES * vhCss);   // 'all' has no page limit, only the memory and disk safety limits
     /* Pages often report a height a little shorter than what they draw (footers, late ads), so a margin past it is captured and the empty area below the real content is trimmed off the last slice afterwards. */
     const hh = Math.max(1, Math.min(Math.ceil(cs.height) + SHOT_TAIL, maxCss)); let cut = cs.height > maxCss;
     const grab = async (y, hgt) => Buffer.from((await d.sendCommand('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, captureBeyondViewport: true, fromSurface: true, clip: { x: 0, y, width: w, height: hgt, scale: 1 } })).data, 'base64');
@@ -1900,7 +1933,7 @@ handle('media:mix', req => {
   runTool(rec, ff.path, media.buildMixArgs(v, a, out, { mode, videoHasAudio: pv.hasAudio, volume: (Number(req.volume) || 100) / 100 }), l => { const t = media.parseClock(l); if (t !== null && total) { rec.received = Math.min(99, Math.round(t / total * 100)); pushState(); } });
   return { ok: true };
 });
-handle('page:screenshot', () => screenshotPage(tabs.get(activeId)));
+handle('page:screenshot', () => { Menu.buildFromTemplate(screenshotMenuTemplate(() => tabs.get(activeId), false)).popup({ window: win }); return true; });
 handle('media:page', audioOnly => { const t = act(); if (t && /^https?:/i.test(t.url)) return { ok: startMedia(t.id, { mode: 'page', url: t.url, audioOnly: !!audioOnly }) }; throw new Error('Open a web page first, then try again.'); });
 handle('download:cancel', id => { cancelRecord(downloads.find(x => x.id === id)); });
 
@@ -1999,7 +2032,7 @@ function buildMenu() {
       { label: 'PDF tools: pages, Word, OCR\u2026', click: () => openPdfTools('pages', act()) },
       { label: 'Print\u2026', accelerator: ctrl + '+P', click: () => printPage(act()) },
       { label: 'Save page as PDF\u2026', accelerator: ctrl + '+Shift+P', click: () => savePagePdf(act()) },
-      { label: 'Screenshot of the whole page', accelerator: ctrl + '+Shift+S', click: () => screenshotPage(act()) },
+      { label: 'Screenshot', submenu: screenshotMenuTemplate(() => act(), true) },
       { label: 'Downloads', accelerator: ctrl + '+J', click: () => toUi('open-panel', 'downloads') },
       { label: 'History', accelerator: ctrl + '+H', click: () => toUi('open-panel', 'history') },
       { label: 'What am I sending? (inspector)', accelerator: ctrl + '+Shift+E', click: () => toUi('open-panel', 'inspect') },
@@ -2066,7 +2099,7 @@ app.whenReady().then(widevineGate).then(() => {
   if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (TEST) global.__silo = { openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
