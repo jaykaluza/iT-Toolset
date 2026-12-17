@@ -4,6 +4,7 @@ name: silos-browser-release
 on:
   push:
     tags: ['browser-v*']
+    branches: ['release/**']   # a push to release/<version> builds and creates the tag browser-v<version> from SilosBrowser/package.json
   workflow_dispatch:
 permissions:
   contents: write
@@ -31,7 +32,8 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           TAG="${GITHUB_REF_NAME:-manual-$(date +%s)}"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Silos Browser $TAG" --notes "Unsigned builds. Check SHA256SUMS.txt against your download. See nesiam.com/browser for first-run steps."
+          if [ "$GITHUB_REF_TYPE" = branch ]; then TAG="browser-v$(node -p "require('./package.json').version")"; fi
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "Silos Browser $TAG" --notes "Unsigned builds. Check SHA256SUMS.txt against your download. See nesiam.com/browser for first-run steps."
           gh release upload "$TAG" out/* --clobber
   windows-exe:
     needs: build
@@ -48,6 +50,7 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           $tag = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { 'manual' }
+          if ($env:GITHUB_REF_TYPE -eq 'branch') { $tag = 'browser-v' + (node -p "require('./package.json').version") }
           Get-ChildItem out\*.exe | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Out-File -Encoding ascii out\SHA256SUMS-windows.txt
           Get-Content out\SHA256SUMS-windows.txt
           gh release upload $tag out\Silos-Browser-Setup.exe out\Silos-Browser-Portable.exe out\SHA256SUMS-windows.txt --clobber
