@@ -26,6 +26,12 @@ const { _electron: electron } = require('playwright'); const http = require('htt
   // a message window that swallows the right-click still gets a menu (like the main window)
   const fb = await app.evaluate(async (el) => { let got = null; el.Menu.prototype.popup = function () { got = this.items.map(i => i.label || i.role || '-'); }; const w = el.BrowserWindow.getAllWindows().find(x => /\/mail\//.test(x.webContents.getURL())); w.webContents.sendInputEvent({ type: 'mouseDown', x: 60, y: 60, button: 'right', clickCount: 1 }); w.webContents.sendInputEvent({ type: 'mouseUp', x: 60, y: 60, button: 'right', clickCount: 1 }); await new Promise(r => setTimeout(r, 1300)); return got; });
   chk('a message window that blocks right-click still gets a menu (scan, copy, select all)', !!fb && fb.includes('Scan this window for QR codes') && fb.some(x => /select ?all/i.test(x)), JSON.stringify(fb));
+  // results for the message window are drawn inside it (the main window's panel would be hidden behind it)
+  const rep = await app.evaluate(async (el) => { let items = null; const orig = el.Menu.prototype.popup; el.Menu.prototype.popup = function () { items = this.items; }; const w = el.BrowserWindow.getAllWindows().find(x => /\/mail\//.test(x.webContents.getURL())); w.webContents.emit('context-menu', {}, { linkURL: '', mediaType: 'none', selectionText: '', isEditable: false }); el.Menu.prototype.popup = orig;
+    const labels = items.map(i => i.label); const safety = items.find(i => /page.s safety/.test(i.label || '')); if (safety) safety.click(); await new Promise(r => setTimeout(r, 1800));
+    const has = await w.webContents.executeJavaScript('!!window.__siloRep'); return { labels, has, report: global.__lastPopupReport }; });
+  chk('the message window menu has "Check this page\u2019s safety"', rep.labels.some(x => /page.s safety/.test(x || '')), JSON.stringify(rep.labels));
+  chk('its result is shown inside the message window', rep.has === true && rep.report && rep.report.items.length >= 1, JSON.stringify(rep.report));
   // slow popup (async work before window.open) from the same site
   await app.evaluate(() => { const t = [...global.__silo.tabs.values()][0]; t.wc.sendInputEvent({ type: 'mouseDown', x: 60, y: 60, button: 'left', clickCount: 1 }); t.wc.executeJavaScript('window.slow()'); }); await wait(6500);
   s = await seen(); chk('same-site popup a few seconds after a click is allowed', [...s.tabs, ...s.wins].some(u => /\/mail\/2/.test(u)), JSON.stringify(s));
