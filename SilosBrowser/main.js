@@ -733,13 +733,16 @@ function wireTab(tab) {
   wc.on('did-navigate', () => { tab.threat = null; tab.threatShown = ''; setTimeout(() => checkTab(tab, false), 0); });
   wc.on('did-navigate-in-page', (e, u, isMain) => { if (isMain) setTimeout(() => checkTab(tab, true), 600); });
   /* some pages (Outlook, Gmail) swallow the right-click so no menu appears at all: if none came, show a small one of our own */
-  wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown' && mouse.button === 'right') { const t0 = Date.now(); if ((global.__rmbLog = (global.__rmbLog || 0) + 1) <= 12) startupLog('right-click seen on ' + (tab.isPdf ? 'a PDF tab' : 'a page')); const force = (mouse.modifiers || []).includes('shift') || !!tab.shiftDown;   // Shift + right-click always gets ours
+  wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown' && mouse.button === 'right') {
+      const t0 = Date.now(); if ((global.__rmbLog = (global.__rmbLog || 0) + 1) <= 12) startupLog('right-click seen on ' + (tab.isPdf ? 'a PDF tab' : 'a page'));
+      const force = (mouse.modifiers || []).includes('shift') || !!tab.shiftDown;   // Shift + right-click always gets ours
+      /* watch the page for a menu of its own (Outlook shows one): a new floating box, or a menu element, within the next moments */
+      if (!force && !wc.isDestroyed()) wc.executeJavaScript('(()=>{window.__siloOwn=0;const big=n=>{if(n.nodeType!==1)return false;const r=n.getBoundingClientRect();if(r.width<60||r.height<40)return false;const p=getComputedStyle(n).position;return p==="fixed"||p==="absolute"||/menu/i.test(n.getAttribute("role")||"")||/menu|popover|flyout/i.test(String(n.className))};const o=new MutationObserver(m=>{for(const x of m)for(const n of x.addedNodes)if(big(n)||(n.querySelector&&[...n.querySelectorAll("[role=menu],[class*=enuPopover],[class*=ontextualMenu]")].some(big)))window.__siloOwn++});o.observe(document.documentElement,{childList:true,subtree:true,attributes:false});setTimeout(()=>o.disconnect(),2000)})()').catch(() => {});
       setTimeout(async () => {
         if ((tab.ctxSeen || 0) >= t0 || wc.isDestroyed() || !win) return;
-        /* the page may show a menu of its own (Outlook does): then ours would be a second menu on top of it */
-        let own = false; if (!force) { try { own = await wc.executeJavaScript('(()=>{const v=e=>e.offsetWidth>20&&e.offsetHeight>20&&getComputedStyle(e).visibility!=="hidden";for(const e of document.querySelectorAll("[role=menu],.ms-ContextualMenu,[class*=ontextMenu],[class*=ontextmenu]"))if(v(e))return true;return false})()'); } catch (er) { /* a frame or a blocked page: assume none */ } }
+        let own = false; if (!force) { try { own = await wc.executeJavaScript('(()=>{if(window.__siloOwn>0)return true;const v=e=>e.offsetWidth>20&&e.offsetHeight>20&&getComputedStyle(e).visibility!=="hidden";for(const e of document.querySelectorAll("[role=menu],[class*=enuPopover],[class*=ontextualMenu],[class*=ontextMenu],[class*=ontextmenu]"))if(v(e))return true;return false})()'); } catch (er) { /* a frame or a blocked page: assume none */ } }
         if (!own) showFallbackMenu(tab);
-      }, 250); } });
+      }, 500); } });
   wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown') tab.lastInput = Date.now(); if (insp.on && mouse.type === 'mouseDown' && (mouse.button === 'left' || mouse.button === 'middle')) inspectAction(tab, { x: mouse.x, y: mouse.y }); });
   wc.on('before-input-event', (e, input) => {
     if (input.key === 'Shift') tab.shiftDown = input.type === 'keyDown';
