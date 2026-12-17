@@ -699,6 +699,8 @@ function wireTab(tab) {
   wc.on('did-frame-finish-load', () => updPdf(tab)); wc.on('did-navigate', () => updPdf(tab));
   wc.on('did-navigate', () => { tab.threat = null; tab.threatShown = ''; setTimeout(() => checkTab(tab, false), 0); });
   wc.on('did-navigate-in-page', (e, u, isMain) => { if (isMain) setTimeout(() => checkTab(tab, true), 600); });
+  /* some pages (Outlook, Gmail) swallow the right-click so no menu appears at all: if none came, show a small one of our own */
+  wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown' && mouse.button === 'right') { const t0 = Date.now(); setTimeout(() => { if ((tab.ctxSeen || 0) < t0 && !wc.isDestroyed() && win) { const sc = async () => { try { const f = scanImageObject(await wc.capturePage(), 'what is on this page'); if (!f.length) toUi('toast', 'No QR code found on the visible part of the page.'); else toUi('open-panel', 'threat'); } catch (er) { toUi('toast', 'Could not scan this page.'); } }; Menu.buildFromTemplate([{ label: 'Scan this page for QR codes', click: sc }, { label: 'Check this page\u2019s safety', click: () => toUi('open-panel', 'threat') }, { type: 'separator' }, { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }]).popup({ window: win }); } }, 250); } });
   wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown') tab.lastInput = Date.now(); if (insp.on && mouse.type === 'mouseDown' && (mouse.button === 'left' || mouse.button === 'middle')) inspectAction(tab, { x: mouse.x, y: mouse.y }); });
   wc.on('before-input-event', (e, input) => {
     if (input.type === 'keyDown') tab.lastInput = Date.now();
@@ -728,6 +730,7 @@ function wireTab(tab) {
   });
   wc.on('did-create-window', child => { child.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); child.setMenu(null); });
   wc.on('context-menu', (e, p) => {
+    tab.ctxSeen = Date.now();
     const items = [];
     if (p.linkURL) items.push({ label: 'Open link in new silo tab', click: () => createTab({ url: p.linkURL, container: 'iso', proxied: tab.proxied }) }, { label: 'Open link in this container', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied }) }, { label: 'Copy link address', click: () => require('electron').clipboard.writeText(p.linkURL) }, { type: 'separator' });
     if (tab.container !== 'iso') { const lab = labelOf(tab.container);
