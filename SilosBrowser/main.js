@@ -1140,17 +1140,29 @@ async function scrollThrough(d) {
     'scrollTo(0,0);await wait(500);return sy})()';
   try { const r = await d.sendCommand('Runtime.evaluate', { expression: js, awaitPromise: true, returnByValue: true }); return r && r.result && typeof r.result.value === 'number' ? r.result.value : 0; } catch (e) { return 0; }
 }
+/* Web apps such as Outlook keep the page itself the size of the window and scroll a panel inside it, so "the whole page" is only what is visible. Find that panel (when the page itself does not scroll), scroll it through to load its content, and stretch it (and what holds it) to its full height for the capture. restoreScroller puts everything back. */
+async function expandScroller(d) {
+  const js = '(async()=>{const wait=ms=>new Promise(r=>setTimeout(r,ms));const de=document.documentElement;if(de.scrollHeight>innerHeight+8)return 0;' +
+    'let best=null,bh=0;for(const e of document.body.querySelectorAll("*")){const cs=getComputedStyle(e);if(!/(auto|scroll)/.test(cs.overflowY))continue;const ex=e.scrollHeight-e.clientHeight;if(ex<60||e.clientHeight<innerHeight*0.35||e.clientWidth<innerWidth*0.3)continue;if(ex>bh){bh=ex;best=e}}' +
+    'if(!best)return 0;let H=0,still=0;const t0=Date.now();while(Date.now()-t0<20000&&still<2){let y=0;while(y<best.scrollHeight&&Date.now()-t0<20000){best.scrollTop=y;await wait(250);y+=Math.max(300,best.clientHeight*0.8)}best.scrollTop=best.scrollHeight;await wait(600);const nh=best.scrollHeight;still=nh===H?still+1:0;H=nh}best.scrollTop=0;await wait(300);' +
+    'const saved=[];const keep=(e)=>saved.push([e,e.style.cssText]);let n=best;const full=best.scrollHeight;' +
+    'while(n&&n!==de){keep(n);if(n===best){n.style.setProperty("height",full+"px","important");n.style.setProperty("max-height","none","important");n.style.setProperty("overflow","visible","important")}else{const c=getComputedStyle(n);if(c.overflowY!=="visible"||c.overflowX!=="visible")n.style.setProperty("overflow","visible","important");if(c.position==="fixed"||c.position==="absolute"){}n.style.setProperty("height","auto","important");n.style.setProperty("max-height","none","important");n.style.setProperty("min-height","0","important")}n=n.parentElement}' +
+    'keep(de);de.style.setProperty("height","auto","important");de.style.setProperty("overflow","visible","important");window.__siloRestore=saved;await wait(400);return full})()';
+  try { const r = await d.sendCommand('Runtime.evaluate', { expression: js, awaitPromise: true, returnByValue: true }); return r && r.result && typeof r.result.value === 'number' ? r.result.value : 0; } catch (e) { return 0; }
+}
+async function restoreScroller(d) { try { await d.sendCommand('Runtime.evaluate', { expression: '(()=>{const s=window.__siloRestore||[];for(const [e,c] of s)e.style.cssText=c;window.__siloRestore=null;scrollTo(0,0)})()', returnByValue: true }); } catch (e) { /* page gone */ } }
 async function screenshotPage(t) {
   if (!t || t.wc.isDestroyed() || t.special || !/^https?:/i.test(t.url || '')) { toUi('toast', 'Open a web page first, then take the screenshot.'); return { ok: false }; }
   if (t.shotBusy) { toUi('toast', 'Still taking the screenshot\u2026'); return { ok: false }; }
   t.shotBusy = true; toUi('toast', 'Taking the screenshot\u2026'); const T0 = Date.now(), tm = [];
-  const d = t.wc.debugger;
+  const d = t.wc.debugger; let expanded = 0;
   try {
     if (!d.isAttached()) d.attach('1.3');
     await d.sendCommand('Page.enable');
     /* Many pages load pictures and sections only when they scroll into view, and grow as they do. Scroll down the whole page first (and back), repeating until it stops growing, so the capture has everything. The reader's own scroll position is put back afterwards. */
     toUi('toast', 'Loading the whole page\u2026');
     const origY = await scrollThrough(d);
+    expanded = await expandScroller(d);   // a panel that scrolls inside a page that does not (Outlook and other web apps)
     const m = await d.sendCommand('Page.getLayoutMetrics'); const cs = m.cssContentSize || m.contentSize;
     const dsf = Math.max(1, screen.getDisplayMatching(win.getBounds()).scaleFactor || 1);
     const w = Math.max(1, Math.min(SHOT_MAX, Math.ceil(cs.width)));
@@ -1183,7 +1195,7 @@ const sliceCss = Math.max(500, Math.floor(15000 / dsf)), maxCss = sliceCss * SHO
     if (dir && !isLong) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* ignore */ } }
     return { ok: true, width: w, height: hh, cut, slices, parts: Math.ceil(slices / perPart) };
   } catch (e) { toUi('toast', 'Could not take the screenshot: ' + String(e.message || e).slice(0, 120)); return { ok: false }; }
-  finally { t.shotBusy = false; }
+  finally { if (expanded) await restoreScroller(d); t.shotBusy = false; }
 }
 function freeze(t) {
   if (t.frozen || t.wc.isDestroyed()) return;
