@@ -183,3 +183,5 @@ select.field{width:100%;margin:4px 0;padding:8px;border:1px solid var(--line);bo
 #pbody .btn:not(.sm){padding:2px 8px;font-size:11px}   /* the same size as the small Block / Redirect to empty buttons */
 #pbody .ccard .btn{font-size:10.5px;padding:1px 7px}
 #pbody .row{gap:6px;margin:4px 0}
+#pbody .seg button{padding:3px 6px;font-size:11px}   /* the choice buttons (cookies, search engine, history range, tabs) match the small buttons */
+#pbody .gh,#pbody .fh{font-size:12px;padding-top:5px;padding-bottom:5px}
