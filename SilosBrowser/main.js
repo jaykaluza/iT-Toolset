@@ -2092,6 +2092,7 @@ function buildMenu() {
       { type: 'separator' },
       { label: 'Check for updates…', click: () => toUi('check-updates') },
       { label: 'Verify a downloaded file…', click: () => toUi('verify-file') },
+      { label: 'Terms of use and privacy', click: () => createTab({ url: 'https://nesiam.com/privacy.html#terms', container: 'iso' }) },
       { label: 'Website: nesiam.com', click: () => shell.openExternal('https://nesiam.com') }] }
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
