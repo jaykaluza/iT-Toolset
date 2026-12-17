@@ -179,3 +179,7 @@ select.field{width:100%;margin:4px 0;padding:8px;border:1px solid var(--line);bo
 .fold .vp.ok{background:#30a46c}.fold .vp.warn{background:#f5a524;color:#000}.fold .vp.danger{background:#e5484d}
 .fold .ch{margin-left:auto;font-size:16px;transition:transform .15s}.fold.open .ch{transform:rotate(90deg)}
 .fold>.fb{padding:6px 2px 2px}
+/* smaller action buttons in the side panels */
+#pbody .btn:not(.sm){padding:3px 10px;font-size:12px;border-radius:7px;line-height:1.35}
+#pbody .ccard .btn{font-size:10.5px;padding:1px 7px}
+#pbody .row{gap:6px;margin:4px 0}
