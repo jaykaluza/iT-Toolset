@@ -713,14 +713,20 @@ function wireTab(tab) {
   wc.on('will-redirect', (e, url) => { if (/^silo-action:/i.test(url)) { e.preventDefault(); return; } if (m365Protect(tab, url, e)) return; m365Nav(tab, url); });
   wc.on('did-navigate', (e, url) => m365Nav(tab, url));
   wc.setWindowOpenHandler(({ url }) => {
+    const strict = tab.container !== 'iso' && labelOf(tab.container) === 'restricted';
+    /* a click just happened and the page opens a blank window, then points it somewhere (Outlook does this to open a message): let it, in a small window that shares this tab's silo */
+    if ((!url || url === 'about:blank') && Date.now() - tab.lastInput < 2500 && !strict) return { action: 'allow', overrideBrowserWindowOptions: { width: 1100, height: 800, autoHideMenuBar: true, title: 'Silos Browser' } };
     if (!/^https?:/i.test(url)) return { action: 'deny' };
-    const byUser = Date.now() - tab.lastInput < 2500; const strict = tab.container !== 'iso' && labelOf(tab.container) === 'restricted';
+    /* the same site opening one of its own pages shortly after a click (it may fetch something first, so allow longer than for other sites) */
+    const sameSite = (() => { try { const a = policy.hostOf(url), b = tab.topHost || policy.hostOf(tab.url); return !!a && !!b && (policy.registrable(a) === policy.registrable(b) || (m365.isM365Host(a) && m365.isM365Host(b))); } catch (e) { return false; } })();
+    const byUser = Date.now() - tab.lastInput < (sameSite ? 15000 : 2500);
     /* a well-known sign-in provider opening its own page (single sign-on hand-offs lose the click): let it through, in the same container, and only list it. A Restricted container never does this. */
     const provider = !byUser && !strict ? providers.legitHandoff(tab.topHost || policy.hostOf(tab.url), url) : '';
     if (provider) { noteGuard(tab, 'popup-trusted', url, { url, provider }); createTab({ url, container: tab.container, proxied: tab.proxied }); return { action: 'deny' }; }
     if (!byUser || strict) { noteGuard(tab, strict ? 'popup-restricted' : 'popup', url, { url, canOpen: true }); toUi('toast', 'A page tried to open a new tab by itself. Blocked. See Containers & guard.'); return { action: 'deny' }; }
     createTab({ url, container: tab.container, proxied: tab.proxied }); return { action: 'deny' };
   });
+  wc.on('did-create-window', child => { child.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); child.setMenu(null); });
   wc.on('context-menu', (e, p) => {
     const items = [];
     if (p.linkURL) items.push({ label: 'Open link in new silo tab', click: () => createTab({ url: p.linkURL, container: 'iso', proxied: tab.proxied }) }, { label: 'Open link in this container', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied }) }, { label: 'Copy link address', click: () => require('electron').clipboard.writeText(p.linkURL) }, { type: 'separator' });
