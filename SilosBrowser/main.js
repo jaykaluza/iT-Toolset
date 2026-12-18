@@ -682,6 +682,7 @@ app.on('login', (e, wc, req, auth, cb) => {
 function containerInfo(name) { if (name === 'iso') return { label: 'Isolated', color: COLORS[0] }; const c = store.data.containers.find(x => x.name === name); return { label: name, color: c ? c.color : COLORS[1] }; }
 
 /* does the page show a menu of its own after a right-click (Outlook does)? Watch for a new floating box, then look for a menu element. */
+const mailHost = h => /(^|\.)outlook\./i.test(h || '') || !!(TEST && process.env.SILO_TEST_MAILHOST && h === process.env.SILO_TEST_MAILHOST);
 const OWN_WATCH_JS = '(()=>{window.__siloOwn=0;const big=n=>{if(n.nodeType!==1)return false;const r=n.getBoundingClientRect();if(r.width<60||r.height<40)return false;const p=getComputedStyle(n).position;return p==="fixed"||p==="absolute"||/menu/i.test(n.getAttribute("role")||"")||/menu|popover|flyout/i.test(String(n.className))};const o=new MutationObserver(m=>{for(const x of m)for(const n of x.addedNodes)if(big(n)||(n.querySelector&&[...n.querySelectorAll("[role=menu],[class*=enuPopover],[class*=ontextualMenu]")].some(big)))window.__siloOwn++});o.observe(document.documentElement,{childList:true,subtree:true,attributes:false});setTimeout(()=>o.disconnect(),2000)})()';
 const OWN_CHECK_JS = '(()=>{if(window.__siloOwn>0)return true;const v=e=>e.offsetWidth>20&&e.offsetHeight>20&&getComputedStyle(e).visibility!=="hidden";for(const e of document.querySelectorAll("[role=menu],[class*=enuPopover],[class*=ontextualMenu],[class*=ontextMenu],[class*=ontextmenu]"))if(v(e))return true;return false})()';
 let fallbackMenu = null, popupMenu = null;
@@ -769,6 +770,8 @@ function wireTab(tab) {
       setTimeout(async () => {
         if ((tab.ctxSeen || 0) >= t0 || wc.isDestroyed() || !win) return;
         let own = false; if (!force) { try { own = await wc.executeJavaScript(OWN_CHECK_JS); } catch (er) { /* a frame or a blocked page: assume none */ } }
+        /* Outlook on the web: the email list, the folders and the toolbar belong to Outlook and its own menu. Ours is only for the reading pane (a frame inside the page) and for message windows. */
+        if (!own && !force && mailHost(tab.topHost || policy.hostOf(tab.url))) { try { const z = wc.getZoomFactor ? wc.getZoomFactor() : 1; own = !(await wc.executeJavaScript('(()=>{const e=document.elementFromPoint(' + Math.round(mouse.x / z) + ',' + Math.round(mouse.y / z) + ');return !!e&&e.tagName==="IFRAME"})()')); } catch (er) { own = true; } }
         if (!own) showFallbackMenu(tab);
       }, 500); } });
   wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown') tab.lastInput = Date.now(); if (insp.on && mouse.type === 'mouseDown' && (mouse.button === 'left' || mouse.button === 'middle')) inspectAction(tab, { x: mouse.x, y: mouse.y }); });
