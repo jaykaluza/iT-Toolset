@@ -1107,10 +1107,10 @@ const SHOT_MAX = 16384, SHOT_AREA = 60e6, SHOT_TAIL = 700, SHOT_SLICES = 600, SH
 /* The little viewer that shows what was captured: crop, copy to the clipboard, or save to Downloads. Nothing is written to disk until you press Save. */
 let shotWin = null, shotData = null;
 const shotOk = e => !!shotWin && !shotWin.isDestroyed() && e.sender === shotWin.webContents;
-function openShotViewer(png, tab, cut, full) {
+function openShotViewer(png, tab, cut, full, pagePx) {
   if (TEST) global.__lastShot = png;
   if (shotWin && !shotWin.isDestroyed()) shotWin.close();
-  rmShotDir(); shotData = { png, host: siteName(tab.url), cut, full: full || null };
+  rmShotDir(); shotData = { png, host: siteName(tab.url), cut, full: full || null, pagePx: pagePx || 0 };
   const z = shotWin = new BrowserWindow({ parent: win, width: 980, height: 740, minWidth: 560, minHeight: 360, title: 'Screenshot', show: false, autoHideMenuBar: true, backgroundColor: '#e9eef3',
     webPreferences: { preload: path.join(__dirname, 'ui', 'shot-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   z.setMenuBarVisibility(false);
@@ -1165,6 +1165,15 @@ async function shotSaveWhole(fmt) {
   const f = shotData.full, rd = p => fs.readFileSync(p), stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-'), base = media.safeName(shotData.host) + ' screenshot ' + stamp, dir = app.getPath('downloads'), files = [];
   const write = (name, ext, b) => { const out = media.uniquePath(dir, name, ext, fs.existsSync); fs.writeFileSync(out, b); files.push({ out, n: b.length }); };
   if (fmt === 'pdf') {
+    const pages = [], q = f.files.length > 60 ? 75 : 90, ph = Math.max(200, shotData.pagePx || Math.round(f.w * A4_RATIO)), H = f.heights.reduce((x, y) => x + y, 0);
+    for (let y0 = 0; y0 < H;) {   // a page is cut from the slices it spans, so a page never breaks where two slices meet
+      await tick(); let h = Math.min(ph, H - y0); if (H - (y0 + h) < Math.round(ph * 0.08)) h = H - y0; toUi('toast', 'Saving\u2026 page ' + (pages.length + 1));
+      const bmps = []; let top = 0;
+      for (let i = 0; i < f.files.length; i++) { const sh = f.heights[i], a0 = Math.max(y0, top), b0 = Math.min(y0 + h, top + sh); if (b0 > a0) { const im = nativeImage.createFromBuffer(rd(f.files[i])); bmps.push((a0 === top && b0 === top + sh ? im : im.crop({ x: 0, y: a0 - top, width: f.w, height: b0 - a0 })).toBitmap()); } top += sh; }
+      const all = Buffer.concat(bmps); pages.push({ jpeg: nativeImage.createFromBitmap(all, { width: f.w, height: h }).toJPEG(q), w: f.w, h }); y0 += h;
+    }
+    write(base, '.pdf', require('./src/pdf').buildImagePdf(pages));
+  } else if (fmt === 'pdf1') {
     const strips = [], q = f.files.length > 60 ? 75 : 90;   // very many slices: smaller JPEGs keep the file buildable
     for (const fp of f.files) { await tick(); toUi('toast', 'Saving\u2026 ' + (strips.length + 1) + ' of ' + f.files.length); const im = nativeImage.createFromBuffer(rd(fp)), sz = im.getSize(); strips.push({ jpeg: im.toJPEG(q), w: sz.width, h: sz.height }); }
     write(base, '.pdf', require('./src/pdf').buildLongPdf(strips));
@@ -1175,6 +1184,18 @@ async function shotSaveWhole(fmt) {
   pushState(); toUi('dl-done');
   return { ok: true, name: path.basename(files[0].out), path: files[0].out, count: files.length };
 }
+/* Cut a picture into A4-shaped pages (the page is as tall as an A4 sheet is for this picture's width). A sliver at the end joins the last page instead of making a page of its own. */
+const A4_RATIO = 842 / 595;
+/* the page length in picture pixels: the long page (so many window-heights), but never taller than a PDF page may be (14400 pt at 595 pt wide) */
+const pagePxFor = (picW, cssW, pageCss) => Math.max(400, Math.min(Math.round(pageCss * picW / Math.max(1, cssW)), Math.floor(14400 * picW / 595)));
+function paginateJpeg(img, q, pagePx) {
+  const sz = img.getSize(), ph = Math.max(200, pagePx || Math.round(sz.width * A4_RATIO)), out = [];
+  for (let y = 0; y < sz.height;) {
+    let h = Math.min(ph, sz.height - y); if (sz.height - (y + h) < Math.round(ph * 0.08)) h = sz.height - y;
+    out.push({ jpeg: (y === 0 && h === sz.height ? img : img.crop({ x: 0, y, width: sz.width, height: h })).toJPEG(q), w: sz.width, h }); y += h;
+  }
+  return out;
+}
 /* PNG (as captured), JPG, GIF (256 colours) or PDF (A4 wide, cut into pages if very tall). */
 function shotConvert(png, fmt) {
   if (fmt === 'png') return png;
@@ -1182,18 +1203,19 @@ function shotConvert(png, fmt) {
   const sz = img.getSize();
   if (fmt === 'jpg') return img.toJPEG(92);
   if (fmt === 'gif') return require('./src/gif').encodeGif(img.toBitmap(), sz.width, sz.height);
+  if (fmt === 'pdf') return require('./src/pdf').buildImagePdf(paginateJpeg(img, 90, shotData && shotData.pagePx));   // long pages of the length chosen at capture (A4-shaped when unknown)
   const strips = []; for (let y = 0; y < sz.height; y += 15000) { const h = Math.min(15000, sz.height - y); strips.push({ jpeg: (y === 0 && h === sz.height ? img : img.crop({ x: 0, y, width: sz.width, height: h })).toJPEG(92), w: sz.width, h }); }
-  return require('./src/pdf').buildLongPdf(strips);   // one long page, no breaks
+  return require('./src/pdf').buildLongPdf(strips);   // 'pdf1': one long page, no breaks
 }
 ipcMain.handle('shot:save', async (e, buf, fmt, whole) => {
   if (!shotOk(e)) return { ok: false, msg: 'not allowed' };
-  fmt = ['png', 'jpg', 'gif', 'pdf'].includes(fmt) ? fmt : 'png';
+  fmt = ['png', 'jpg', 'gif', 'pdf', 'pdf1'].includes(fmt) ? fmt : 'png';
   try {
     if (whole === true && shotData && shotData.full) return await shotSaveWhole(fmt);
     const src = Buffer.from(buf); if (!src.length || src.length > 200 * 1024 * 1024 || src.readUInt32BE(0) !== 0x89504e47) return { ok: false, msg: 'that is not a picture' };
     const b = shotConvert(src, fmt);
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-    const out = media.uniquePath(app.getPath('downloads'), media.safeName(shotData ? shotData.host : 'page') + ' screenshot ' + stamp, '.' + fmt, fs.existsSync);
+    const out = media.uniquePath(app.getPath('downloads'), media.safeName(shotData ? shotData.host : 'page') + ' screenshot ' + stamp, '.' + (fmt === 'pdf1' ? 'pdf' : fmt), fs.existsSync);
     fs.writeFileSync(out, b); const n = b.length;
     downloads.unshift({ id: ++dlSeq, name: path.basename(out), kind: 'file', state: 'completed', received: n, total: n, path: out, error: '' }); pushState(); toUi('dl-done');
     return { ok: true, name: path.basename(out), path: out };
@@ -1241,6 +1263,8 @@ async function expandScroller(d) {
 async function restoreScroller(d) { try { await d.sendCommand('Runtime.evaluate', { expression: '(()=>{const s=window.__siloRestore||[];for(const [e,c] of s)e.style.cssText=c;window.__siloRestore=null;scrollTo(0,0)})()', returnByValue: true }); } catch (e) { /* page gone */ } }
 /* The screenshot choices: what is visible now (the default), the entire document (up to 10 pages of the window's height), or an area you drag a box around. */
 const SHOT_PAGES = 10;
+/* One "page" of a screenshot is a long page: 10 window-heights. "Up to 10 pages" is therefore up to 100 window-heights, saved as a PDF of up to 10 long pages. */
+const SHOT_PAGE_WINDOWS = (TEST && +process.env.SILO_TEST_PAGE_WINDOWS) || 10;
 function screenshotMenuTemplate(getTab, accel) {
   const go = mode => () => { const t = getTab(); if (t) screenshotPage(t, mode); };
   return [{ label: 'Currently visible (default)', accelerator: accel ? (process.platform === 'darwin' ? 'Cmd' : 'Ctrl') + '+Shift+S' : undefined, click: go('visible') }, { label: 'Entire document (up to ' + SHOT_PAGES + ' pages)', click: go('full') }, { label: 'Entire page, the whole thing', click: go('all') }, { label: 'Select an area\u2026', click: go('area') }, { label: 'Whole window (not just the pane)', click: go('window') }];
@@ -1263,7 +1287,7 @@ const FIND_SCROLLER_JS = (px, py) => '(()=>{const de=document.documentElement;if
 const SCROLL_TO_JS = y => '(()=>{const e=document.querySelector("[data-silo-sc]");if(!e)return null;e.scrollTop=' + Math.max(0, Math.round(y)) + ';const b=e.getBoundingClientRect();return{top:e.scrollTop,max:e.scrollHeight-e.clientHeight,x:b.x+e.clientLeft,y:b.y+e.clientTop,w:e.clientWidth,h:e.clientHeight}})()'   // the inside of the panel: no scrollbar, no border;
 async function shotScroller(t, mode, sc) {
   const wc = t.wc, z = wc.getZoomFactor ? wc.getZoomFactor() : 1, origTop = sc.top;
-  const maxPx = mode === 'all' ? Infinity : SHOT_PAGES * sc.vh;   // "pages" are window heights, as for a normal page
+  const maxPx = mode === 'all' ? Infinity : SHOT_PAGES * SHOT_PAGE_WINDOWS * sc.vh;   // up to 10 long pages
   const bufs = []; let total = 0, area = 0, cut = false, y = 0, lastTop = -1, W = 0, covered = 0;
   toUi('toast', 'Capturing the panel you clicked in, a screenful at a time\u2026');
   try {
@@ -1286,7 +1310,7 @@ async function shotScroller(t, mode, sc) {
   } finally { try { await wc.executeJavaScript('(()=>{const e=document.querySelector("[data-silo-sc]");if(e){e.scrollTop=' + (+origTop || 0) + ';e.removeAttribute("data-silo-sc")}})()'); } catch (e) { /* gone */ } }
   if (!bufs.length) { toUi('toast', 'Could not capture that panel.'); return { ok: false }; }
   const png = stitchPngs(bufs); const im = nativeImage.createFromBuffer(png), size = im.getSize();
-  openShotViewer(png, t, cut, null); return { ok: true, width: size.width, height: size.height, cut, slices: bufs.length, panel: true };
+  openShotViewer(png, t, cut, null, Math.max(400, Math.min(Math.round(SHOT_PAGE_WINDOWS * sc.vh * size.height / Math.max(1, total)), Math.floor(14400 * size.width / 595)))); return { ok: true, width: size.width, height: size.height, cut, slices: bufs.length, panel: true };
 }
 async function screenshotPage(t, mode) {
   mode = mode || 'full';
@@ -1334,7 +1358,7 @@ async function screenshotPage(t, mode) {
     const w = Math.max(1, Math.min(SHOT_MAX, Math.ceil(cs.width)));
     /* One browser capture is limited to about 16000 device pixels, so a taller page is taken in slices from the top and the slices are stacked into one long picture. The total is capped by memory (SHOT_AREA pixels). */
 const vhCss = Math.max(300, Math.round((m.cssLayoutViewport && m.cssLayoutViewport.clientHeight) || 700));   // one "page" is the window's height
-    const sliceCss = Math.max(500, Math.floor(15000 / dsf)), maxCss = Math.min(sliceCss * SHOT_SLICES, mode === 'all' ? Infinity : SHOT_PAGES * vhCss);   // 'all' has no page limit, only the memory and disk safety limits
+    const sliceCss = Math.max(500, Math.floor(15000 / dsf)), maxCss = Math.min(sliceCss * SHOT_SLICES, mode === 'all' ? Infinity : SHOT_PAGES * SHOT_PAGE_WINDOWS * vhCss);   // up to 10 long pages   // 'all' has no page limit, only the memory and disk safety limits
     /* Pages often report a height a little shorter than what they draw (footers, late ads), so a margin past it is captured and the empty area below the real content is trimmed off the last slice afterwards. */
     const hh = Math.max(1, Math.min(Math.ceil(cs.height) + SHOT_TAIL, maxCss)); let cut = cs.height > maxCss;
     const grab = async (y, hgt) => Buffer.from((await d.sendCommand('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, captureBeyondViewport: true, fromSurface: true, clip: { x: 0, y, width: w, height: hgt, scale: 1 } })).data, 'base64');
@@ -1357,7 +1381,7 @@ const vhCss = Math.max(300, Math.round((m.cssLayoutViewport && m.cssLayoutViewpo
     if (isLong) { const pv = await buildPreview(files, d0.w); png = pv.png; full = { files, perPart, dir, w: d0.w, heights, prevW: pv.pw, prevH: pv.ph }; }
     else png = dir ? stitchPngs(files.map(p => fs.readFileSync(p))) : keep[0];
     tm.push('total ' + (Date.now() - T0)); if (process.env.SILO_SHOT_TIMING) console.log('[shot]', tm.join(', '));
-    openShotViewer(png, t, cut, full);
+    openShotViewer(png, t, cut, full, pagePxFor(d0.w, w, SHOT_PAGE_WINDOWS * vhCss));
     try { await d.sendCommand('Runtime.evaluate', { expression: 'scrollTo(0,' + (+origY || 0) + ')' }); } catch (e) { /* page gone */ }
     if (dir && !isLong) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* ignore */ } }
     return { ok: true, width: w, height: hh, cut, slices, parts: Math.ceil(slices / perPart) };
@@ -2238,7 +2262,7 @@ app.whenReady().then(widevineGate).then(() => {
   if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (TEST) global.__silo = { openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
