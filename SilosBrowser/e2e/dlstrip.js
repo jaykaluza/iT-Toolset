@@ -5,8 +5,13 @@ const { _electron: electron } = require('playwright'); const path = require('pat
   const chk = (n, ok, e) => { console.log((ok ? 'PASS ' : 'FAIL ') + n + (e ? ' ' + e : '')); if (!ok) fails++; };
   const done = { id: 1, name: 'screenshot.pdf', kind: 'file', state: 'completed', received: 100, total: 100, path: '', error: '' };
   await win.evaluate(d => { S.downloads = [d]; try { if (S.panelOpen) closePanel(); openPanel('media'); } catch (e) {} }, done); await wait(800);
-  chk('finished downloads are not listed under Audio and video', (await win.locator('#pbody .dlstrip').count()) === 0 && !/Recent/.test(await win.textContent('#pbody')));
-  await win.evaluate(d => { S.downloads = [Object.assign({}, d, { id: 2, name: 'video.mp4', state: 'progressing', received: 40 })]; drawPanel(); }, done); await wait(500);
-  chk('a download that is still being saved still shows its progress', (await win.locator('#pbody .dlstrip').count()) === 1 && /Saving/.test(await win.textContent('#pbody .dlstrip')));
+  chk('no download list inside the Audio and video panel', (await win.locator('#pbody .dlstrip').count()) === 0 && !/Recent/.test(await win.textContent('#pbody')));
+  await app.evaluate(() => { global.__dlPopCalls = []; });
+  await win.evaluate(d => { S.downloads = [Object.assign({}, d, { id: 2, name: 'video.mp4', state: 'progressing', received: 40 })]; render(); }, done); await wait(500);
+  const pops = await app.evaluate(() => global.__dlPopCalls);
+  chk('a save that starts opens the small popup under the download arrow', pops.length === 1 && pops[0] === true, JSON.stringify(pops));
+  chk('and the Audio and video panel still has no list of its own', (await win.locator('#pbody .dlstrip').count()) === 0);
+  await win.evaluate(d => { render(); }, done); await wait(300);
+  chk('the popup is asked for once per download, not on every refresh', (await app.evaluate(() => global.__dlPopCalls.length)) === 1);
   await app.close(); process.exit(fails ? 1 : 0);
 })().catch(e => { console.error('ERR', e); process.exit(2); });

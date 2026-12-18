@@ -13,7 +13,7 @@ function h(tag, props, ...kids) {
   for (const c of kids.flat(Infinity)) { if (c == null || c === false) continue; e.append(c.nodeType ? c : document.createTextNode(String(c))); }
   return e;
 }
-let S = null, panel = null;
+let S = null, panel = null; const dlSeenBusy = new Set();
 const upd = { current: '', latest: '', newer: false, canDownload: false, busy: false, msg: '' };
 function checkUpdates() { upd.busy = true; upd.msg = ''; drawPanel(); call('update:check').then(r => { upd.busy = false; Object.assign(upd, { newer: false, canDownload: false }, r); upd.msg = r.error ? r.error : r.note ? r.note : r.newer ? 'Version ' + r.latest + ' is available.' + (r.canDownload ? ' The download is checked against the release checksum before you run it.' : '') : 'You have the latest version (' + r.current + ').'; drawPanel(); }); }
 const SVGA = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">';
@@ -101,6 +101,7 @@ function render() {
   fitBm();
   const up = $('#updpill'); up.hidden = !S.update; if (S.update) { up.textContent = 'Update ' + S.update.latest; Object.assign(upd, { latest: S.update.latest, newer: true, canDownload: !!S.update.canDownload }); }
   const act = S.downloads.filter(d => d.state === 'progressing'), btn = $('#dlbtn');
+  for (const d of act) if (!dlSeenBusy.has(d.id)) { dlSeenBusy.add(d.id); if (typeof dlPop === 'function') setTimeout(() => dlPop(true), 0); }   // a save has started: its progress shows in the small popup under the download arrow
   const known = act.filter(d => d.total > 0), avg = known.length ? Math.round(known.reduce((s, d) => s + dlPct(d), 0) / known.length) : 0;
   btn.classList.toggle('dl', act.length > 0); btn.classList.toggle('indet', act.length > 0 && !known.length); btn.style.setProperty('--p', String(avg));
   $('#dln').textContent = act.length ? String(act.length) : '';
@@ -455,13 +456,6 @@ function dlItem(d) {
     h('div', { class: 'row' }, done ? h('button', { class: 'btn pri', text: 'Open', title: 'Open or run this file', onclick: () => call('download:open', d.id).then(r => { if (r && r.msg) toast(r.msg); }) }) : null, done ? h('button', { class: 'btn', text: 'Verify', title: 'Compare its SHA-256 with the official one on GitHub (Silos downloads)', onclick: () => { dlVerify[d.id] = 'busy'; drawPanel(); call('download:verify', d.id).then(r => { dlVerify[d.id] = r; drawPanel(); }); } }) : null, d.state === 'completed' ? h('button', { class: 'btn', text: '\u{1F4C1} Show in folder', title: 'Show in folder', onclick: () => call('download:show', d.id).then(r => r === 'folder' && toast('Opened the Downloads folder')) }) : null,
       d.state === 'progressing' ? h('button', { class: 'btn dng', text: 'Cancel', onclick: () => call('download:cancel', d.id) }) : null));
 }
-/* Sticky strip at the top of the audio/video panel: progress stays next to the Save buttons. */
-function dlStrip() {
-  const busy = S.downloads.filter(d => d.state === 'progressing');
-  if (!busy.length) return null;   // only what is being saved right now: finished files (screenshots, saved pages) stay in All downloads
-  return h('div', { class: 'dlstrip' }, h('h3', { text: 'Saving…' }), busy.map(dlItem),
-    h('button', { class: 'btn', text: 'All downloads', onclick: () => openPanel('downloads') }));
-}
 /* ---- record what the tab in front shows and plays ---- */
 const recorders = new Map();
 async function startRecording(audioOnly) {
@@ -598,7 +592,6 @@ function drawPanel() {
     title.textContent = 'Audio and video';
     const wrap = h('div', { class: 'mp' }); body.append(wrap);
     wrap.append(h('div', { class: 'mphead' }, h('span', { class: 'hint', text: 'Download copies a file. Record films the tab.' }), h('button', { class: 'linkbtn', type: 'button', text: 'How it works', onclick: () => { panel = 'mediahelp'; drawPanel(); body.scrollTop = 0; } })));
-    const strip = dlStrip(); if (strip) wrap.append(strip);
     const rc = recording();
     const biggest = k => S.media.filter(m => m.kind === k).sort((x, y) => (y.size || 0) - (x.size || 0))[0];
     const bv = biggest('video'), ba = biggest('audio');
