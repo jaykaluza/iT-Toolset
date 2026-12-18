@@ -47,9 +47,9 @@ const THEME_ACCENTS = [
   { id: 'vividgreen', label: 'Vivid green', light: ['#22c55e', '#04210f'], dark: ['#4ade80', '#04210f'], fgLight: '#15803d' }
 ];
 const darkMq = matchMedia('(prefers-color-scheme: dark)'); const isDark = () => darkMq.matches;
-function themeOf() { const t = (S && S.settings && S.settings.theme) || {}; return { mode: ['system', 'light', 'dark'].includes(t.mode) ? t.mode : 'system', accent: THEME_ACCENTS.some(a => a.id === t.accent) ? t.accent : 'lagoon' }; }
+function themeOf() { const t = (S && S.settings && S.settings.theme) || {}; return { mode: ['system', 'light', 'dark'].includes(t.mode) ? t.mode : 'system', accent: THEME_ACCENTS.some(a => a.id === t.accent) ? t.accent : 'lagoon', comfort: ['off', 'soft', 'night'].includes(t.comfort) ? t.comfort : 'off' }; }
 function pushChrome() { const cs = getComputedStyle(document.documentElement), a = cs.getPropertyValue('--bar').trim(), k = cs.getPropertyValue('--bar-ink').trim(); if (a + k !== pushChrome.last) { pushChrome.last = a + k; call('chrome:colors', a, k); } }
-function applyTheme() { const a = THEME_ACCENTS.find(x => x.id === themeOf().accent); /* Dark mode keeps the same accent as light mode (the same bar, buttons and badges). Only the accent used as thin text or lines on a dark surface is the lighter variant, so it stays readable. */
+function applyTheme() { document.documentElement.dataset.comfort = themeOf().comfort; const a = THEME_ACCENTS.find(x => x.id === themeOf().accent); /* Dark mode keeps the same accent as light mode (the same bar, buttons and badges). Only the accent used as thin text or lines on a dark surface is the lighter variant, so it stays readable. */
   const c = a.light; const r = document.documentElement.style; r.setProperty('--accent', c[0]); r.setProperty('--accent-ink', c[1]); r.setProperty('--accent-fg', isDark() ? a.dark[0] : (a.fgLight || c[0])); const orig = a.id === 'original'; const O = { '--bar': 'var(--bg)', '--bar-ink': 'var(--ink)', '--tabbg': 'var(--tab)', '--chrome': 'var(--panel)', '--barhi': 'color-mix(in srgb,var(--ink) 12%,var(--bg))' }; for (const k in O) { if (orig) r.setProperty(k, O[k]); else r.removeProperty(k); } pushChrome(); }
 darkMq.addEventListener('change', () => { applyTheme(); if (S && S.panelOpen && panel === 'theme') drawPanel(); });
 
@@ -729,6 +729,7 @@ function drawPanel() {
     title.textContent = 'Theme'; const th = themeOf();
     body.append(
       h('div', { class: 'sec' }, h('h3', { text: 'Appearance' }), seg([['system', 'Match my PC'], ['light', 'Light'], ['dark', 'Dark']], th.mode, v => call('settings:set', { theme: { mode: v } }))),
+      h('div', { class: 'sec' }, h('h3', { text: 'Eye comfort' }), seg([['off', 'Off'], ['soft', 'Soft warm'], ['night', 'Night']], th.comfort, v => call('settings:set', { theme: { comfort: v } })), h('div', { class: 'hint', text: 'Easier on the eyes for long reading: warm, softer colors for the browser, and a gentle warm, dimmer wash over web pages that cuts blue light and the glare of pure white. Night is the warmest and dimmest. Pictures and videos keep their shape, only their tone is warmed.' })),
       h('div', { class: 'sec' }, h('h3', { text: 'Color' }),
         h('div', { class: 'swatches', role: 'group', 'aria-label': 'Accent color' }, THEME_ACCENTS.filter(a => a.id !== 'original').map(a => h('button', { type: 'button', class: 'swatch', title: a.label, 'aria-label': a.label, 'aria-pressed': String(a.id === th.accent), style: 'background:' + a.light[0], onclick: () => call('settings:set', { theme: { accent: a.id } }) }, a.id === th.accent ? '\u2713' : ''))),
         h('div', { class: 'hint', text: 'Selected: ' + THEME_ACCENTS.find(a => a.id === th.accent).label + '. Colors the top row, tab strip, toolbar, side panels and the frame around the page. Light and dark also set the page background, the new-tab page and websites that follow your preference.' }),

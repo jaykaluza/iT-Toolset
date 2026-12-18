@@ -185,3 +185,9 @@ select.field{width:100%;margin:4px 0;padding:8px;border:1px solid var(--line);bo
 #pbody .row{gap:6px;margin:4px 0}
 #pbody .seg button{padding:3px 6px;font-size:11px}   /* the choice buttons (cookies, search engine, history range, tabs) match the small buttons */
 #pbody .gh,#pbody .fh{font-size:12px;padding-top:5px;padding-bottom:5px}
+
+/* eye comfort: warm, softer colors, no pure white, no harsh contrast */
+:root[data-comfort=soft],:root[data-comfort=night]{--bg:#ebe2cf;--panel:#f4eddf;--ink:#3a3125;--muted:#6c604d;--line:#d5c8ac;--tab:#e1d6be;--tabon:#f4eddf}
+:root[data-comfort=night]{--bg:#e2d6bc;--panel:#ece2cd;--ink:#352c20;--muted:#665a47;--line:#cdbf9f;--tab:#d8cbaf;--tabon:#ece2cd}
+@media (prefers-color-scheme:dark){:root[data-comfort=soft],:root[data-comfort=night]{--bg:#1c1913;--panel:#25211a;--ink:#d9cfba;--muted:#a09580;--line:#383122;--tab:#2b261d;--tabon:#25211a}
+:root[data-comfort=night]{--bg:#171410;--panel:#1f1b15;--ink:#cfc4ad;--muted:#968b76;--line:#31291d;--tab:#241f18;--tabon:#1f1b15}}

@@ -24,7 +24,7 @@ const DEFAULTS = {
     freezeBackground: true,
     historyDays: 90,
     secureDns: 'off',
-    theme: { mode: 'system', accent: 'lagoon' },
+    theme: { mode: 'system', accent: 'lagoon', comfort: 'off' },
     proxy: { enabled: false, rule: '', user: '', pass: '', scope: 'all', killSwitch: true },
     ytdlpPath: 'yt-dlp',
     ffmpegPath: 'ffmpeg'

@@ -538,6 +538,14 @@ async function resolvesToPrivate(ses, host) {
 }
 
 /* Theme: light, dark or follow the PC. nativeTheme drives prefers-color-scheme for the toolbar, the internal pages and websites alike. */
+const THEME_COMFORT = ['off', 'soft', 'night'];
+/* Eye comfort: a warm, slightly dimmer wash over every web page (a fixed layer multiplied over the page, so layout and fixed elements are untouched), and warm low-contrast colors for the browser itself. It cuts the blue light and the glare of pure white. */
+const COMFORT_CSS = { soft: 'html::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:2147483647;background:rgb(255,238,208);mix-blend-mode:multiply;opacity:.5}', night: 'html::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:2147483647;background:rgb(255,212,156);mix-blend-mode:multiply;opacity:.66}' };
+async function applyComfort(wcOwner) {
+  const wc = wcOwner.wc || wcOwner; if (!wc || wc.isDestroyed() || wcOwner.special) return;
+  if (wcOwner.comfortKey) { try { await wc.removeInsertedCSS(wcOwner.comfortKey); } catch (e) { /* the page changed */ } wcOwner.comfortKey = null; }
+  const css = COMFORT_CSS[(S().theme || {}).comfort]; if (css) { try { wcOwner.comfortKey = await wc.insertCSS(css); } catch (e) { /* not a page */ } }
+}
 const THEME_MODES = ['system', 'light', 'dark'], THEME_ACCENTS = [['lagoon', 'Lagoon'], ['cobalt', 'Cobalt'], ['orchid', 'Orchid'], ['clementine', 'Clementine'], ['pistachio', 'Pistachio'], ['raspberry', 'Raspberry'], ['eucalyptus', 'Eucalyptus'], ['slate', 'Slate'], ['midnight', 'Midnight'], ['garnet', 'Garnet'], ['frost', 'Frost'], ['lemon', 'Lemon'], ['brightblue', 'Bright blue'], ['vividgreen', 'Vivid green'], ['original', 'Original']];
 function applyTheme() { const th = S().theme || {}; nativeTheme.themeSource = THEME_MODES.includes(th.mode) ? th.mode : 'system'; paintPages(); }
 /* The page area is white or dark to match the chosen mode (before a page paints and wherever it sets no color of its own). */
@@ -549,6 +557,7 @@ function setTheme(p) {
   const s = S(); s.theme = Object.assign({ mode: 'system', accent: 'lagoon' }, s.theme);
   if (THEME_MODES.includes(p.mode)) s.theme.mode = p.mode;
   if (THEME_ACCENTS.some(a => a[0] === p.accent)) s.theme.accent = p.accent;
+  if (THEME_COMFORT.includes(p.comfort)) { s.theme.comfort = p.comfort; for (const t of tabs.values()) applyComfort(t); }
   applyTheme(); layout(); store.save(); pushState();
 }
 
@@ -759,6 +768,7 @@ function wireTab(tab) {
   wc.on('leave-html-full-screen', () => { if (!win) return; htmlFs = false; if (!winWasFs) win.setFullScreen(false); layout(); pushState(); });
   wc.on('page-favicon-updated', (e, favs) => { const f = (favs || []).find(x => /^https?:|^data:image\/(png|jpeg|gif|x-icon)/i.test(x)); if (f && /^https?:/i.test(tab.url || '')) cacheIcon(tab, f); });
   wc.on('dom-ready', () => hideAds(tab));
+  wc.on('dom-ready', () => { tab.comfortKey = null; applyComfort(tab); });   // a new document: put the eye-comfort wash on it
   wc.on('did-finish-load', () => { hideAds(tab); setTimeout(() => inspectScan(tab), 400); setTimeout(() => checkTab(tab, true), 500); });
   wc.on('did-frame-finish-load', () => updPdf(tab)); wc.on('did-navigate', () => updPdf(tab));
   wc.on('did-navigate', () => { tab.threat = null; tab.threatShown = ''; setTimeout(() => checkTab(tab, false), 0); });
@@ -806,7 +816,8 @@ function wireTab(tab) {
   });
   /* A window the page opened for itself after your click (Outlook's message window): same silo, a menu of its own, and links in it open as tabs of the same container. */
   wc.on('did-create-window', child => {
-    const cw = child.webContents; let childInput = 0; child.setMenu(null);
+    const cw = child.webContents; let childInput = 0; child.setMenu(null); const cwOwner = { wc: cw, comfortKey: null };
+    cw.on('dom-ready', () => { cwOwner.comfortKey = null; applyComfort(cwOwner); });
     let childCtx = 0;
     cw.on('before-mouse-event', (e, m) => {
       if (m.type === 'mouseDown') childInput = Date.now();
