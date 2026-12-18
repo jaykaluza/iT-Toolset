@@ -21,6 +21,11 @@ const { _electron: electron } = require('playwright'); const http = require('htt
   await app.evaluate(() => { const m = global.__menus[global.__menus.length - 1]; m.items.find(i => i.label === 'Scan this page for QR codes').click(); }); await wait(2500);
   t = await inv('threat:get'); chk('choosing it reads the QR code', (t.results || []).some(r => r.text === 'https://micr0soft-login.xyz/verify?u=a'), JSON.stringify((t.results || []).map(r => r.text)));
   chk('and opens the result panel with a red Threat header', await win.isVisible('#panel') && (await win.locator('#pbody .fold.danger .vp', { hasText: 'Threat' }).count()) >= 1);
+  // every scan starts with an empty list: scanning again shows one result, not two
+  await app.evaluate(() => { const m = global.__menus[global.__menus.length - 1]; m.items.find(i => i.label === 'Scan this page for QR codes').click(); }); await wait(2500);
+  t = await inv('threat:get'); chk('scanning again clears the previous results (still one QR result)', (t.results || []).filter(r => r.text === 'https://micr0soft-login.xyz/verify?u=a').length === 1 && (t.results || []).length === 1, JSON.stringify((t.results || []).map(r => r.text)));
+  await win.evaluate(() => window.silo.invoke('qr:page')); await wait(2500);
+  t = await inv('threat:get'); chk('the Scan this page button clears them too', (t.results || []).length === 1, String((t.results || []).length));
   // a scan of a very busy picture must not freeze the browser
   const lag = await app.evaluate(async (el) => { const { nativeImage } = el; const w = 2560, h = 1440, b = Buffer.alloc(w * h * 4); for (let i = 0; i < b.length; i += 4) { const v = (Math.imul(i / 4, 2654435761) >>> 24) & 255; b[i] = b[i + 1] = b[i + 2] = v; b[i + 3] = 255; }
     const img = nativeImage.createFromBitmap(b, { width: w, height: h }); let last = Date.now(), max = 0; const iv = setInterval(() => { const n = Date.now(); max = Math.max(max, n - last); last = n; }, 50);
