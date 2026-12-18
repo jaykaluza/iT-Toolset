@@ -10,7 +10,7 @@ const { _electron: electron } = require('playwright'); const http = require('htt
   const aid = () => app.evaluate(() => global.__silo.stateForUi().activeId);
   await inv('nav:go', await aid(), base + '/'); await wait(1800);
   const labels = await app.evaluate(() => global.__silo.screenshotMenuTemplate(() => null, true).map(i => i.label));
-  chk('four choices, the visible part first (default)', labels.length === 4 && /^Currently visible \(default\)/.test(labels[0]) && /^Entire document \(up to 10 pages\)/.test(labels[1]) && /^Entire page, the whole thing/.test(labels[2]) && /^Select an area/.test(labels[3]), JSON.stringify(labels));
+  chk('five choices, the visible part first (default)', labels.length === 5 && /^Currently visible \(default\)/.test(labels[0]) && /^Entire document \(up to 10 pages\)/.test(labels[1]) && /^Entire page, the whole thing/.test(labels[2]) && /^Select an area/.test(labels[3]) && /^Whole window/.test(labels[4]), JSON.stringify(labels));
   const vh = await app.evaluate(() => [...global.__silo.tabs.values()][0].wc.executeJavaScript('innerHeight'));
   let r = await app.evaluate(() => global.__silo.screenshotPage([...global.__silo.tabs.values()][0], 'visible'));
   chk('currently visible: just the window (' + vh + ' px high)', r.ok && Math.abs(r.height - vh) <= 3, JSON.stringify(r));

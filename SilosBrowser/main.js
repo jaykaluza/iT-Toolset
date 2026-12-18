@@ -775,7 +775,7 @@ function wireTab(tab) {
         if (!own && !force && !tab.isPdf && mailHost(tab.topHost || policy.hostOf(tab.url))) { try { const z = wc.getZoomFactor ? wc.getZoomFactor() : 1; const inFrame = await quick(wc.executeJavaScript('(()=>{const e=document.elementFromPoint(' + Math.round(mouse.x / z) + ',' + Math.round(mouse.y / z) + ');return !!e&&!!(e.closest&&e.closest("iframe,embed,object"))||(!!e&&/^(IFRAME|EMBED|OBJECT)$/.test(e.tagName))})()')); own = inFrame === false; } catch (er) { own = true; } }
         if (!own) showFallbackMenu(tab);
       }, 500); } });
-  wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown') tab.lastInput = Date.now(); if (insp.on && mouse.type === 'mouseDown' && (mouse.button === 'left' || mouse.button === 'middle')) inspectAction(tab, { x: mouse.x, y: mouse.y }); });
+  wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown') { tab.lastInput = Date.now(); if (mouse.button === 'left') tab.lastClick = { x: mouse.x, y: mouse.y }; } if (insp.on && mouse.type === 'mouseDown' && (mouse.button === 'left' || mouse.button === 'middle')) inspectAction(tab, { x: mouse.x, y: mouse.y }); });
   wc.on('before-input-event', (e, input) => {
     if (input.key === 'Shift') tab.shiftDown = input.type === 'keyDown';
     if (input.type === 'keyDown') tab.lastInput = Date.now();
@@ -1241,7 +1241,7 @@ async function restoreScroller(d) { try { await d.sendCommand('Runtime.evaluate'
 const SHOT_PAGES = 10;
 function screenshotMenuTemplate(getTab, accel) {
   const go = mode => () => { const t = getTab(); if (t) screenshotPage(t, mode); };
-  return [{ label: 'Currently visible (default)', accelerator: accel ? (process.platform === 'darwin' ? 'Cmd' : 'Ctrl') + '+Shift+S' : undefined, click: go('visible') }, { label: 'Entire document (up to ' + SHOT_PAGES + ' pages)', click: go('full') }, { label: 'Entire page, the whole thing', click: go('all') }, { label: 'Select an area\u2026', click: go('area') }];
+  return [{ label: 'Currently visible (default)', accelerator: accel ? (process.platform === 'darwin' ? 'Cmd' : 'Ctrl') + '+Shift+S' : undefined, click: go('visible') }, { label: 'Entire document (up to ' + SHOT_PAGES + ' pages)', click: go('full') }, { label: 'Entire page, the whole thing', click: go('all') }, { label: 'Select an area\u2026', click: go('area') }, { label: 'Whole window (not just the pane)', click: go('window') }];
 }
 const AREA_JS = '(()=>new Promise(res=>{const host=document.createElement("div");host.style.cssText="position:fixed;inset:0;z-index:2147483647;cursor:crosshair;";const sh=host.attachShadow({mode:"closed"});' +
   'sh.innerHTML=\'<style>.box{position:fixed;border:2px solid #fff;outline:1px solid #1a73e8;box-shadow:0 0 0 9999px rgba(0,0,0,.45);display:none}.tip{position:fixed;left:50%;top:14px;transform:translateX(-50%);background:#111;color:#fff;font:14px system-ui;padding:8px 14px;border-radius:8px}</style><div class="box"></div><div class="tip">Drag to choose what to capture. Esc cancels.</div>\';' +
@@ -1255,7 +1255,7 @@ const AREA_JS = '(()=>new Promise(res=>{const host=document.createElement("div")
 async function screenshotPage(t, mode) {
   mode = mode || 'full';
   if (!t || t.wc.isDestroyed() || t.special || !/^https?:/i.test(t.url || '')) { toUi('toast', 'Open a web page first, then take the screenshot.'); return { ok: false }; }
-  if (mode === 'visible' || mode === 'area') {
+  if (mode === 'visible' || mode === 'area' || mode === 'window') {
     if (t.shotBusy) { toUi('toast', 'Still taking the screenshot\u2026'); return { ok: false }; }
     t.shotBusy = true;
     try {
@@ -1266,8 +1266,17 @@ async function screenshotPage(t, mode) {
         const z = t.wc.getZoomFactor ? t.wc.getZoomFactor() : 1; rect = { x: Math.round(r.x * z), y: Math.round(r.y * z), width: Math.max(1, Math.round(r.w * z)), height: Math.max(1, Math.round(r.h * z)) };
         await new Promise(r2 => setTimeout(r2, 120));   // let the dimming box disappear before the picture is taken
       }
+      let pane = false;
+      /* Web mail keeps the message in a frame (the reading pane). If the last click was inside a frame, a plain screenshot is of that pane, not the whole window. */
+      if (mode === 'visible' && !rect && t.lastClick) {
+        try {
+          const z = t.wc.getZoomFactor ? t.wc.getZoomFactor() : 1;
+          const r = await quick(t.wc.executeJavaScript('(()=>{const e=document.elementFromPoint(' + Math.round(t.lastClick.x / z) + ',' + Math.round(t.lastClick.y / z) + ');const f=e&&((e.closest&&e.closest("iframe,embed,object"))||(/^(IFRAME|EMBED|OBJECT)$/.test(e.tagName)?e:null));if(!f)return null;const b=f.getBoundingClientRect();return{x:b.x,y:b.y,w:b.width,h:b.height,vw:innerWidth,vh:innerHeight}})()'), 800);
+          if (r && r.w > 150 && r.h > 100 && r.w * r.h < r.vw * r.vh * 0.97) { const x0 = Math.max(0, r.x), y0 = Math.max(0, r.y); rect = { x: Math.round(x0 * z), y: Math.round(y0 * z), width: Math.max(1, Math.round((Math.min(r.vw, r.x + r.w) - x0) * z)), height: Math.max(1, Math.round((Math.min(r.vh, r.y + r.h) - y0) * z)) }; pane = true; toUi('toast', 'Captured the pane you clicked in. Choose "Whole window" for everything.'); }
+        } catch (e) { /* the whole window */ }
+      }
       const img = rect ? await t.wc.capturePage(rect) : await t.wc.capturePage(); const sz = img.getSize();
-      openShotViewer(img.toPNG(), t, false, null); return { ok: true, width: sz.width, height: sz.height, mode };
+      openShotViewer(img.toPNG(), t, false, null); return { ok: true, width: sz.width, height: sz.height, mode, pane };
     } catch (e) { toUi('toast', 'Could not take the screenshot: ' + String(e.message || e).slice(0, 120)); return { ok: false }; }
     finally { t.shotBusy = false; }
   }
