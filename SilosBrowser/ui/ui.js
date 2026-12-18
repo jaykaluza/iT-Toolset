@@ -457,9 +457,9 @@ function dlItem(d) {
 }
 /* Sticky strip at the top of the audio/video panel: progress stays next to the Save buttons. */
 function dlStrip() {
-  if (!S.downloads.length) return null;
-  const busy = S.downloads.filter(d => d.state === 'progressing'), rest = S.downloads.filter(d => d.state !== 'progressing').slice(0, busy.length ? 1 : 2);
-  return h('div', { class: 'dlstrip' }, h('h3', { text: busy.length ? 'Saving…' : 'Recent' }), [...busy, ...rest].map(dlItem),
+  const busy = S.downloads.filter(d => d.state === 'progressing');
+  if (!busy.length) return null;   // only what is being saved right now: finished files (screenshots, saved pages) stay in All downloads
+  return h('div', { class: 'dlstrip' }, h('h3', { text: 'Saving…' }), busy.map(dlItem),
     h('button', { class: 'btn', text: 'All downloads', onclick: () => openPanel('downloads') }));
 }
 /* ---- record what the tab in front shows and plays ---- */
