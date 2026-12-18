@@ -79,7 +79,8 @@
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "installerHeaderIcon": "build/icon.ico",
-      "artifactName": "Silos-Browser-Setup.exe"
+      "artifactName": "Silos-Browser-Setup.exe",
+      "include": "build/installer.nsh"
     },
     "portable": {
       "artifactName": "Silos-Browser-Portable.exe"
