@@ -1,7 +1,8 @@
 const { _electron: electron } = require('playwright'); const http = require('http'), path = require('path'), os = require('os'), fs = require('fs');
 /* Outlook on the web: our menu stays off the email list and shows only in the reading pane (a frame) */
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 400]>>endobj\ntrailer<</Size 4/Root 1 0 R>>\n%%EOF\n');
 (async () => {
-  const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html');
+  const srv = http.createServer((q, r) => { if (q.url === '/t.pdf') { r.setHeader('content-type', 'application/pdf'); r.end(PDF); return; } if (q.url === '/pdfpane') { r.setHeader('content-type', 'text/html'); r.end('<title>Mail</title><body style="margin:0"><div style="height:200px;background:#eee">email list</div><embed src="/t.pdf" type="application/pdf" style="width:100%;height:300px"><script>document.addEventListener("contextmenu",e=>e.preventDefault(),true)</script></body>'); return; } r.setHeader('content-type', 'text/html');
     r.end('<title>Mail</title><body style="margin:0"><div id="list" style="height:200px;background:#eee">email list</div><iframe style="width:100%;height:300px;border:0" srcdoc="<body>reading pane<script>document.addEventListener(\'contextmenu\',e=>e.preventDefault(),true)</script></body>"></iframe><script>document.addEventListener("contextmenu",e=>e.preventDefault(),true)</script></body>'); });
   await new Promise(r => srv.listen(0, '127.0.0.1', r)); const base = 'http://127.0.0.1:' + srv.address().port;
   const app = await electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron'), args: ['.', '--no-sandbox', '--user-data-dir=' + fs.mkdtempSync(path.join(os.tmpdir(), 'ud-'))], env: { ...process.env, SILO_TEST: '1', SILO_TEST_MAILHOST: '127.0.0.1' } });
@@ -17,5 +18,10 @@ const { _electron: electron } = require('playwright'); const http = require('htt
   await rclick(350); await wait(1200);
   const m = await app.evaluate(() => global.__menus);
   chk('right-click in the reading pane (a frame): our menu', m.length === 1 && m[0].includes('Scan this page for QR codes'), JSON.stringify(m));
+  // a PDF shown inside the page (an attachment preview) is not Outlook's own area: right-click there must give a menu
+  await inv('nav:go', await aid(), base + '/pdfpane'); await wait(3500); await app.evaluate(() => { global.__menus.length = 0; });
+  await rclick(350); await wait(1500);
+  const pm = await app.evaluate(() => global.__menus);
+  chk('right-click on a PDF shown inside the Outlook page gives a menu', pm.length >= 1, JSON.stringify(pm));
   await app.close(); srv.close(); process.exit(fails ? 1 : 0);
 })().catch(e => { console.error('ERR', e); process.exit(2); });
