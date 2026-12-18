@@ -1107,6 +1107,7 @@ const SHOT_MAX = 16384, SHOT_AREA = 60e6, SHOT_TAIL = 700, SHOT_SLICES = 600, SH
 let shotWin = null, shotData = null;
 const shotOk = e => !!shotWin && !shotWin.isDestroyed() && e.sender === shotWin.webContents;
 function openShotViewer(png, tab, cut, full) {
+  if (TEST) global.__lastShot = png;
   if (shotWin && !shotWin.isDestroyed()) shotWin.close();
   rmShotDir(); shotData = { png, host: siteName(tab.url), cut, full: full || null };
   const z = shotWin = new BrowserWindow({ parent: win, width: 980, height: 740, minWidth: 560, minHeight: 360, title: 'Screenshot', show: false, autoHideMenuBar: true, backgroundColor: '#e9eef3',
@@ -1252,6 +1253,40 @@ const AREA_JS = '(()=>new Promise(res=>{const host=document.createElement("div")
   'host.addEventListener("mousemove",e=>{if(!on)return;const r=rect(e.clientX,e.clientY);box.style.left=r.x+"px";box.style.top=r.y+"px";box.style.width=r.w+"px";box.style.height=r.h+"px"},true);' +
   'host.addEventListener("mouseup",e=>{if(!on)return;on=false;const r=rect(e.clientX,e.clientY);done(r.w>5&&r.h>5?r:null)},true);' +
   'document.documentElement.appendChild(host)}))()';
+/* Web apps (Outlook) keep the page the size of the window and scroll a panel inside it, usually a list that draws only the rows near the screen. Stretching such a panel does not work, so it is captured the way a person would: scroll it a screenful at a time, photograph the panel each time, and join the pictures. The panel is the one you last clicked in (or the biggest one). */
+const FIND_SCROLLER_JS = (px, py) => '(()=>{const de=document.documentElement;if(de.scrollHeight>innerHeight+8)return null;document.querySelectorAll("[data-silo-sc]").forEach(e=>e.removeAttribute("data-silo-sc"));' +
+  'const ok=e=>{const c=getComputedStyle(e);if(!/(auto|scroll)/.test(c.overflowY))return 0;const ex=e.scrollHeight-e.clientHeight;if(ex<60||e.clientHeight<150||e.clientWidth<200)return 0;const b=e.getBoundingClientRect();if(b.width*b.height>=innerWidth*innerHeight*0.97&&e===document.body)return 0;return ex};' +
+  'let best=null;if(' + (px >= 0 ? 'true' : 'false') + '){let n=document.elementFromPoint(' + (px | 0) + ',' + (py | 0) + ');let bx=0;while(n&&n!==document.documentElement){const x=ok(n);if(x&&x>=bx){best=n;bx=x}n=n.parentElement}}' +
+  'if(!best){let bx=0;for(const e of document.body.querySelectorAll("*")){const x=ok(e);if(x>bx){best=e;bx=x}}}' +
+  'if(!best)return null;best.setAttribute("data-silo-sc","1");const b=best.getBoundingClientRect();return{x:b.x,y:b.y,w:b.width,h:b.height,top:best.scrollTop,sh:best.scrollHeight,ch:best.clientHeight,vh:innerHeight}})()';
+const SCROLL_TO_JS = y => '(()=>{const e=document.querySelector("[data-silo-sc]");if(!e)return null;e.scrollTop=' + Math.max(0, Math.round(y)) + ';const b=e.getBoundingClientRect();return{top:e.scrollTop,max:e.scrollHeight-e.clientHeight,x:b.x+e.clientLeft,y:b.y+e.clientTop,w:e.clientWidth,h:e.clientHeight}})()'   // the inside of the panel: no scrollbar, no border;
+async function shotScroller(t, mode, sc) {
+  const wc = t.wc, z = wc.getZoomFactor ? wc.getZoomFactor() : 1, origTop = sc.top;
+  const maxPx = mode === 'all' ? Infinity : SHOT_PAGES * sc.vh;   // "pages" are window heights, as for a normal page
+  const bufs = []; let total = 0, area = 0, cut = false, y = 0, lastTop = -1, W = 0, covered = 0;
+  toUi('toast', 'Capturing the panel you clicked in, a screenful at a time\u2026');
+  try {
+    for (let guard = 0; guard < 4000; guard++) {
+      const m = await quick(wc.executeJavaScript(SCROLL_TO_JS(y)), 3000); if (!m) break;
+      await new Promise(r => setTimeout(r, 420));   // let the list draw its rows
+      const m2 = await quick(wc.executeJavaScript(SCROLL_TO_JS(y)), 3000) || m;   // settle: the list may have grown
+      const rect = { x: Math.max(0, Math.round(m2.x * z)), y: Math.max(0, Math.round(m2.y * z)), width: Math.max(1, Math.round(m2.w * z)), height: Math.max(1, Math.round(m2.h * z)) };
+      let img = await wc.capturePage(rect), sz = img.getSize(); if (!W) W = sz.width; if (sz.width !== W) break;
+      const scale = sz.height / Math.max(1, m2.h);
+      const atEnd = m2.top >= m2.max - 1;
+      const skipCss = Math.max(0, covered - m2.top), skip = Math.round(skipCss * scale);   // the part of this screen already in the picture (the last screen, which stops at the end of the list, overlaps the one before)
+      if (skip > 0 && skip < sz.height) img = img.crop({ x: 0, y: skip, width: sz.width, height: sz.height - skip }); covered = m2.top + m2.h;
+      const hh = img.getSize().height; if (total + hh / scale > maxPx + 1) { const keep = Math.max(1, Math.floor((maxPx - total) * scale)); if (keep < hh) img = img.crop({ x: 0, y: 0, width: sz.width, height: keep }); cut = true; }
+      const png = img.toPNG(); bufs.push(png); const ih = img.getSize().height; total += ih / scale; area += sz.width * ih;
+      if (cut || atEnd) { cut = cut && !atEnd; break; }
+      if (area > SHOT_AREA) { cut = true; break; }
+      lastTop = m2.top; y = m2.top + m2.h;
+    }
+  } finally { try { await wc.executeJavaScript('(()=>{const e=document.querySelector("[data-silo-sc]");if(e){e.scrollTop=' + (+origTop || 0) + ';e.removeAttribute("data-silo-sc")}})()'); } catch (e) { /* gone */ } }
+  if (!bufs.length) { toUi('toast', 'Could not capture that panel.'); return { ok: false }; }
+  const png = stitchPngs(bufs); const im = nativeImage.createFromBuffer(png), size = im.getSize();
+  openShotViewer(png, t, cut, null); return { ok: true, width: size.width, height: size.height, cut, slices: bufs.length, panel: true };
+}
 async function screenshotPage(t, mode) {
   mode = mode || 'full';
   if (!t || t.wc.isDestroyed() || t.special || !/^https?:/i.test(t.url || '')) { toUi('toast', 'Open a web page first, then take the screenshot.'); return { ok: false }; }
@@ -1281,6 +1316,9 @@ async function screenshotPage(t, mode) {
     finally { t.shotBusy = false; }
   }
   if (t.shotBusy) { toUi('toast', 'Still taking the screenshot\u2026'); return { ok: false }; }
+  { const lc = t.lastClick || { x: -1, y: -1 }, z0 = t.wc.getZoomFactor ? t.wc.getZoomFactor() : 1; let sc = null;   // a panel that scrolls inside a page that does not (Outlook): capture that panel
+    try { sc = await quick(t.wc.executeJavaScript(FIND_SCROLLER_JS(lc.x >= 0 ? lc.x / z0 : -1, lc.y >= 0 ? lc.y / z0 : -1)), 1500); } catch (e) { sc = null; }
+    if (sc) { t.shotBusy = true; try { return await shotScroller(t, mode, sc); } catch (e) { toUi('toast', 'Could not take the screenshot: ' + String(e.message || e).slice(0, 120)); return { ok: false }; } finally { t.shotBusy = false; } } }
   t.shotBusy = true; toUi('toast', 'Taking the screenshot\u2026'); const T0 = Date.now(), tm = [];
   const d = t.wc.debugger; let expanded = 0;
   try {
