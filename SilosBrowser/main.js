@@ -2132,9 +2132,9 @@ function buildMenu() {
       { type: 'separator' },
       { label: 'Check for updates…', click: () => toUi('check-updates') },
       { label: 'Verify a downloaded file…', click: () => toUi('verify-file') },
-      { label: 'End User License Agreement (EULA)', click: () => createTab({ url: 'https://nesiam.com/eula.html', container: 'iso' }) },
       { label: 'Privacy policy', click: () => createTab({ url: 'https://nesiam.com/privacy.html', container: 'iso' }) },
-      { label: 'Terms of service', click: () => createTab({ url: 'https://nesiam.com/terms.html', container: 'iso' }) },
+      { label: 'Terms and Conditions', click: () => createTab({ url: 'https://nesiam.com/terms.html', container: 'iso' }) },
+      { label: 'EULA', click: () => createTab({ url: 'https://nesiam.com/eula.html', container: 'iso' }) },
       { label: 'Website: nesiam.com', click: () => shell.openExternal('https://nesiam.com') }] }
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
