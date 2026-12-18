@@ -685,7 +685,8 @@ function containerInfo(name) { if (name === 'iso') return { label: 'Isolated', c
 const quick = (p, ms) => Promise.race([Promise.resolve(p), new Promise(r => setTimeout(() => r(undefined), ms || 400))]);   // a check that must never hang the menu (a PDF viewer page may not answer)
 const mailHost = h => /(^|\.)outlook\./i.test(h || '') || !!(TEST && process.env.SILO_TEST_MAILHOST && h === process.env.SILO_TEST_MAILHOST);
 const OWN_WATCH_JS = '(()=>{window.__siloOwn=0;const big=n=>{if(n.nodeType!==1)return false;const r=n.getBoundingClientRect();if(r.width<60||r.height<40)return false;const p=getComputedStyle(n).position;return p==="fixed"||p==="absolute"||/menu/i.test(n.getAttribute("role")||"")||/menu|popover|flyout/i.test(String(n.className))};const o=new MutationObserver(m=>{for(const x of m)for(const n of x.addedNodes)if(big(n)||(n.querySelector&&[...n.querySelectorAll("[role=menu],[class*=enuPopover],[class*=ontextualMenu]")].some(big)))window.__siloOwn++});o.observe(document.documentElement,{childList:true,subtree:true,attributes:false});setTimeout(()=>o.disconnect(),2000)})()';
-const OWN_CHECK_JS = '(()=>{if(window.__siloOwn>0)return true;const v=e=>e.offsetWidth>20&&e.offsetHeight>20&&getComputedStyle(e).visibility!=="hidden";for(const e of document.querySelectorAll("[role=menu],[class*=enuPopover],[class*=ontextualMenu],[class*=ontextMenu],[class*=ontextmenu]"))if(v(e))return true;return false})()';
+/* a menu element counts only if it is open next to where the click was: a toolbar menu that is always on the page does not */
+const ownCheckJs = (x, y) => '(()=>{if(window.__siloOwn>0)return true;const px=' + (+x || 0) + ',py=' + (+y || 0) + ';const v=e=>e.offsetWidth>20&&e.offsetHeight>20&&getComputedStyle(e).visibility!=="hidden";for(const e of document.querySelectorAll("[role=menu],[class*=enuPopover],[class*=ontextualMenu],[class*=ontextMenu],[class*=ontextmenu]")){if(!v(e))continue;const b=e.getBoundingClientRect();if(px>=b.left-40&&px<=b.right+40&&py>=b.top-40&&py<=b.bottom+40)return true}return false})()';
 let fallbackMenu = null, popupMenu = null;
 /* A window the page opened (Outlook's message window) sits on top of the main window, so a result shown in the side panel would be hidden behind it. Results for it are drawn inside the window itself, in a closed shadow root so the page cannot read or change them. */
 const REPORT_JS = '(d=>{if(window.__siloRep){window.__siloRep.remove()}const host=document.createElement("div");host.style.cssText="position:fixed;top:12px;right:12px;z-index:2147483647;width:min(430px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;";const sh=host.attachShadow({mode:"closed"});' +
@@ -770,7 +771,7 @@ function wireTab(tab) {
       if (!force && !wc.isDestroyed()) wc.executeJavaScript(OWN_WATCH_JS).catch(() => {});
       setTimeout(async () => {
         if ((tab.ctxSeen || 0) >= t0 || wc.isDestroyed() || !win) return;
-        let own = false; if (!force && !tab.isPdf) { try { own = !!(await quick(wc.executeJavaScript(OWN_CHECK_JS))); } catch (er) { /* a frame or a blocked page: assume none */ } }
+        let own = false; if (!force && !tab.isPdf) { try { own = !!(await quick(wc.executeJavaScript(ownCheckJs(mouse.x / (wc.getZoomFactor ? wc.getZoomFactor() : 1), mouse.y / (wc.getZoomFactor ? wc.getZoomFactor() : 1))))); } catch (er) { /* a frame or a blocked page: assume none */ } }
         /* Outlook on the web: the email list, the folders and the toolbar belong to Outlook and its own menu. Ours is only for the reading pane (a frame inside the page) and for message windows. */
         if (!own && !force && !tab.isPdf && mailHost(tab.topHost || policy.hostOf(tab.url))) { try { const z = wc.getZoomFactor ? wc.getZoomFactor() : 1; const inFrame = await quick(wc.executeJavaScript('(()=>{const e=document.elementFromPoint(' + Math.round(mouse.x / z) + ',' + Math.round(mouse.y / z) + ');return !!e&&!!(e.closest&&e.closest("iframe,embed,object"))||(!!e&&/^(IFRAME|EMBED|OBJECT)$/.test(e.tagName))})()')); own = inFrame === false; } catch (er) { own = true; } }
         if (!own) showFallbackMenu(tab);
@@ -812,7 +813,7 @@ function wireTab(tab) {
       if (m.type === 'mouseDown' && m.button === 'right') {   // the message window may swallow the right-click, as Outlook's main window does: then show a menu of our own
         const t0 = Date.now(), force = !!tab.shiftDown;
         if (!force) quick(cw.executeJavaScript(OWN_WATCH_JS)).catch(() => {});
-        setTimeout(async () => { if (childCtx >= t0 || cw.isDestroyed()) return; let own = false; if (!force && !/\.pdf(\?|#|$)/i.test(cw.getURL())) { try { own = !!(await quick(cw.executeJavaScript(OWN_CHECK_JS))); } catch (er) { /* none */ } } if (!own) showPopupMenu({}); }, 500);
+        setTimeout(async () => { if (childCtx >= t0 || cw.isDestroyed()) return; let own = false; if (!force && !/\.pdf(\?|#|$)/i.test(cw.getURL())) { try { own = !!(await quick(cw.executeJavaScript(ownCheckJs(m.x, m.y)))); } catch (er) { /* none */ } } if (!own) showPopupMenu({}); }, 500);
       }
     });
     cw.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url) && Date.now() - childInput < 2500) createTab({ url, container: tab.container, proxied: tab.proxied }); return { action: 'deny' }; });

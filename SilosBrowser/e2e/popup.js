@@ -4,7 +4,7 @@ const { _electron: electron } = require('playwright'); const http = require('htt
     if (q.url === '/list') { r.setHeader('set-cookie','sid=abc; Path=/'); r.end('<title>Inbox</title><body><div id="m" style="padding:40px">Mail row</div><script>' +
       'm.ondblclick=()=>{ const w=window.open("","_blank"); w.location="/mail/1"; };' +                       // blank popup, then navigate (Outlook style)
       'window.slow=()=>setTimeout(()=>window.open("/mail/2","_blank"),4000);</script></body>'); }
-    else if (q.url.startsWith('/mail/')) r.end('<title>Message</title><script>document.addEventListener("contextmenu",e=>e.preventDefault(),true);document.title="cookie="+document.cookie</script>message body');
+    else if (q.url.startsWith('/mail/')) r.end('<title>Message</title><div role="menu" style="position:fixed;left:420px;top:320px;width:120px;height:50px;background:#eee">toolbar menu, always visible</div><script>document.addEventListener("contextmenu",e=>e.preventDefault(),true);document.title="cookie="+document.cookie</script>message body');
     else r.end('ok'); });
   await new Promise(r => srv.listen(0, '127.0.0.1', r)); const base = 'http://127.0.0.1:' + srv.address().port;
   const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'ud-'));
