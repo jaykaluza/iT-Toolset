@@ -443,19 +443,6 @@ function drawM365(body, title) {
 let toolsInfo = null, lastFinished = null;
 const dlPct = d => d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0;
 const dlVerify = {};
-/* Top of the audio/video panel: what is being saved right now, and a "Recent" header that starts folded and opens on a click. */
-let recentOpen = false;
-function dlStrip() {
-  const busy = S.downloads.filter(d => d.state === 'progressing'), done = S.downloads.filter(d => d.state !== 'progressing').slice(0, 3);
-  if (!busy.length && !done.length) return null;
-  const strip = h('div', { class: 'dlstrip' });
-  if (busy.length) strip.append(h('h3', { text: 'Saving\u2026' }), ...busy.map(dlItem));
-  if (done.length) {
-    strip.append(h('button', { type: 'button', class: 'gh', 'aria-expanded': String(recentOpen), title: recentOpen ? 'Click to fold' : 'Click to see your recent files', onclick: () => { recentOpen = !recentOpen; schedulePanel(); } }, h('span', { text: recentOpen ? '\u25be' : '\u25b8' }), h('b', { text: 'Recent' }), h('span', { class: 'n', text: String(done.length) })));
-    if (recentOpen) strip.append(...done.map(dlItem), h('button', { class: 'btn', text: 'All downloads', onclick: () => openPanel('downloads') }));
-  }
-  return strip;
-}
 function dlItem(d) {
   if (d.kind === 'record' && d.state === 'progressing') return h('div', { class: 'item' }, h('b', { text: d.name }), h('div', { class: 'hint', text: 'Recording · ' + fmt(d.received) }), h('div', { class: 'row' }, h('button', { class: 'btn dng', text: 'Stop and save', onclick: () => call('rec:stop', d.id) })));
   const pct = dlPct(d);
@@ -605,7 +592,6 @@ function drawPanel() {
     title.textContent = 'Audio and video';
     const wrap = h('div', { class: 'mp' }); body.append(wrap);
     wrap.append(h('div', { class: 'mphead' }, h('span', { class: 'hint', text: 'Download copies a file. Record films the tab.' }), h('button', { class: 'linkbtn', type: 'button', text: 'How it works', onclick: () => { panel = 'mediahelp'; drawPanel(); body.scrollTop = 0; } })));
-    const strip = dlStrip(); if (strip) wrap.append(strip);
     const rc = recording();
     const biggest = k => S.media.filter(m => m.kind === k).sort((x, y) => (y.size || 0) - (x.size || 0))[0];
     const bv = biggest('video'), ba = biggest('audio');

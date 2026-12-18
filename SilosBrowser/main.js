@@ -1723,7 +1723,7 @@ handle('download:open', openDownload);
 handle('download:verify', async id => { const d = dlFile(id); if (!d) return { verdict: 'unknown', file: '', msg: 'The file is not there any more.' }; return verifyAgainstGitHub(d.path); });
 /* Downloads dropdown under the toolbar download button: the finished files, a click on the name opens/installs it, the folder button shows it in its folder.
    A small popup window, like the zoom one (the page view is layered above the toolbar, so an HTML dropdown would be hidden behind it). */
-let dlWin = null, dlTimer = null, dlClosedAt = 0; const DLW = 300;
+let dlWin = null, dlTimer = null, dlClosedAt = 0; const DLW = 260;
 const dlSenderOk = e => !!dlWin && !dlWin.isDestroyed() && e.sender === dlWin.webContents;
 const dlRows = () => downloads.filter(d => d.kind === 'file' || d.kind === 'media' || d.kind === 'record').slice(0, 5).map(d => ({ id: d.id, name: d.name, state: d.state, pct: d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0, exists: d.state === 'completed' && !!d.path && fs.existsSync(d.path) }));
 const dlClose = () => { clearTimeout(dlTimer); if (dlWin && !dlWin.isDestroyed()) dlWin.close(); };
@@ -1733,7 +1733,7 @@ ipcMain.handle('dlpop:show', (e, id) => { if (!dlSenderOk(e) || !Number.isIntege
 ipcMain.on('dlpop:all', e => { if (dlSenderOk(e)) { dlClose(); toUi('open-panel', 'downloads'); } });
 ipcMain.on('dlpop:keep', e => { if (dlSenderOk(e)) clearTimeout(dlTimer); });
 ipcMain.on('dlpop:close', e => { if (dlSenderOk(e)) dlClose(); });
-ipcMain.on('dlpop:size', (e, h) => { if (!dlSenderOk(e)) return; h = Number(h); if (!isFinite(h)) return; const [w] = dlWin.getSize(); dlWin.setSize(w, Math.max(70, Math.min(420, Math.round(h)))); });
+ipcMain.on('dlpop:size', (e, h) => { if (!dlSenderOk(e)) return; h = Number(h); if (!isFinite(h)) return; const [w] = dlWin.getSize(); dlWin.setSize(w, Math.max(40, Math.min(420, Math.round(h)))); });
 handle('dlpop:pop', (r, b, auto) => {
   if (TEST) { global.__dlPopCalls = global.__dlPopCalls || []; global.__dlPopCalls.push(!!auto); }
   if (!win) return; r = Number(r); b = Number(b); if (!isFinite(r) || !isFinite(b)) return;

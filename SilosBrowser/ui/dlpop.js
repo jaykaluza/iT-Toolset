@@ -1,12 +1,16 @@
 'use strict';
 const rows = document.getElementById('rows');
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-let sig = '';
+let sig = '', open = false, lastList = [];
+const hdr = document.getElementById('hdr'), arr = document.getElementById('arr'), cnt = document.getElementById('cnt'), allBtn = document.getElementById('all');
 async function draw() {
-  const list = await window.dlApi.list(); const s = JSON.stringify(list); if (s === sig) return; sig = s;
+  const list = await window.dlApi.list(); const s = JSON.stringify([list, open]); if (s === sig) return; sig = s; lastList = list;
+  hdr.setAttribute('aria-expanded', String(open)); arr.textContent = open ? '\u25be' : '\u25b8'; allBtn.hidden = !open;
+  const finished = list.filter(d => d.state !== 'progressing'); cnt.textContent = finished.length ? '(' + finished.length + ')' : '';
   rows.replaceChildren();
-  if (!list.length) rows.append(mk('div', 'empty', 'No downloads yet.'));
+  if (open && !list.length) rows.append(mk('div', 'empty', 'No downloads yet.'));
   for (const d of list) {
+    if (!open && d.state !== 'progressing') continue;   // folded: only a download that is still being saved shows
     const r = mk('div', 'row'); r.setAttribute('role', 'listitem');
     const nm = mk('button', 'name'); nm.type = 'button'; nm.title = d.name; nm.append(d.name);
     if (d.state === 'completed' && d.exists) {
@@ -24,7 +28,8 @@ async function draw() {
   }
   window.dlApi.size(Math.ceil(document.body.getBoundingClientRect().height) + 2);
 }
-document.getElementById('all').onclick = () => window.dlApi.all();
+allBtn.onclick = () => window.dlApi.all();
+hdr.onclick = () => { open = !open; sig = ''; draw(); };
 document.addEventListener('mouseenter', () => window.dlApi.keep());
 document.addEventListener('mousemove', () => window.dlApi.keep());
 window.addEventListener('keydown', e => { if (e.key === 'Escape') window.dlApi.close(); });
