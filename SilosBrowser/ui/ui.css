@@ -171,3 +171,24 @@ select.field{width:100%;margin:4px 0;padding:8px;border:1px solid var(--line);bo
 /* compact container rows */
 .ccard{display:flex;align-items:center;gap:8px;margin:4px 0;padding:4px 8px;border:1px solid var(--line);border-radius:8px;font-size:12px}.ccard b{font-size:12px;font-weight:650}.ccard .hint{margin:0;font-size:11px;flex:1}.ccard .cbtns{display:flex;gap:4px;flex:none}.ccard .btn{font-size:11px;padding:2px 9px;border-radius:999px}
 .ccard .cbtns{opacity:0;pointer-events:none;transition:opacity .12s}.ccard:hover .cbtns,.ccard:focus-within .cbtns{opacity:1;pointer-events:auto}.ccard .btn{font-size:10.5px;padding:1px 7px}.ccard{min-height:28px}
+
+/* collapsed result sections with a coloured OK / Warning / Threat header */
+.fold{margin:8px 0}
+.fold>.fh{display:flex;align-items:center;gap:8px;width:100%;padding:9px 10px;border:1px solid var(--line);border-left-width:5px;border-radius:8px;background:var(--bg);color:var(--ink);font:600 13px/1.2 inherit;cursor:pointer;text-align:left}
+.fold.ok>.fh{border-left-color:#30a46c}.fold.warn>.fh{border-left-color:#f5a524}.fold.danger>.fh{border-left-color:#e5484d}
+.fold .vp{padding:2px 10px;border-radius:999px;font-size:11px;font-weight:700;color:#fff}
+.fold .vp.ok{background:#30a46c}.fold .vp.warn{background:#f5a524;color:#000}.fold .vp.danger{background:#e5484d}
+.fold .ch{margin-left:auto;font-size:16px;transition:transform .15s}.fold.open .ch{transform:rotate(90deg)}
+.fold>.fb{padding:6px 2px 2px}
+/* smaller action buttons in the side panels */
+#pbody .btn:not(.sm){padding:2px 8px;font-size:11px}   /* the same size as the small Block / Redirect to empty buttons */
+#pbody .ccard .btn{font-size:10.5px;padding:1px 7px}
+#pbody .row{gap:6px;margin:4px 0}
+#pbody .seg button{padding:3px 6px;font-size:11px}   /* the choice buttons (cookies, search engine, history range, tabs) match the small buttons */
+#pbody .gh,#pbody .fh{font-size:12px;padding-top:5px;padding-bottom:5px}
+
+/* eye comfort: warm, softer colors, no pure white, no harsh contrast */
+:root[data-comfort=soft],:root[data-comfort=night]{--bg:#ebe2cf;--panel:#f4eddf;--ink:#3a3125;--muted:#6c604d;--line:#d5c8ac;--tab:#e1d6be;--tabon:#f4eddf}
+:root[data-comfort=night]{--bg:#e2d6bc;--panel:#ece2cd;--ink:#352c20;--muted:#665a47;--line:#cdbf9f;--tab:#d8cbaf;--tabon:#ece2cd}
+@media (prefers-color-scheme:dark){:root[data-comfort=soft],:root[data-comfort=night]{--bg:#1c1913;--panel:#25211a;--ink:#d9cfba;--muted:#a09580;--line:#383122;--tab:#2b261d;--tabon:#25211a}
+:root[data-comfort=night]{--bg:#171410;--panel:#1f1b15;--ink:#cfc4ad;--muted:#968b76;--line:#31291d;--tab:#241f18;--tabon:#1f1b15}}

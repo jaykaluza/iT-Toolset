@@ -5,6 +5,7 @@ name: silos-browser-drm-release
 on:
   push:
     tags: ['browser-drm-v*']
+    branches: ['release/**']   # a push to release/<version> builds and creates the tag browser-drm-v<version> from SilosBrowser/package.json
   workflow_dispatch:
 permissions:
   contents: write
@@ -44,7 +45,8 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           $tag = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { 'manual-drm' }
+          if ($env:GITHUB_REF_TYPE -eq 'branch') { $tag = 'browser-drm-v' + (node -p "require('./package.json').version") }
           Get-ChildItem out\Silos-DRM-*.exe | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Out-File -Encoding ascii out\SHA256SUMS-drm.txt
           Get-Content out\SHA256SUMS-drm.txt
-          gh release view $tag *> $null; if ($LASTEXITCODE -ne 0) { gh release create $tag --title "Silos with DRM Enabled $tag" --notes "Windows only. Builds on castLabs Electron so Widevine can be installed. Check SHA256SUMS-drm.txt against your download. See nesiam.com/browser." }
+          gh release view $tag *> $null; if ($LASTEXITCODE -ne 0) { gh release create $tag --target $env:GITHUB_SHA --title "Silos with DRM Enabled $tag" --notes "Windows only. Builds on castLabs Electron so Widevine can be installed. Check SHA256SUMS-drm.txt against your download. See nesiam.com/browser." }
           gh release upload $tag out\Silos-DRM-Setup.exe out\Silos-DRM-Portable.exe out\SHA256SUMS-drm.txt --clobber

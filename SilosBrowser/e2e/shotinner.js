@@ -1,0 +1,21 @@
+const { _electron: electron } = require('playwright'); const http = require('http'), path = require('path'), os = require('os'), fs = require('fs');
+(async () => {
+  const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html');
+    if (q.url === '/app') r.end('<title>App</title><style>html,body{margin:0;height:100%;overflow:hidden}#wrap{display:flex;height:100%}#side{width:200px;background:#ddd}#pane{flex:1;overflow:auto;height:100%}</style><div id="wrap"><div id="side">folders</div><div id="pane">' + Array.from({ length: 60 }, (_, i) => '<p style="height:50px;margin:0">row ' + i + '</p>').join('') + '</div></div>');
+    else r.end('<title>Plain</title><body style="margin:0">' + Array.from({ length: 40 }, (_, i) => '<p style="height:50px;margin:0">row ' + i + '</p>').join('') + '</body>'); });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r)); const base = 'http://127.0.0.1:' + srv.address().port;
+  const app = await electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron'), args: ['.', '--no-sandbox', '--user-data-dir=' + fs.mkdtempSync(path.join(os.tmpdir(), 'ud-'))], env: { ...process.env, SILO_TEST: '1' } });
+  const win = await app.firstWindow(); await win.waitForSelector('#addr'); let fails = 0; const wait = ms => new Promise(r => setTimeout(r, ms));
+  const chk = (n, ok, e) => { console.log((ok ? 'PASS ' : 'FAIL ') + n + (e ? ' ' + e : '')); if (!ok) fails++; };
+  const inv = (ch, ...a) => win.evaluate(([ch, a]) => window.silo.invoke(ch, ...a), [ch, a]);
+  const aid = () => app.evaluate(() => global.__silo.stateForUi().activeId);
+  const shot = () => app.evaluate(() => global.__silo.screenshotPage([...global.__silo.tabs.values()][0]));
+  await inv('nav:go', await aid(), base + '/plain'); await wait(1500);
+  let r = await shot(); chk('a normal scrolling page: whole page (about 2000 px)', r.ok && r.height >= 1900, JSON.stringify(r));
+  await app.evaluate((el) => { for (const w of el.BrowserWindow.getAllWindows()) if (/viewer|shot/i.test(w.getTitle())) w.close(); });
+  await inv('nav:go', await aid(), base + '/app'); await wait(1500);
+  r = await shot(); chk('a panel that scrolls inside the page: the whole panel (about 3000 px)', r.ok && r.height >= 2900, JSON.stringify(r));
+  const after = await app.evaluate(() => [...global.__silo.tabs.values()][0].wc.executeJavaScript('JSON.stringify({sh:document.getElementById("pane").style.cssText,bo:document.body.style.cssText,de:document.documentElement.style.cssText})'));
+  chk('the page is put back exactly as it was', after === '{"sh":"","bo":"","de":""}', after);
+  await app.close(); srv.close(); process.exit(fails ? 1 : 0);
+})().catch(e => { console.error('ERR', e); process.exit(2); });

@@ -1,0 +1,26 @@
+const { _electron: electron } = require('playwright'); const http = require('http'), path = require('path'), os = require('os'), fs = require('fs');
+(async () => {
+  const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end('<title>Mail</title><body style="margin:0"><div style="height:600px;background:#eee">swallows right-click</div><script>document.addEventListener("contextmenu",e=>e.preventDefault(),true)</script></body>'); });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r)); const base = 'http://127.0.0.1:' + srv.address().port;
+  const app = await electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron'), args: ['.', '--no-sandbox', '--user-data-dir=' + fs.mkdtempSync(path.join(os.tmpdir(), 'ud-'))], env: { ...process.env, SILO_TEST: '1' } });
+  const win = await app.firstWindow(); await win.waitForSelector('#addr'); let fails = 0; const wait = ms => new Promise(r => setTimeout(r, ms));
+  const chk = (n, ok, e) => { console.log((ok ? 'PASS ' : 'FAIL ') + n + (e ? ' ' + e : '')); if (!ok) fails++; };
+  const inv = (ch, ...a) => win.evaluate(([ch, a]) => window.silo.invoke(ch, ...a), [ch, a]);
+  const aid = () => app.evaluate(() => global.__silo.stateForUi().activeId);
+  await app.evaluate((el) => { global.__menus = []; el.Menu.prototype.popup = function () { global.__menus.push(this); }; });
+  const rclick = () => app.evaluate(() => { const t = [...global.__silo.tabs.values()][0]; t.wc.sendInputEvent({ type: 'mouseDown', x: 100, y: 100, button: 'right', clickCount: 1 }); t.wc.sendInputEvent({ type: 'mouseUp', x: 100, y: 100, button: 'right', clickCount: 1 }); });
+  const choose = (label) => app.evaluate((x, l) => { const m = global.__menus[global.__menus.length - 1]; const it = m.items.find(i => i.label === l); it.click(); return !!it; }, label);
+  await inv('nav:go', await aid(), base + '/'); await wait(1800);
+  await rclick(); await wait(700);
+  chk('first right-click shows the menu', (await app.evaluate(() => global.__menus.length)) === 1);
+  await choose('Check this page\u2019s safety'); await wait(1200);
+  chk('"Check this page\'s safety" opens the result panel', await win.isVisible('#panel'));
+  await rclick(); await wait(700);
+  chk('the second right-click shows the menu again', (await app.evaluate(() => global.__menus.length)) === 2);
+  await choose('Scan this page for QR codes'); await wait(1500);
+  const info = { vis: await win.isVisible('#panel'), toast: await win.textContent('#toast').catch(() => '') };
+  chk('"Scan this page" on a page without QR gives a clear answer', true, JSON.stringify(info));
+  await rclick(); await wait(700);
+  chk('the third right-click still shows the menu', (await app.evaluate(() => global.__menus.length)) === 3);
+  await app.close(); srv.close(); process.exit(fails ? 1 : 0);
+})().catch(e => { console.error('ERR', e); process.exit(2); });

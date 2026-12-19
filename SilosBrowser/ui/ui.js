@@ -13,7 +13,7 @@ function h(tag, props, ...kids) {
   for (const c of kids.flat(Infinity)) { if (c == null || c === false) continue; e.append(c.nodeType ? c : document.createTextNode(String(c))); }
   return e;
 }
-let S = null, panel = null;
+let S = null, panel = null; const dlSeenBusy = new Set();
 const upd = { current: '', latest: '', newer: false, canDownload: false, busy: false, msg: '' };
 function checkUpdates() { upd.busy = true; upd.msg = ''; drawPanel(); call('update:check').then(r => { upd.busy = false; Object.assign(upd, { newer: false, canDownload: false }, r); upd.msg = r.error ? r.error : r.note ? r.note : r.newer ? 'Version ' + r.latest + ' is available.' + (r.canDownload ? ' The download is checked against the release checksum before you run it.' : '') : 'You have the latest version (' + r.current + ').'; drawPanel(); }); }
 const SVGA = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">';
@@ -47,9 +47,9 @@ const THEME_ACCENTS = [
   { id: 'vividgreen', label: 'Vivid green', light: ['#22c55e', '#04210f'], dark: ['#4ade80', '#04210f'], fgLight: '#15803d' }
 ];
 const darkMq = matchMedia('(prefers-color-scheme: dark)'); const isDark = () => darkMq.matches;
-function themeOf() { const t = (S && S.settings && S.settings.theme) || {}; return { mode: ['system', 'light', 'dark'].includes(t.mode) ? t.mode : 'system', accent: THEME_ACCENTS.some(a => a.id === t.accent) ? t.accent : 'lagoon' }; }
+function themeOf() { const t = (S && S.settings && S.settings.theme) || {}; return { mode: ['system', 'light', 'dark'].includes(t.mode) ? t.mode : 'system', accent: THEME_ACCENTS.some(a => a.id === t.accent) ? t.accent : 'lagoon', comfort: ['off', 'soft', 'night'].includes(t.comfort) ? t.comfort : 'off' }; }
 function pushChrome() { const cs = getComputedStyle(document.documentElement), a = cs.getPropertyValue('--bar').trim(), k = cs.getPropertyValue('--bar-ink').trim(); if (a + k !== pushChrome.last) { pushChrome.last = a + k; call('chrome:colors', a, k); } }
-function applyTheme() { const a = THEME_ACCENTS.find(x => x.id === themeOf().accent); /* Dark mode keeps the same accent as light mode (the same bar, buttons and badges). Only the accent used as thin text or lines on a dark surface is the lighter variant, so it stays readable. */
+function applyTheme() { document.documentElement.dataset.comfort = themeOf().comfort; const a = THEME_ACCENTS.find(x => x.id === themeOf().accent); /* Dark mode keeps the same accent as light mode (the same bar, buttons and badges). Only the accent used as thin text or lines on a dark surface is the lighter variant, so it stays readable. */
   const c = a.light; const r = document.documentElement.style; r.setProperty('--accent', c[0]); r.setProperty('--accent-ink', c[1]); r.setProperty('--accent-fg', isDark() ? a.dark[0] : (a.fgLight || c[0])); const orig = a.id === 'original'; const O = { '--bar': 'var(--bg)', '--bar-ink': 'var(--ink)', '--tabbg': 'var(--tab)', '--chrome': 'var(--panel)', '--barhi': 'color-mix(in srgb,var(--ink) 12%,var(--bg))' }; for (const k in O) { if (orig) r.setProperty(k, O[k]); else r.removeProperty(k); } pushChrome(); }
 darkMq.addEventListener('change', () => { applyTheme(); if (S && S.panelOpen && panel === 'theme') drawPanel(); });
 
@@ -101,6 +101,7 @@ function render() {
   fitBm();
   const up = $('#updpill'); up.hidden = !S.update; if (S.update) { up.textContent = 'Update ' + S.update.latest; Object.assign(upd, { latest: S.update.latest, newer: true, canDownload: !!S.update.canDownload }); }
   const act = S.downloads.filter(d => d.state === 'progressing'), btn = $('#dlbtn');
+  for (const d of act) if (!dlSeenBusy.has(d.id)) { dlSeenBusy.add(d.id); if (typeof dlPop === 'function') setTimeout(() => dlPop(true), 0); }   // a save has started: its progress shows in the small popup under the download arrow
   const known = act.filter(d => d.total > 0), avg = known.length ? Math.round(known.reduce((s, d) => s + dlPct(d), 0) / known.length) : 0;
   btn.classList.toggle('dl', act.length > 0); btn.classList.toggle('indet', act.length > 0 && !known.length); btn.style.setProperty('--p', String(avg));
   $('#dln').textContent = act.length ? String(act.length) : '';
@@ -199,7 +200,7 @@ function urlActions(body, r, auto) {
     const f = thrFollow[r.id];
     body.append(h('div', { class: 'row' }, auto ? null : h('button', { class: 'btn', text: f === 'busy' ? 'Following…' : 'Follow redirects (contacts the site)', onclick: () => { thrFollow[r.id] = 'busy'; drawPanel(); call('threat:follow', r.url).then(x => { thrFollow[r.id] = x; drawPanel(); }); } }),
       r.verdict === 'danger' ? confirmBtn('Open anyway', 'open' + r.id, () => call('tab:new', { url: r.url }), 'btn dng') : h('button', { class: 'btn', text: 'Open in new silo', onclick: () => call('tab:new', { url: r.url }) })));
-    if (f && f !== 'busy') { body.append(h('div', { class: 'sh', text: 'Path it takes' }), f.hops.map((p, i) => h('div', { class: 'hop' }, h('span', { text: (i + 1) + '. ' + (p.status || '–') + '  ' }), h('span', { class: 'fu', text: p.url }), p.note ? h('i', { text: ' ' + p.note }) : null))); if (f.hops.length > 1) body.append(h('div', { class: 'sh', text: 'Final destination' }), verdictCard(f.assess)); else body.append(h('div', { class: 'hint', text: 'It did not redirect anywhere.' })); }
+    if (f && f !== 'busy') { body.append(h('div', { class: 'sh', text: 'Path it takes' }), ...f.hops.map((p, i) => h('div', { class: 'hop' }, h('span', { text: (i + 1) + '. ' + (p.status || '–') + '  ' }), h('span', { class: 'fu', text: p.url }), p.note ? h('i', { text: ' ' + p.note }) : null))); if (f.hops.length > 1) body.append(h('div', { class: 'sh', text: 'Final destination' }), verdictCard(f.assess)); else body.append(h('div', { class: 'hint', text: 'It did not redirect anywhere.' })); }
 }
 /* A checked email: verdict, who sent it, what the sending server is, then every finding, link, button and attachment. */
 function mailCard(r, body) {
@@ -307,11 +308,23 @@ function drawCheck(body, title) {
   body.append(sec('Check something else', h('div', { class: 'field' }, h('input', { type: 'text', id: 'chkin', placeholder: 'Paste a link or what a QR code says', value: chkIn, autocomplete: 'off', oninput: e => { chkIn = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') $('#chkgo').click(); } })),
     h('div', { class: 'row' }, h('button', { class: 'btn', id: 'chkgo', text: 'Check', onclick: () => { if (chkIn.trim()) call('check:run', chkIn).then(r => { chkIn = ''; thrHeld = r ? [r.id] : []; loadThreat(true); }); } }), h('button', { class: 'btn', text: 'Safety of this page\u2026', onclick: () => openPanel('threat') }), h('button', { class: 'btn', text: 'Clear', onclick: () => { thrHeld = []; drawPanel(); } }))));
 }
+/* collapsed result sections: a coloured header (OK green, Warning orange, Threat red) that opens on a click */
+const thrOpen = {};
+const VRANK = { ok: 0, suspicious: 1, danger: 2 };
+const worstOf = list => list.reduce((w, v) => (VRANK[v] > VRANK[w] ? v : w), 'ok');
+const imgVerdict = r => { const n = (r.image && r.image.notes) || []; return n.some(x => x.level === 'high') ? 'danger' : n.some(x => x.level === 'warn') ? 'suspicious' : 'ok'; };
+const foldSection = (key, name, verdict, ...kids) => {
+  const open = !!thrOpen[key], cls = verdict === 'danger' ? 'danger' : verdict === 'suspicious' ? 'warn' : 'ok', word = verdict === 'danger' ? 'Threat' : verdict === 'suspicious' ? 'Warning' : 'OK';
+  return h('div', { class: 'fold ' + cls + (open ? ' open' : '') },
+    h('button', { type: 'button', class: 'fh', 'aria-expanded': String(open), title: open ? 'Click to fold' : 'Click to see the details', onclick: () => { thrOpen[key] = !thrOpen[key]; schedulePanel(); } },
+      h('span', { class: 'vp ' + cls, text: word }), h('span', { text: name }), h('span', { class: 'ch', text: '\u203a' })),
+    open ? h('div', { class: 'fb' }, ...kids) : null);
+};
 function drawThreat(body, title) {
   title.textContent = 'Link, QR & page safety';
   if (!thrData) { body.append(h('div', { class: 'hint', text: 'Loading…' })); return; }
   const set = S.settings || {}; const pg = thrData.page;
-  body.append(h('div', { class: 'sh big', text: 'This page' }));
+  const outer = body; body = h('div', {});   // the page checks are collected here and folded below
   if (pg && !pg.trusted) {
     body.append(verdictCard(pg));
     if (pg.verdict !== 'ok') body.append(h('div', { class: 'hint', text: 'Safest: close this tab and open the real site by typing its address yourself. If you already typed a password here, change it on the real site now.' }), h('div', { class: 'row' }, h('button', { class: 'btn dng', text: 'Close this tab', onclick: () => call('threat:leave') }), confirmBtn('I trust this site', 'trust', () => call('threat:trust', pg.host), 'btn')));
@@ -329,13 +342,22 @@ function drawThreat(body, title) {
         : h('div', { class: 'hacts' }, h('button', { class: 'btn sm', text: 'Block', onclick: () => call('host:rule', f.host, 'block').then(() => loadThreat(true)) }), h('button', { class: 'btn sm', text: 'Redirect to empty', onclick: () => call('host:rule', f.host, 'redirect').then(() => loadThreat(true)) }))));
     body.append(h('div', { class: 'row' }, confirmBtn('Block all of these hosts', 'blkframes', () => call('frames:blockAll', 'block').then(n => { toast('Blocked ' + n + ' host(s) for all future visits. Reload the page.'); loadThreat(true); }))));
   }
+  { const pv = !pg || pg.trusted ? 'ok' : (pg.verdict || 'ok'), cv = pg && pg.cert && (pg.cert.status === 'mismatch' || pg.cert.status === 'invalid') ? 'danger' : 'ok';
+    outer.append(foldSection('page', 'This page', worstOf([pv, cv]), body)); body = outer; }
   body.append(h('div', { class: 'sh big', text: 'Check a link or QR text' }), h('div', { class: 'field' }, h('input', { type: 'text', id: 'thrin', placeholder: 'Paste a link or what a QR code says', value: thrCheck, autocomplete: 'off', oninput: e => { thrCheck = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') $('#thrgo').click(); } })),
     h('div', { class: 'row' }, h('button', { class: 'btn', id: 'thrgo', text: 'Check', onclick: () => { if (thrCheck.trim()) call('threat:check', thrCheck).then(() => { thrCheck = ''; loadThreat(); }); } })));
   body.append(h('div', { class: 'sh big', text: 'Read a QR code or analyze an image' }), h('div', { class: 'hint', text: 'Shows exactly what is hidden inside and where it leads, and checks it. Right-click any image on a page for “Analyze image”.' }),
     h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Scan this page', onclick: () => call('qr:page').then(loadThreat) }), h('button', { class: 'btn', text: 'Open image file…', onclick: () => call('qr:file').then(loadThreat) }), h('button', { class: 'btn', text: 'Clipboard image', onclick: () => call('qr:clipboard').then(loadThreat) })));
   body.append(h('div', { class: 'sh big', text: 'Check a suspicious email (DocuSign, password expiry, invoices)' }), h('div', { class: 'hint', text: 'Save the message as an .eml file (Gmail: three dots, Download message; Outlook: File, Save As) and open it here. Silos checks the sender, whether the sending server belongs to DocuSign, every link, button and hidden link, attachments and QR codes. Nothing is opened or sent to the sender.' }), h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Open email file\u2026', onclick: () => call('mail:file').then(() => loadThreat(true)) })));
   const res = (thrData.results || []).filter(r => !(thrData.results || []).some(i => i.qr && i.qr.includes(r.id)));
-  for (const r of res.slice(0, 8)) body.append(resultCard(r));
+  /* the results, kept apart: links, QR codes, pictures (the page itself is "This page" above) */
+  const isQr = r => !r.image && (r.source.startsWith('what') || /image|clipboard|\./.test(r.source));
+  const seenTxt = new Set(); const links = res.filter(r => !r.image && !isQr(r) && !seenTxt.has(r.text) && seenTxt.add(r.text)), qrs = res.filter(isQr), pics = res.filter(r => r.image);
+  const block = (key, name, note, list, vOf) => { if (!list.length) return; body.append(foldSection(key, name + ' (' + list.length + ')', worstOf(list.map(vOf)), ...(note ? [h('div', { class: 'hint', text: note })] : []), ...list.slice(0, 8).map(resultCard))); };
+  block('links', 'Links checked', '', links, r => r.verdict || 'ok');
+  block('qr', 'QR codes found', 'Only square QR codes can be read, not ordinary striped barcodes.', qrs, r => r.verdict || 'ok');
+  block('pics', 'Pictures analyzed', '', pics, imgVerdict);
+  if (!res.length) body.append(h('div', { class: 'hint', text: 'No links, QR codes or pictures checked yet. Press and hold the left mouse button on a link or picture, or on any part of the page to look for a QR code on screen.' }));
   if (res.length) body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear results', onclick: () => { call('threat:clear').then(loadThreat); } })));
   body.append(h('div', { class: 'sh big', text: 'Settings and threat lists' }), sw('Check pages automatically', 'Looks for fake sign-in pages, look-alike addresses and hidden tricks, and opens this panel when something looks wrong.', set.threatCheck !== false, v => call('settings:set', { threatCheck: v })),
     sw('Download public threat lists', 'Fetches the OpenPhish and URLhaus lists (about once a day). Pages are checked on your computer; the sites you visit are never sent anywhere.', set.threatFeeds !== false, v => call('settings:set', { threatFeeds: v })));
@@ -454,13 +476,6 @@ function dlItem(d) {
     vr && vr.sha ? h('div', { class: 'hint', style: 'user-select:text;word-break:break-all', text: 'SHA-256: ' + vr.sha }) : null,
     h('div', { class: 'row' }, done ? h('button', { class: 'btn pri', text: 'Open', title: 'Open or run this file', onclick: () => call('download:open', d.id).then(r => { if (r && r.msg) toast(r.msg); }) }) : null, done ? h('button', { class: 'btn', text: 'Verify', title: 'Compare its SHA-256 with the official one on GitHub (Silos downloads)', onclick: () => { dlVerify[d.id] = 'busy'; drawPanel(); call('download:verify', d.id).then(r => { dlVerify[d.id] = r; drawPanel(); }); } }) : null, d.state === 'completed' ? h('button', { class: 'btn', text: '\u{1F4C1} Show in folder', title: 'Show in folder', onclick: () => call('download:show', d.id).then(r => r === 'folder' && toast('Opened the Downloads folder')) }) : null,
       d.state === 'progressing' ? h('button', { class: 'btn dng', text: 'Cancel', onclick: () => call('download:cancel', d.id) }) : null));
-}
-/* Sticky strip at the top of the audio/video panel: progress stays next to the Save buttons. */
-function dlStrip() {
-  if (!S.downloads.length) return null;
-  const busy = S.downloads.filter(d => d.state === 'progressing'), rest = S.downloads.filter(d => d.state !== 'progressing').slice(0, busy.length ? 1 : 2);
-  return h('div', { class: 'dlstrip' }, h('h3', { text: busy.length ? 'Saving…' : 'Recent' }), [...busy, ...rest].map(dlItem),
-    h('button', { class: 'btn', text: 'All downloads', onclick: () => openPanel('downloads') }));
 }
 /* ---- record what the tab in front shows and plays ---- */
 const recorders = new Map();
@@ -598,7 +613,6 @@ function drawPanel() {
     title.textContent = 'Audio and video';
     const wrap = h('div', { class: 'mp' }); body.append(wrap);
     wrap.append(h('div', { class: 'mphead' }, h('span', { class: 'hint', text: 'Download copies a file. Record films the tab.' }), h('button', { class: 'linkbtn', type: 'button', text: 'How it works', onclick: () => { panel = 'mediahelp'; drawPanel(); body.scrollTop = 0; } })));
-    const strip = dlStrip(); if (strip) wrap.append(strip);
     const rc = recording();
     const biggest = k => S.media.filter(m => m.kind === k).sort((x, y) => (y.size || 0) - (x.size || 0))[0];
     const bv = biggest('video'), ba = biggest('audio');
@@ -736,6 +750,7 @@ function drawPanel() {
     title.textContent = 'Theme'; const th = themeOf();
     body.append(
       h('div', { class: 'sec' }, h('h3', { text: 'Appearance' }), seg([['system', 'Match my PC'], ['light', 'Light'], ['dark', 'Dark']], th.mode, v => call('settings:set', { theme: { mode: v } }))),
+      h('div', { class: 'sec' }, h('h3', { text: 'Eye comfort' }), seg([['off', 'Off'], ['soft', 'Soft warm'], ['night', 'Night']], th.comfort, v => call('settings:set', { theme: { comfort: v } })), h('div', { class: 'hint', text: 'Easier on the eyes for long reading: warm, softer colors for the browser, and a gentle warm, dimmer wash over web pages that cuts blue light and the glare of pure white. Night is the warmest and dimmest. Pictures and videos keep their shape, only their tone is warmed.' })),
       h('div', { class: 'sec' }, h('h3', { text: 'Color' }),
         h('div', { class: 'swatches', role: 'group', 'aria-label': 'Accent color' }, THEME_ACCENTS.filter(a => a.id !== 'original').map(a => h('button', { type: 'button', class: 'swatch', title: a.label, 'aria-label': a.label, 'aria-pressed': String(a.id === th.accent), style: 'background:' + a.light[0], onclick: () => call('settings:set', { theme: { accent: a.id } }) }, a.id === th.accent ? '\u2713' : ''))),
         h('div', { class: 'hint', text: 'Selected: ' + THEME_ACCENTS.find(a => a.id === th.accent).label + '. Colors the top row, tab strip, toolbar, side panels and the frame around the page. Light and dark also set the page background, the new-tab page and websites that follow your preference.' }),

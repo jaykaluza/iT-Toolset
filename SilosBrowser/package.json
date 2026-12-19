@@ -1,6 +1,6 @@
 {
   "name": "silo-browser",
-  "version": "0.1.26",
+  "version": "0.1.57",
   "description": "Browser where every tab is an isolated silo",
   "main": "main.js",
   "scripts": {
@@ -79,7 +79,8 @@
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "installerHeaderIcon": "build/icon.ico",
-      "artifactName": "Silos-Browser-Setup.exe"
+      "artifactName": "Silos-Browser-Setup.exe",
+      "include": "build/installer.nsh"
     },
     "portable": {
       "artifactName": "Silos-Browser-Portable.exe"

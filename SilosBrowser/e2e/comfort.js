@@ -1,0 +1,26 @@
+const { _electron: electron } = require('playwright'); const http = require('http'), path = require('path'), os = require('os'), fs = require('fs');
+(async () => {
+  const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end('<title>P</title><body style="background:#fff;color:#000"><p>A white page, black text.</p><div style="position:fixed;top:10px;left:10px">fixed</div></body>'); });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r)); const base = 'http://127.0.0.1:' + srv.address().port;
+  const app = await electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron'), args: ['.', '--no-sandbox', '--user-data-dir=' + fs.mkdtempSync(path.join(os.tmpdir(), 'ud-'))], env: { ...process.env, SILO_TEST: '1' } });
+  const win = await app.firstWindow(); await win.waitForSelector('#addr'); let fails = 0; const wait = ms => new Promise(r => setTimeout(r, ms));
+  const chk = (n, ok, e) => { console.log((ok ? 'PASS ' : 'FAIL ') + n + (e ? ' ' + e : '')); if (!ok) fails++; };
+  const inv = (ch, ...a) => win.evaluate(([ch, a]) => window.silo.invoke(ch, ...a), [ch, a]);
+  const aid = () => app.evaluate(() => global.__silo.stateForUi().activeId);
+  const wash = () => app.evaluate(() => [...global.__silo.tabs.values()][0].wc.executeJavaScript('(()=>{const c=getComputedStyle(document.documentElement,"::after");return {bg:c.backgroundColor,blend:c.mixBlendMode,op:c.opacity,pos:c.position,fixedTop:document.querySelector("div").getBoundingClientRect().top}})()'));
+  await inv('nav:go', await aid(), base + '/'); await wait(1800);
+  let w = await wash(); chk('off: no wash over the page', w.pos !== 'fixed' || w.op === '1' && w.bg === 'rgba(0, 0, 0, 0)', JSON.stringify(w));
+  await inv('settings:set', { theme: { comfort: 'soft' } }); await wait(800); w = await wash();
+  chk('soft warm: a warm multiply wash is over the page', w.blend === 'multiply' && w.bg === 'rgb(255, 238, 208)' && w.op === '0.5' && w.pos === 'fixed', JSON.stringify(w));
+  chk('fixed elements keep their place', w.fixedTop === 10, String(w.fixedTop));
+  chk('the browser itself switches to the warm colors', (await win.evaluate(() => document.documentElement.dataset.comfort)) === 'soft');
+  await inv('settings:set', { theme: { comfort: 'night' } }); await wait(800); w = await wash();
+  chk('night: warmer and dimmer', w.bg === 'rgb(255, 212, 156)' && w.op === '0.66', JSON.stringify(w));
+  await inv('nav:go', await aid(), base + '/?second'); await wait(1800); w = await wash();
+  chk('a new page gets the wash too', w.blend === 'multiply' && w.op === '0.66', JSON.stringify(w));
+  await inv('settings:set', { theme: { comfort: 'off' } }); await wait(800); w = await wash();
+  chk('off again: the wash is gone', !(w.pos === 'fixed' && w.blend === 'multiply'), JSON.stringify(w));
+  await win.evaluate(() => { openPanel('theme'); }); await wait(600);
+  chk('the Theme panel has an Eye comfort choice', /Eye comfort/.test(await win.textContent('#pbody')));
+  await app.close(); srv.close(); process.exit(fails ? 1 : 0);
+})().catch(e => { console.error('ERR', e); process.exit(2); });

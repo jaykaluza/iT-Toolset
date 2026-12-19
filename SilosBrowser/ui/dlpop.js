@@ -1,8 +1,9 @@
 'use strict';
-const rows = document.getElementById('rows');
+const rows = document.getElementById('rows'), topEl = document.getElementById('top');
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-let sig = '', topId = null, recentOpen = false;
-/* The newest download is the only one shown; earlier ones wait inside "Recent", closed until you open it. A new download replaces the one shown. */
+let sig = '', open = false, topId = null;
+const hdr = document.getElementById('hdr'), arr = document.getElementById('arr'), cnt = document.getElementById('cnt'), allBtn = document.getElementById('all');
+/* Only the newest download shows. It stays until you close the popup or a newer download replaces it. Earlier ones wait inside "Recent", folded until you open it. */
 function rowFor(d) {
   const r = mk('div', 'row'); r.setAttribute('role', 'listitem');
   const nm = mk('button', 'name'); nm.type = 'button'; nm.title = d.name; nm.append(d.name);
@@ -19,22 +20,21 @@ function rowFor(d) {
   }
   return r;
 }
+const fit = () => window.dlApi.size(Math.ceil(document.body.getBoundingClientRect().height) + 2);
 async function draw() {
-  const list = await window.dlApi.list(); const s = JSON.stringify(list); if (s === sig) return; sig = s;
-  rows.replaceChildren();
-  if (!list.length) { rows.append(mk('div', 'empty', 'No downloads yet.')); window.dlApi.size(Math.ceil(document.body.getBoundingClientRect().height) + 2); return; }
-  if (list[0].id !== topId) { topId = list[0].id; recentOpen = false; }   // a new download replaces the one shown and folds "Recent" again
-  rows.append(rowFor(list[0]));
+  const list = await window.dlApi.list(); const s = JSON.stringify([list, open]); if (s === sig) return; sig = s;
+  if (list.length && list[0].id !== topId) { topId = list[0].id; if (open) { open = false; sig = ''; } }   // a newer download replaces the one shown and folds Recent again
   const older = list.slice(1);
-  if (older.length) {
-    const det = document.createElement('details'); det.className = 'recent'; det.open = recentOpen;
-    det.append(mk('summary', '', 'Recent (' + older.length + ')'), ...older.map(rowFor));
-    det.addEventListener('toggle', () => { recentOpen = det.open; window.dlApi.size(Math.ceil(document.body.getBoundingClientRect().height) + 2); });
-    rows.append(det);
-  }
-  window.dlApi.size(Math.ceil(document.body.getBoundingClientRect().height) + 2);
+  hdr.setAttribute('aria-expanded', String(open)); arr.textContent = open ? '\u25be' : '\u25b8'; allBtn.hidden = !open;
+  hdr.hidden = !older.length; cnt.textContent = older.length ? '(' + older.length + ')' : '';
+  topEl.replaceChildren(); rows.replaceChildren();
+  if (!list.length) topEl.append(mk('div', 'empty', 'No downloads yet.'));
+  else topEl.append(rowFor(list[0]));
+  if (open) for (const d of older) rows.append(rowFor(d));
+  fit();
 }
-document.getElementById('all').onclick = () => window.dlApi.all();
+allBtn.onclick = () => window.dlApi.all();
+hdr.onclick = () => { open = !open; sig = ''; draw(); };
 document.addEventListener('mouseenter', () => window.dlApi.keep());
 document.addEventListener('mousemove', () => window.dlApi.keep());
 window.addEventListener('keydown', e => { if (e.key === 'Escape') window.dlApi.close(); });

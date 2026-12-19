@@ -2,7 +2,7 @@
 const path = require('path');
 const fs = require('fs');
 const { spawn, spawnSync } = require('child_process');
-const { clipboard, app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, safeStorage, nativeImage, net, nativeTheme, screen } = require('electron');
+const { clipboard, app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, safeStorage, nativeImage, net, nativeTheme, screen, utilityProcess } = require('electron');
 const policy = require('./src/policy');
 const media = require('./src/media');
 const report = require('./src/report');
@@ -331,6 +331,28 @@ async function mailReport(buf, source) {
   delete rep.imageBuffers; for (const l of rep.links) delete l.assess;
   r.mail = rep; r.qr = kids; r.verdict = rep.verdict; scanResults.unshift(r); if (scanResults.length > 80) scanResults.pop(); return r;
 }
+/* Reading QR codes off a screen capture happens in a helper process: on a dense page it can take many seconds, and doing that here froze the whole browser. A scan that takes too long is cut off. */
+let qrProc = null, qrSeq = 0; const qrWait = new Map();
+function qrChild() {
+  if (qrProc) return qrProc;
+  qrProc = utilityProcess.fork(path.join(__dirname, 'src', 'qrworker.js'), [], { serviceName: 'QR reader' });
+  qrProc.on('message', m => { const f = qrWait.get(m && m.id); if (f) { qrWait.delete(m.id); f(m.hits || []); } });
+  qrProc.on('exit', () => { qrProc = null; for (const f of qrWait.values()) f([]); qrWait.clear(); });
+  return qrProc;
+}
+function scanAsync(img, source, maxMs) {
+  return new Promise(resolve => {
+    let im = img; const sz0 = img.getSize(); if (!sz0.width || !sz0.height) return resolve([]);
+    if (sz0.width > 1600) im = img.resize({ width: 1600, quality: 'good' });   // a QR code on screen is large; this keeps the work small
+    const s = im.getSize(), bm = im.toBitmap(), rgba = new Uint8Array(bm.length);
+    for (let i = 0; i < bm.length; i += 4) { rgba[i] = bm[i + 2]; rgba[i + 1] = bm[i + 1]; rgba[i + 2] = bm[i]; rgba[i + 3] = 255; }
+    const id = ++qrSeq; let done = false;
+    const fin = hits => { if (done) return; done = true; clearTimeout(timer); resolve((hits || []).map(h => analyzeText(h.text, source, { box: h.box }))); };
+    const timer = setTimeout(() => { qrWait.delete(id); if (done) return; try { qrProc && qrProc.kill(); } catch (e) { /* gone */ } qrProc = null; toUi('toast', 'Reading the page took too long, so it was stopped.'); fin([]); }, maxMs || 15000);
+    qrWait.set(id, fin);
+    try { qrChild().postMessage({ id, rgba, w: s.width, h: s.height }); } catch (e) { qrWait.delete(id); fin([]); }
+  });
+}
 function scanImageObject(img, source) {
   const sz = img.getSize(); if (!sz.width || !sz.height) return [];
   const found = []; const tryScale = (im) => { const s = im.getSize(); return qr.scanRgba(qr.bgraToRgba(im.toBitmap()), s.width, s.height, 6); };
@@ -544,6 +566,14 @@ async function resolvesToPrivate(ses, host) {
 }
 
 /* Theme: light, dark or follow the PC. nativeTheme drives prefers-color-scheme for the toolbar, the internal pages and websites alike. */
+const THEME_COMFORT = ['off', 'soft', 'night'];
+/* Eye comfort: a warm, slightly dimmer wash over every web page (a fixed layer multiplied over the page, so layout and fixed elements are untouched), and warm low-contrast colors for the browser itself. It cuts the blue light and the glare of pure white. */
+const COMFORT_CSS = { soft: 'html::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:2147483647;background:rgb(255,238,208);mix-blend-mode:multiply;opacity:.5}', night: 'html::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:2147483647;background:rgb(255,212,156);mix-blend-mode:multiply;opacity:.66}' };
+async function applyComfort(wcOwner) {
+  const wc = wcOwner.wc || wcOwner; if (!wc || wc.isDestroyed() || wcOwner.special) return;
+  if (wcOwner.comfortKey) { try { await wc.removeInsertedCSS(wcOwner.comfortKey); } catch (e) { /* the page changed */ } wcOwner.comfortKey = null; }
+  const css = COMFORT_CSS[(S().theme || {}).comfort]; if (css) { try { wcOwner.comfortKey = await wc.insertCSS(css); } catch (e) { /* not a page */ } }
+}
 const THEME_MODES = ['system', 'light', 'dark'], THEME_ACCENTS = [['lagoon', 'Lagoon'], ['cobalt', 'Cobalt'], ['orchid', 'Orchid'], ['clementine', 'Clementine'], ['pistachio', 'Pistachio'], ['raspberry', 'Raspberry'], ['eucalyptus', 'Eucalyptus'], ['slate', 'Slate'], ['midnight', 'Midnight'], ['garnet', 'Garnet'], ['frost', 'Frost'], ['lemon', 'Lemon'], ['brightblue', 'Bright blue'], ['vividgreen', 'Vivid green'], ['original', 'Original']];
 function applyTheme() { const th = S().theme || {}; nativeTheme.themeSource = THEME_MODES.includes(th.mode) ? th.mode : 'system'; paintPages(); }
 /* The page area is white or dark to match the chosen mode (before a page paints and wherever it sets no color of its own). */
@@ -555,6 +585,7 @@ function setTheme(p) {
   const s = S(); s.theme = Object.assign({ mode: 'system', accent: 'lagoon' }, s.theme);
   if (THEME_MODES.includes(p.mode)) s.theme.mode = p.mode;
   if (THEME_ACCENTS.some(a => a[0] === p.accent)) s.theme.accent = p.accent;
+  if (THEME_COMFORT.includes(p.comfort)) { s.theme.comfort = p.comfort; for (const t of tabs.values()) applyComfort(t); }
   applyTheme(); layout(); store.save(); pushState();
 }
 
@@ -687,6 +718,49 @@ app.on('login', (e, wc, req, auth, cb) => {
 /* ---------- tabs ---------- */
 function containerInfo(name) { if (name === 'iso') return { label: 'Isolated', color: COLORS[0] }; const c = store.data.containers.find(x => x.name === name); return { label: name, color: c ? c.color : COLORS[1] }; }
 
+/* does the page show a menu of its own after a right-click (Outlook does)? Watch for a new floating box, then look for a menu element. */
+const quick = (p, ms) => Promise.race([Promise.resolve(p), new Promise(r => setTimeout(() => r(undefined), ms || 400))]);   // a check that must never hang the menu (a PDF viewer page may not answer)
+const mailHost = h => /(^|\.)outlook\./i.test(h || '') || !!(TEST && process.env.SILO_TEST_MAILHOST && h === process.env.SILO_TEST_MAILHOST);
+const OWN_WATCH_JS = '(()=>{window.__siloOwn=0;const big=n=>{if(n.nodeType!==1)return false;const r=n.getBoundingClientRect();if(r.width<60||r.height<40)return false;const p=getComputedStyle(n).position;return p==="fixed"||p==="absolute"||/menu/i.test(n.getAttribute("role")||"")||/menu|popover|flyout/i.test(String(n.className))};const o=new MutationObserver(m=>{for(const x of m)for(const n of x.addedNodes)if(big(n)||(n.querySelector&&[...n.querySelectorAll("[role=menu],[class*=enuPopover],[class*=ontextualMenu]")].some(big)))window.__siloOwn++});o.observe(document.documentElement,{childList:true,subtree:true,attributes:false});setTimeout(()=>o.disconnect(),2000)})()';
+/* a menu element counts only if it is open next to where the click was: a toolbar menu that is always on the page does not */
+const ownCheckJs = (x, y) => '(()=>{if(window.__siloOwn>0)return true;const px=' + (+x || 0) + ',py=' + (+y || 0) + ';const v=e=>e.offsetWidth>20&&e.offsetHeight>20&&getComputedStyle(e).visibility!=="hidden";for(const e of document.querySelectorAll("[role=menu],[class*=enuPopover],[class*=ontextualMenu],[class*=ontextMenu],[class*=ontextmenu]")){if(!v(e))continue;const b=e.getBoundingClientRect();if(px>=b.left-40&&px<=b.right+40&&py>=b.top-40&&py<=b.bottom+40)return true}return false})()';
+let fallbackMenu = null, popupMenu = null;
+/* A window the page opened (Outlook's message window) sits on top of the main window, so a result shown in the side panel would be hidden behind it. Results for it are drawn inside the window itself, in a closed shadow root so the page cannot read or change them. */
+const REPORT_JS = '(d=>{if(window.__siloRep){window.__siloRep.remove()}const host=document.createElement("div");host.style.cssText="position:fixed;top:12px;right:12px;z-index:2147483647;width:min(430px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;";const sh=host.attachShadow({mode:"closed"});' +
+  'const st=document.createElement("style");st.textContent=".c{font:13px/1.45 system-ui,sans-serif;color:#1c2430;background:#fff;border:1px solid #c9d3df;border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.28);padding:10px 12px}.h{display:flex;align-items:center;gap:8px;font-weight:700;margin-bottom:6px}.h button{margin-left:auto;border:0;background:none;font-size:18px;cursor:pointer;color:#555}.i{border-left:5px solid #30a46c;background:#f5f8fb;border-radius:6px;padding:6px 8px;margin:6px 0}.i.warn{border-color:#f5a524}.i.danger{border-color:#e5484d}.p{display:inline-block;padding:1px 9px;border-radius:999px;font-size:11px;font-weight:700;color:#fff;background:#30a46c;margin-right:6px}.warn .p{background:#f5a524;color:#000}.danger .p{background:#e5484d}.t{font-weight:600;word-break:break-all}.l{margin-top:3px;color:#394655;word-break:break-word}";sh.append(st);' +
+  'const c=document.createElement("div");c.className="c";const h=document.createElement("div");h.className="h";const ht=document.createElement("span");ht.textContent=d.head;const x=document.createElement("button");x.textContent="\u00d7";x.title="Close";x.onclick=()=>host.remove();h.append(ht,x);c.append(h);' +
+  'for(const it of d.items){const b=document.createElement("div");b.className="i "+(it.v==="danger"?"danger":it.v==="suspicious"?"warn":"ok");const t=document.createElement("div");const p=document.createElement("span");p.className="p";p.textContent=it.v==="danger"?"Threat":it.v==="suspicious"?"Warning":"OK";const tt=document.createElement("span");tt.className="t";tt.textContent=it.title;t.append(p,tt);b.append(t);for(const l of it.lines||[]){const e=document.createElement("div");e.className="l";e.textContent=l;b.append(e)}c.append(b)}' +
+  'sh.append(c);document.documentElement.append(host);window.__siloRep=host})';
+function showPopupReport(cw, head, items) {
+  const payload = { head: String(head).slice(0, 120), items: items.slice(0, 8).map(i => ({ v: i.v, title: String(i.title).slice(0, 300), lines: (i.lines || []).slice(0, 8).map(x => String(x).slice(0, 400)) })) };
+  if (TEST) global.__lastPopupReport = payload;
+  try { if (!cw.isDestroyed()) cw.executeJavaScript(REPORT_JS + '(' + JSON.stringify(payload).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029') + ')').catch(() => {}); } catch (e) { /* closed */ }
+}
+const LVTXT = { high: 'Serious', warn: 'Suspicious', info: 'Note' };
+const reasonLines = a => ((a && a.reasons) || []).filter(r => r.level !== 'info').slice(0, 5).map(r => (LVTXT[r.level] || '') + ': ' + r.text);
+const resultItem = r => ({ v: r.verdict || 'ok', title: (r.source && /image|clipboard|what is on/.test(r.source) && !r.image ? 'QR code: ' : r.image ? 'Picture: ' : 'Link: ') + (r.text || r.source || ''), lines: r.image ? [r.image.format + (r.image.width ? ' \u00b7 ' + r.image.width + '\u00d7' + r.image.height : '')].concat((r.image.notes || []).map(n => (LVTXT[n.level] || '') + ': ' + n.text)) : (reasonLines(r.assess).concat((r.notes || []).map(n => (LVTXT[n.level] || '') + ': ' + n.text))) });
+async function popupSafety(cw) {
+  const url = cw.getURL(); if (!/^https?:/i.test(url)) { showPopupReport(cw, 'This window', [{ v: 'ok', title: 'Nothing to check here.' }]); return; }
+  let a; try { const info = await cw.executeJavaScriptInIsolatedWorld(1002, [{ code: PAGE_CODE }]); a = info && /^https?:/i.test(info.url) ? phish.assessPage(info, { feed: feedFor(info.url) }) : assessUrlFull(url); } catch (e) { a = assessUrlFull(url); }
+  const h = phish.parts(url); a.cert = certFor(a.host); if (a.cert && a.cert.reasons && a.cert.reasons.length) { a.reasons = a.reasons.concat(a.cert.reasons); Object.assign(a, phish.verdictOf(a.reasons)); }
+  const trustedSite = h && trusted(h.host); const v = trustedSite ? 'ok' : (a.verdict || 'ok');
+  const msg = v === 'danger' ? 'Likely fake or harmful. Do not enter anything here.' : v === 'suspicious' ? 'Some warning signs. Do not sign in until you have checked.' : 'No warning signs found. This is not a guarantee.';
+  showPopupReport(cw, 'Page safety', [{ v, title: (h && h.host) || url, lines: [msg].concat(a.claimed && a.claimed.length ? ['Pretends to be: ' + a.claimed.join(', ')] : [], reasonLines(a)) }]);
+}
+   // kept so the menu and its click handlers cannot be cleaned up while it is open
+async function scanVisible(tab, popupWc) {
+  if (!popupWc) scanResults.length = 0;   // every QR scan starts with an empty list
+  try { const f = await scanAsync(await tab.wc.capturePage(), popupWc ? 'what is on this window' : 'what is on this page');
+    if (popupWc) { showPopupReport(popupWc, 'QR codes in this window', f.length ? f.map(resultItem) : [{ v: 'ok', title: 'No QR code found on the visible part of this window.' }]); return f.length; }
+    if (!f.length) toUi('toast', 'No QR code found on the visible part of the page.'); else toUi('open-panel', 'threat'); return f.length; }
+  catch (er) { startupLog('scan failed: ' + (er && er.message)); toUi('toast', 'Could not scan this page.'); return 0; }
+}
+function showFallbackMenu(tab) {
+  const wc = tab.wc, open = () => { startupLog('safety panel from the right-click menu'); toUi('open-panel', 'threat'); };
+  fallbackMenu = Menu.buildFromTemplate([{ label: 'Scan this page for QR codes', click: () => { startupLog('scan from the right-click menu'); scanVisible(tab); } }, { label: 'Check this page\u2019s safety', click: open }, { type: 'separator' }, { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }]);
+  startupLog('right-click menu shown (the page blocked its own)');
+  fallbackMenu.popup({ window: win, callback: () => { try { if (!wc.isDestroyed()) wc.focus(); } catch (e) { /* gone */ } } });   // hand the keyboard and mouse back to the page afterwards
+}
 function createTab(opts) {
   opts = opts || {};
   const id = ++seq; const container = opts.container && (opts.container === 'iso' || store.data.containers.some(c => c.name === opts.container)) ? opts.container : 'iso';
@@ -723,12 +797,27 @@ function wireTab(tab) {
   wc.on('leave-html-full-screen', () => { if (!win) return; htmlFs = false; if (!winWasFs) win.setFullScreen(false); layout(); pushState(); });
   wc.on('page-favicon-updated', (e, favs) => { const f = (favs || []).find(x => /^https?:|^data:image\/(png|jpeg|gif|x-icon)/i.test(x)); if (f && /^https?:/i.test(tab.url || '')) cacheIcon(tab, f); });
   wc.on('dom-ready', () => hideAds(tab));
+  wc.on('dom-ready', () => { tab.comfortKey = null; applyComfort(tab); });   // a new document: put the eye-comfort wash on it
   wc.on('did-finish-load', () => { hideAds(tab); setTimeout(() => inspectScan(tab), 400); setTimeout(() => checkTab(tab, true), 500); });
   wc.on('did-frame-finish-load', () => updPdf(tab)); wc.on('did-navigate', () => updPdf(tab));
   wc.on('did-navigate', () => { tab.threat = null; tab.threatShown = ''; setTimeout(() => checkTab(tab, false), 0); });
   wc.on('did-navigate-in-page', (e, u, isMain) => { if (isMain) setTimeout(() => checkTab(tab, true), 600); });
-  wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown') tab.lastInput = Date.now(); if (insp.on && mouse.type === 'mouseDown' && (mouse.button === 'left' || mouse.button === 'middle')) inspectAction(tab, { x: mouse.x, y: mouse.y }); });
+  /* some pages (Outlook, Gmail) swallow the right-click so no menu appears at all: if none came, show a small one of our own */
+  wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown' && mouse.button === 'right') {
+      const t0 = Date.now(); if ((global.__rmbLog = (global.__rmbLog || 0) + 1) <= 12) startupLog('right-click seen on ' + (tab.isPdf ? 'a PDF tab' : 'a page'));
+      const force = (mouse.modifiers || []).includes('shift') || !!tab.shiftDown;   // Shift + right-click always gets ours
+      /* watch the page for a menu of its own (Outlook shows one): a new floating box, or a menu element, within the next moments */
+      if (!force && !wc.isDestroyed()) wc.executeJavaScript(OWN_WATCH_JS).catch(() => {});
+      setTimeout(async () => {
+        if ((tab.ctxSeen || 0) >= t0 || wc.isDestroyed() || !win) return;
+        let own = false; if (!force && !tab.isPdf) { try { own = !!(await quick(wc.executeJavaScript(ownCheckJs(mouse.x / (wc.getZoomFactor ? wc.getZoomFactor() : 1), mouse.y / (wc.getZoomFactor ? wc.getZoomFactor() : 1))))); } catch (er) { /* a frame or a blocked page: assume none */ } }
+        /* Outlook on the web: the email list, the folders and the toolbar belong to Outlook and its own menu. Ours is for the reading pane (a frame inside the page), the attachment preview window (a dialog), documents drawn on a canvas, and message windows. */
+        if (!own && !force && !tab.isPdf && mailHost(tab.topHost || policy.hostOf(tab.url))) { try { const z = wc.getZoomFactor ? wc.getZoomFactor() : 1; const inFrame = await quick(wc.executeJavaScript('(()=>{const e=document.elementFromPoint(' + Math.round(mouse.x / z) + ',' + Math.round(mouse.y / z) + ');return !!e&&!!(e.closest&&e.closest("iframe,embed,object,canvas,[role=dialog],[aria-modal=true]"))||(!!e&&/^(IFRAME|EMBED|OBJECT|CANVAS)$/.test(e.tagName))})()')); own = inFrame === false; } catch (er) { own = true; } }
+        if (!own) showFallbackMenu(tab);
+      }, 500); } });
+  wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown') { tab.lastInput = Date.now(); if (mouse.button === 'left') tab.lastClick = { x: mouse.x, y: mouse.y }; } if (insp.on && mouse.type === 'mouseDown' && (mouse.button === 'left' || mouse.button === 'middle')) inspectAction(tab, { x: mouse.x, y: mouse.y }); });
   wc.on('before-input-event', (e, input) => {
+    if (input.key === 'Shift') tab.shiftDown = input.type === 'keyDown';
     if (input.type === 'keyDown') tab.lastInput = Date.now();
     if (insp.on && input.type === 'keyDown' && input.key === 'Enter') inspectAction(tab, null); if (input.type === 'keyDown' && input.key === 'Escape' && win && win.isFullScreen() && !htmlFs) win.setFullScreen(false); });
   wc.on('did-fail-load', (e, code, desc, url, isMain) => {
@@ -741,15 +830,47 @@ function wireTab(tab) {
   wc.on('will-redirect', (e, url) => { if (/^silo-action:/i.test(url)) { e.preventDefault(); return; } if (m365Protect(tab, url, e)) return; m365Nav(tab, url); });
   wc.on('did-navigate', (e, url) => m365Nav(tab, url));
   wc.setWindowOpenHandler(({ url }) => {
+    const strict = tab.container !== 'iso' && labelOf(tab.container) === 'restricted';
+    /* a click just happened and the page opens a blank window, then points it somewhere (Outlook does this to open a message): let it, in a small window that shares this tab's silo */
+    if ((!url || url === 'about:blank') && Date.now() - tab.lastInput < 2500 && !strict) return { action: 'allow', overrideBrowserWindowOptions: { width: 1100, height: 800, autoHideMenuBar: true, title: 'Silos Browser' } };
     if (!/^https?:/i.test(url)) return { action: 'deny' };
-    const byUser = Date.now() - tab.lastInput < 2500; const strict = tab.container !== 'iso' && labelOf(tab.container) === 'restricted';
+    /* the same site opening one of its own pages shortly after a click (it may fetch something first, so allow longer than for other sites) */
+    const sameSite = (() => { try { const a = policy.hostOf(url), b = tab.topHost || policy.hostOf(tab.url); return !!a && !!b && (policy.registrable(a) === policy.registrable(b) || (m365.isM365Host(a) && m365.isM365Host(b))); } catch (e) { return false; } })();
+    const byUser = Date.now() - tab.lastInput < (sameSite ? 15000 : 2500);
     /* a well-known sign-in provider opening its own page (single sign-on hand-offs lose the click): let it through, in the same container, and only list it. A Restricted container never does this. */
     const provider = !byUser && !strict ? providers.legitHandoff(tab.topHost || policy.hostOf(tab.url), url) : '';
     if (provider) { noteGuard(tab, 'popup-trusted', url, { url, provider }); createTab({ url, container: tab.container, proxied: tab.proxied }); return { action: 'deny' }; }
     if (!byUser || strict) { noteGuard(tab, strict ? 'popup-restricted' : 'popup', url, { url, canOpen: true }); toUi('toast', 'A page tried to open a new tab by itself. Blocked. See Containers & guard.'); return { action: 'deny' }; }
     createTab({ url, container: tab.container, proxied: tab.proxied }); return { action: 'deny' };
   });
+  /* A window the page opened for itself after your click (Outlook's message window): same silo, a menu of its own, and links in it open as tabs of the same container. */
+  wc.on('did-create-window', child => {
+    const cw = child.webContents; let childInput = 0; child.setMenu(null); const cwOwner = { wc: cw, comfortKey: null };
+    cw.on('dom-ready', () => { cwOwner.comfortKey = null; applyComfort(cwOwner); });
+    let childCtx = 0;
+    cw.on('before-mouse-event', (e, m) => {
+      if (m.type === 'mouseDown') childInput = Date.now();
+      if (m.type === 'mouseDown' && m.button === 'right') {   // the message window may swallow the right-click, as Outlook's main window does: then show a menu of our own
+        const t0 = Date.now(), force = !!tab.shiftDown;
+        if (!force) quick(cw.executeJavaScript(OWN_WATCH_JS)).catch(() => {});
+        setTimeout(async () => { if (childCtx >= t0 || cw.isDestroyed()) return; let own = false; if (!force && !/\.pdf(\?|#|$)/i.test(cw.getURL())) { try { own = !!(await quick(cw.executeJavaScript(ownCheckJs(m.x, m.y)))); } catch (er) { /* none */ } } if (!own) showPopupMenu({}); }, 500);
+      }
+    });
+    cw.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url) && Date.now() - childInput < 2500) createTab({ url, container: tab.container, proxied: tab.proxied }); return { action: 'deny' }; });
+    cw.on('will-navigate', (e, url) => { try { if (!/^https?:/i.test(cw.getURL())) return;   // the first step out of the blank window is the page's own doing
+      if (policy.registrable(policy.hostOf(url)) !== policy.registrable(policy.hostOf(cw.getURL())) && !(m365.isM365Host(policy.hostOf(url)) && m365.isM365Host(policy.hostOf(cw.getURL())))) { e.preventDefault(); if (/^https?:/i.test(url) && Date.now() - childInput < 2500) createTab({ url, container: tab.container, proxied: tab.proxied }); } } catch (er) { e.preventDefault(); } });
+    const showPopupMenu = p => {
+      const items = [];
+      if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Open link in a new tab', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied }) }, { label: 'Open link in a new silo tab', click: () => createTab({ url: p.linkURL, container: 'iso', proxied: tab.proxied }) }, { label: 'Copy link address', click: () => clipboard.writeText(p.linkURL) }, { label: 'Check this link\u2019s safety', click: () => { const lr = analyzeText(p.linkURL, 'link you right-clicked'); showPopupReport(cw, 'Link check', [resultItem(lr)]); } }, { type: 'separator' });
+      if (p.mediaType === 'image' && p.srcURL) items.push({ label: 'Analyze image / read QR code', click: async () => { try { const ir = imageReport(await fetchImageBuf(tab, p.srcURL), 'image in the message window'); showPopupReport(cw, 'Picture check', [resultItem(ir)].concat((ir.qr || []).map(id => scanResults.find(x => x.id === id)).filter(Boolean).map(resultItem))); } catch (er) { showPopupReport(cw, 'Picture check', [{ v: 'suspicious', title: 'Could not read that image: ' + er.message }]); } } }, { type: 'separator' });
+      if (p.isEditable) items.push({ role: 'cut' }, { role: 'copy' }, { role: 'paste' }); else if (p.selectionText !== undefined ? p.selectionText : true) items.push({ role: 'copy' });
+      items.push({ role: 'selectAll' }, { type: 'separator' }, { label: 'Scan this window for QR codes', click: () => scanVisible({ wc: cw }, cw) }, { label: 'Check this page\u2019s safety', click: () => popupSafety(cw) }, { label: 'Print\u2026', click: () => { try { cw.print(); } catch (er) { /* closed */ } } }, { label: 'Reload', click: () => cw.reload() });
+      popupMenu = Menu.buildFromTemplate(items); popupMenu.popup({ window: child, callback: () => { try { if (!cw.isDestroyed()) cw.focus(); } catch (er) { /* closed */ } } });
+    };
+    cw.on('context-menu', (e, p) => { childCtx = Date.now(); showPopupMenu(p); });
+  });
   wc.on('context-menu', (e, p) => {
+    tab.ctxSeen = Date.now(); if ((global.__ctxLog = (global.__ctxLog || 0) + 1) <= 12) startupLog('context-menu event: ' + (p.mediaType || 'none') + (p.frameURL ? ' frame ' + String(p.frameURL).slice(0, 80) : '') + (tab.isPdf ? ' [pdf tab]' : ''));
     const items = [];
     if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Open link in new window (separate, nothing shared)', click: () => openNewWindow(p.linkURL) });
     if (p.linkURL) items.push({ label: 'Open link in new silo tab', click: () => createTab({ url: p.linkURL, container: 'iso', proxied: tab.proxied }) }, { label: 'Open link in this container', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied }) }, { label: 'Copy link address', click: () => require('electron').clipboard.writeText(p.linkURL) }, { type: 'separator' });
@@ -770,9 +891,10 @@ function wireTab(tab) {
     if (p.selectionText) items.push({ role: 'copy' });
     if (p.isEditable) items.push({ role: 'paste' });
     const zl = wc.getZoomLevel(), zp = Math.round(Math.pow(1.2, zl) * 100);
+    items.push({ label: 'Scan this page for QR codes', click: () => scanVisible(tab) }, { label: 'Check this page\u2019s safety', click: () => toUi('open-panel', 'threat') }, { type: 'separator' });
     items.push({ label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }, { type: 'separator' },
       { label: 'Zoom in', click: () => wc.setZoomLevel(Math.min(5, wc.getZoomLevel() + .5)) }, { label: 'Zoom out', click: () => wc.setZoomLevel(Math.max(-5, wc.getZoomLevel() - .5)) }, { label: 'Reset zoom (' + zp + '%)', enabled: zl !== 0, click: () => wc.setZoomLevel(0) },
-      { type: 'separator' }, { label: 'Print\u2026', click: () => printPage(tab) }, { label: 'Save page as PDF\u2026', click: () => savePagePdf(tab) }, { label: 'Screenshot of the whole page', click: () => screenshotPage(tab) }, { label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
+      { type: 'separator' }, { label: 'Print\u2026', click: () => printPage(tab) }, { label: 'Save page as PDF\u2026', click: () => savePagePdf(tab) }, { label: 'Screenshot', submenu: screenshotMenuTemplate(() => tab) }, { label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
     Menu.buildFromTemplate(items).popup({ window: win });
   });
 }
@@ -1026,10 +1148,11 @@ const SHOT_MAX = 16384, SHOT_AREA = 60e6, SHOT_TAIL = 700, SHOT_SLICES = 600, SH
 /* The little viewer that shows what was captured: crop, copy to the clipboard, or save to Downloads. Nothing is written to disk until you press Save. */
 let shotWin = null, shotData = null;
 const shotOk = e => !!shotWin && !shotWin.isDestroyed() && e.sender === shotWin.webContents;
-function openShotViewer(png, tab, cut, full) {
+function openShotViewer(png, tab, cut, full, pagePx) {
+  if (TEST) global.__lastShot = png;
   if (shotWin && !shotWin.isDestroyed()) shotWin.close();
-  rmShotDir(); shotData = { png, host: siteName(tab.url), cut, full: full || null };
-  const z = shotWin = new BrowserWindow({ parent: win, width: 980, height: 740, minWidth: 560, minHeight: 360, title: 'Screenshot of the whole page', show: false, autoHideMenuBar: true, backgroundColor: '#e9eef3',
+  rmShotDir(); shotData = { png, host: siteName(tab.url), cut, full: full || null, pagePx: pagePx || 0 };
+  const z = shotWin = new BrowserWindow({ parent: win, width: 980, height: 740, minWidth: 560, minHeight: 360, title: 'Screenshot', show: false, autoHideMenuBar: true, backgroundColor: '#e9eef3',
     webPreferences: { preload: path.join(__dirname, 'ui', 'shot-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   z.setMenuBarVisibility(false);
   z.webContents.on('will-navigate', ev => ev.preventDefault()); z.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -1097,6 +1220,15 @@ async function shotSaveWhole(fmt) {
   const f = shotData.full, rd = p => fs.readFileSync(p), stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-'), base = media.safeName(shotData.host) + ' screenshot ' + stamp, dir = app.getPath('downloads'), files = [];
   const write = (name, ext, b) => { const out = media.uniquePath(dir, name, ext, fs.existsSync); fs.writeFileSync(out, b); files.push({ out, n: b.length }); };
   if (fmt === 'pdf') {
+    const pages = [], q = f.files.length > 60 ? 75 : 90, ph = Math.max(200, shotData.pagePx || Math.round(f.w * A4_RATIO)), H = f.heights.reduce((x, y) => x + y, 0);
+    for (let y0 = 0; y0 < H;) {   // a page is cut from the slices it spans, so a page never breaks where two slices meet
+      await tick(); let h = Math.min(ph, H - y0); if (H - (y0 + h) < Math.round(ph * 0.08)) h = H - y0; toUi('toast', 'Saving\u2026 page ' + (pages.length + 1));
+      const bmps = []; let top = 0;
+      for (let i = 0; i < f.files.length; i++) { const sh = f.heights[i], a0 = Math.max(y0, top), b0 = Math.min(y0 + h, top + sh); if (b0 > a0) { const im = nativeImage.createFromBuffer(rd(f.files[i])); bmps.push((a0 === top && b0 === top + sh ? im : im.crop({ x: 0, y: a0 - top, width: f.w, height: b0 - a0 })).toBitmap()); } top += sh; }
+      const all = Buffer.concat(bmps); pages.push({ jpeg: nativeImage.createFromBitmap(all, { width: f.w, height: h }).toJPEG(q), w: f.w, h }); y0 += h;
+    }
+    write(base, '.pdf', require('./src/pdf').buildImagePdf(pages));
+  } else if (fmt === 'pdf1') {
     const strips = [], q = f.files.length > 60 ? 75 : 90;   // very many slices: smaller JPEGs keep the file buildable
     for (const fp of f.files) { await tick(); toUi('toast', 'Saving\u2026 ' + (strips.length + 1) + ' of ' + f.files.length); const im = nativeImage.createFromBuffer(rd(fp)), sz = im.getSize(); strips.push({ jpeg: im.toJPEG(q), w: sz.width, h: sz.height }); }
     write(base, '.pdf', require('./src/pdf').buildLongPdf(strips));
@@ -1107,6 +1239,18 @@ async function shotSaveWhole(fmt) {
   pushState(); toUi('dl-done');
   return { ok: true, name: path.basename(files[0].out), path: files[0].out, count: files.length };
 }
+/* Cut a picture into A4-shaped pages (the page is as tall as an A4 sheet is for this picture's width). A sliver at the end joins the last page instead of making a page of its own. */
+const A4_RATIO = 842 / 595;
+/* the page length in picture pixels: the long page (so many window-heights), but never taller than a PDF page may be (14400 pt at 595 pt wide) */
+const pagePxFor = (picW, cssW, pageCss) => Math.max(400, Math.min(Math.round(pageCss * picW / Math.max(1, cssW)), Math.floor(14400 * picW / 595)));
+function paginateJpeg(img, q, pagePx) {
+  const sz = img.getSize(), ph = Math.max(200, pagePx || Math.round(sz.width * A4_RATIO)), out = [];
+  for (let y = 0; y < sz.height;) {
+    let h = Math.min(ph, sz.height - y); if (sz.height - (y + h) < Math.round(ph * 0.08)) h = sz.height - y;
+    out.push({ jpeg: (y === 0 && h === sz.height ? img : img.crop({ x: 0, y, width: sz.width, height: h })).toJPEG(q), w: sz.width, h }); y += h;
+  }
+  return out;
+}
 /* PNG (as captured), JPG, GIF (256 colours) or PDF (A4 wide, cut into pages if very tall). */
 function shotConvert(png, fmt) {
   if (fmt === 'png') return png;
@@ -1114,18 +1258,19 @@ function shotConvert(png, fmt) {
   const sz = img.getSize();
   if (fmt === 'jpg') return img.toJPEG(92);
   if (fmt === 'gif') return require('./src/gif').encodeGif(img.toBitmap(), sz.width, sz.height);
+  if (fmt === 'pdf') return require('./src/pdf').buildImagePdf(paginateJpeg(img, 90, shotData && shotData.pagePx));   // long pages of the length chosen at capture (A4-shaped when unknown)
   const strips = []; for (let y = 0; y < sz.height; y += 15000) { const h = Math.min(15000, sz.height - y); strips.push({ jpeg: (y === 0 && h === sz.height ? img : img.crop({ x: 0, y, width: sz.width, height: h })).toJPEG(92), w: sz.width, h }); }
-  return require('./src/pdf').buildLongPdf(strips);   // one long page, no breaks
+  return require('./src/pdf').buildLongPdf(strips);   // 'pdf1': one long page, no breaks
 }
 ipcMain.handle('shot:save', async (e, buf, fmt, whole) => {
   if (!shotOk(e)) return { ok: false, msg: 'not allowed' };
-  fmt = ['png', 'jpg', 'gif', 'pdf'].includes(fmt) ? fmt : 'png';
+  fmt = ['png', 'jpg', 'gif', 'pdf', 'pdf1'].includes(fmt) ? fmt : 'png';
   try {
     if (whole === true && shotData && shotData.full) return await shotSaveWhole(fmt);
     const src = Buffer.from(buf); if (!src.length || src.length > 200 * 1024 * 1024 || src.readUInt32BE(0) !== 0x89504e47) return { ok: false, msg: 'that is not a picture' };
     const b = shotConvert(src, fmt);
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-    const out = media.uniquePath(app.getPath('downloads'), media.safeName(shotData ? shotData.host : 'page') + ' screenshot ' + stamp, '.' + fmt, fs.existsSync);
+    const out = media.uniquePath(app.getPath('downloads'), media.safeName(shotData ? shotData.host : 'page') + ' screenshot ' + stamp, '.' + (fmt === 'pdf1' ? 'pdf' : fmt), fs.existsSync);
     fs.writeFileSync(out, b); const n = b.length;
     downloads.unshift({ id: ++dlSeq, name: path.basename(out), kind: 'file', state: 'completed', received: n, total: n, path: out, error: '' }); pushState(); toUi('dl-done');
     return { ok: true, name: path.basename(out), path: out };
@@ -1160,22 +1305,115 @@ async function scrollThrough(d) {
     'scrollTo(0,0);await wait(500);return sy})()';
   try { const r = await d.sendCommand('Runtime.evaluate', { expression: js, awaitPromise: true, returnByValue: true }); return r && r.result && typeof r.result.value === 'number' ? r.result.value : 0; } catch (e) { return 0; }
 }
-async function screenshotPage(t) {
+/* Web apps such as Outlook keep the page itself the size of the window and scroll a panel inside it, so "the whole page" is only what is visible. Find that panel (when the page itself does not scroll), scroll it through to load its content, and stretch it (and what holds it) to its full height for the capture. restoreScroller puts everything back. */
+async function expandScroller(d) {
+  const js = '(async()=>{const wait=ms=>new Promise(r=>setTimeout(r,ms));const de=document.documentElement;if(de.scrollHeight>innerHeight+8)return 0;' +
+    'let best=null,bh=0;for(const e of document.body.querySelectorAll("*")){const cs=getComputedStyle(e);if(!/(auto|scroll)/.test(cs.overflowY))continue;const ex=e.scrollHeight-e.clientHeight;if(ex<60||e.clientHeight<innerHeight*0.35||e.clientWidth<innerWidth*0.3)continue;if(ex>bh){bh=ex;best=e}}' +
+    'if(!best)return 0;let H=0,still=0;const t0=Date.now();while(Date.now()-t0<20000&&still<2){let y=0;while(y<best.scrollHeight&&Date.now()-t0<20000){best.scrollTop=y;await wait(250);y+=Math.max(300,best.clientHeight*0.8)}best.scrollTop=best.scrollHeight;await wait(600);const nh=best.scrollHeight;still=nh===H?still+1:0;H=nh}best.scrollTop=0;await wait(300);' +
+    'const saved=[];const keep=(e)=>saved.push([e,e.style.cssText]);let n=best;const full=best.scrollHeight;' +
+    'while(n&&n!==de){keep(n);if(n===best){n.style.setProperty("height",full+"px","important");n.style.setProperty("max-height","none","important");n.style.setProperty("overflow","visible","important")}else{const c=getComputedStyle(n);if(c.overflowY!=="visible"||c.overflowX!=="visible")n.style.setProperty("overflow","visible","important");if(c.position==="fixed"||c.position==="absolute"){}n.style.setProperty("height","auto","important");n.style.setProperty("max-height","none","important");n.style.setProperty("min-height","0","important")}n=n.parentElement}' +
+    'keep(de);de.style.setProperty("height","auto","important");de.style.setProperty("overflow","visible","important");window.__siloRestore=saved;await wait(400);return full})()';
+  try { const r = await d.sendCommand('Runtime.evaluate', { expression: js, awaitPromise: true, returnByValue: true }); return r && r.result && typeof r.result.value === 'number' ? r.result.value : 0; } catch (e) { return 0; }
+}
+async function restoreScroller(d) { try { await d.sendCommand('Runtime.evaluate', { expression: '(()=>{const s=window.__siloRestore||[];for(const [e,c] of s)e.style.cssText=c;window.__siloRestore=null;scrollTo(0,0)})()', returnByValue: true }); } catch (e) { /* page gone */ } }
+/* The screenshot choices: what is visible now (the default), the entire document (up to 10 pages of the window's height), or an area you drag a box around. */
+const SHOT_PAGES = 10;
+/* One "page" of a screenshot is a long page: 10 window-heights. "Up to 10 pages" is therefore up to 100 window-heights, saved as a PDF of up to 10 long pages. */
+const SHOT_PAGE_WINDOWS = (TEST && +process.env.SILO_TEST_PAGE_WINDOWS) || 10;
+function screenshotMenuTemplate(getTab, accel) {
+  const go = mode => () => { const t = getTab(); if (t) screenshotPage(t, mode); };
+  return [{ label: 'Currently visible (default)', accelerator: accel ? (process.platform === 'darwin' ? 'Cmd' : 'Ctrl') + '+Shift+S' : undefined, click: go('visible') }, { label: 'Entire document (up to ' + SHOT_PAGES + ' pages)', click: go('full') }, { label: 'Entire page, the whole thing', click: go('all') }, { label: 'Select an area\u2026', click: go('area') }, { label: 'Whole window (not just the pane)', click: go('window') }];
+}
+const AREA_JS = '(()=>new Promise(res=>{const host=document.createElement("div");host.style.cssText="position:fixed;inset:0;z-index:2147483647;cursor:crosshair;";const sh=host.attachShadow({mode:"closed"});' +
+  'sh.innerHTML=\'<style>.box{position:fixed;border:2px solid #fff;outline:1px solid #1a73e8;box-shadow:0 0 0 9999px rgba(0,0,0,.45);display:none}.tip{position:fixed;left:50%;top:14px;transform:translateX(-50%);background:#111;color:#fff;font:14px system-ui;padding:8px 14px;border-radius:8px}</style><div class="box"></div><div class="tip">Drag to choose what to capture. Esc cancels.</div>\';' +
+  'const box=sh.querySelector(".box");let sx=0,sy=0,on=false;const done=v=>{removeEventListener("keydown",kd,true);host.remove();res(v)};' +
+  'const rect=(x,y)=>({x:Math.min(sx,x),y:Math.min(sy,y),w:Math.abs(x-sx),h:Math.abs(y-sy)});' +
+  'const kd=e=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();done(null)}};addEventListener("keydown",kd,true);' +
+  'host.addEventListener("mousedown",e=>{e.preventDefault();sx=e.clientX;sy=e.clientY;on=true;box.style.display="block";box.style.left=sx+"px";box.style.top=sy+"px";box.style.width="0";box.style.height="0"},true);' +
+  'host.addEventListener("mousemove",e=>{if(!on)return;const r=rect(e.clientX,e.clientY);box.style.left=r.x+"px";box.style.top=r.y+"px";box.style.width=r.w+"px";box.style.height=r.h+"px"},true);' +
+  'host.addEventListener("mouseup",e=>{if(!on)return;on=false;const r=rect(e.clientX,e.clientY);done(r.w>5&&r.h>5?r:null)},true);' +
+  'document.documentElement.appendChild(host)}))()';
+/* Web apps (Outlook) keep the page the size of the window and scroll a panel inside it, usually a list that draws only the rows near the screen. Stretching such a panel does not work, so it is captured the way a person would: scroll it a screenful at a time, photograph the panel each time, and join the pictures. The panel is the one you last clicked in (or the biggest one). */
+const FIND_SCROLLER_JS = (px, py) => '(()=>{const de=document.documentElement;if(de.scrollHeight>innerHeight+8)return null;document.querySelectorAll("[data-silo-sc]").forEach(e=>e.removeAttribute("data-silo-sc"));' +
+  'const ok=e=>{const c=getComputedStyle(e);if(!/(auto|scroll)/.test(c.overflowY))return 0;const ex=e.scrollHeight-e.clientHeight;if(ex<60||e.clientHeight<150||e.clientWidth<200)return 0;const b=e.getBoundingClientRect();if(b.width*b.height>=innerWidth*innerHeight*0.97&&e===document.body)return 0;return ex};' +
+  'let best=null;if(' + (px >= 0 ? 'true' : 'false') + '){let n=document.elementFromPoint(' + (px | 0) + ',' + (py | 0) + ');let bx=0;while(n&&n!==document.documentElement){const x=ok(n);if(x&&x>=bx){best=n;bx=x}n=n.parentElement}}' +
+  'if(!best){let bx=0;for(const e of document.body.querySelectorAll("*")){const x=ok(e);if(x>bx){best=e;bx=x}}}' +
+  'if(!best)return null;best.setAttribute("data-silo-sc","1");const b=best.getBoundingClientRect();return{x:b.x,y:b.y,w:b.width,h:b.height,top:best.scrollTop,sh:best.scrollHeight,ch:best.clientHeight,vh:innerHeight}})()';
+const SCROLL_TO_JS = y => '(()=>{const e=document.querySelector("[data-silo-sc]");if(!e)return null;e.scrollTop=' + Math.max(0, Math.round(y)) + ';const b=e.getBoundingClientRect();return{top:e.scrollTop,max:e.scrollHeight-e.clientHeight,x:b.x+e.clientLeft,y:b.y+e.clientTop,w:e.clientWidth,h:e.clientHeight}})()'   // the inside of the panel: no scrollbar, no border;
+async function shotScroller(t, mode, sc) {
+  const wc = t.wc, z = wc.getZoomFactor ? wc.getZoomFactor() : 1, origTop = sc.top;
+  const maxPx = mode === 'all' ? Infinity : SHOT_PAGES * SHOT_PAGE_WINDOWS * sc.vh;   // up to 10 long pages
+  const bufs = []; let total = 0, area = 0, cut = false, y = 0, lastTop = -1, W = 0, covered = 0;
+  toUi('toast', 'Capturing the panel you clicked in, a screenful at a time\u2026');
+  try {
+    for (let guard = 0; guard < 4000; guard++) {
+      const m = await quick(wc.executeJavaScript(SCROLL_TO_JS(y)), 3000); if (!m) break;
+      await new Promise(r => setTimeout(r, 420));   // let the list draw its rows
+      const m2 = await quick(wc.executeJavaScript(SCROLL_TO_JS(y)), 3000) || m;   // settle: the list may have grown
+      const rect = { x: Math.max(0, Math.round(m2.x * z)), y: Math.max(0, Math.round(m2.y * z)), width: Math.max(1, Math.round(m2.w * z)), height: Math.max(1, Math.round(m2.h * z)) };
+      let img = await wc.capturePage(rect), sz = img.getSize(); if (!W) W = sz.width; if (sz.width !== W) break;
+      const scale = sz.height / Math.max(1, m2.h);
+      const atEnd = m2.top >= m2.max - 1;
+      const skipCss = Math.max(0, covered - m2.top), skip = Math.round(skipCss * scale);   // the part of this screen already in the picture (the last screen, which stops at the end of the list, overlaps the one before)
+      if (skip > 0 && skip < sz.height) img = img.crop({ x: 0, y: skip, width: sz.width, height: sz.height - skip }); covered = m2.top + m2.h;
+      const hh = img.getSize().height; if (total + hh / scale > maxPx + 1) { const keep = Math.max(1, Math.floor((maxPx - total) * scale)); if (keep < hh) img = img.crop({ x: 0, y: 0, width: sz.width, height: keep }); cut = true; }
+      const png = img.toPNG(); bufs.push(png); const ih = img.getSize().height; total += ih / scale; area += sz.width * ih;
+      if (cut || atEnd) { cut = cut && !atEnd; break; }
+      if (area > SHOT_AREA) { cut = true; break; }
+      lastTop = m2.top; y = m2.top + m2.h;
+    }
+  } finally { try { await wc.executeJavaScript('(()=>{const e=document.querySelector("[data-silo-sc]");if(e){e.scrollTop=' + (+origTop || 0) + ';e.removeAttribute("data-silo-sc")}})()'); } catch (e) { /* gone */ } }
+  if (!bufs.length) { toUi('toast', 'Could not capture that panel.'); return { ok: false }; }
+  const png = stitchPngs(bufs); const im = nativeImage.createFromBuffer(png), size = im.getSize();
+  openShotViewer(png, t, cut, null, Math.max(400, Math.min(Math.round(SHOT_PAGE_WINDOWS * sc.vh * size.height / Math.max(1, total)), Math.floor(14400 * size.width / 595)))); return { ok: true, width: size.width, height: size.height, cut, slices: bufs.length, panel: true };
+}
+async function screenshotPage(t, mode) {
+  mode = mode || 'full';
   if (!t || t.wc.isDestroyed() || t.special || !/^https?:/i.test(t.url || '')) { toUi('toast', 'Open a web page first, then take the screenshot.'); return { ok: false }; }
+  if (mode === 'visible' || mode === 'area' || mode === 'window') {
+    if (t.shotBusy) { toUi('toast', 'Still taking the screenshot\u2026'); return { ok: false }; }
+    t.shotBusy = true;
+    try {
+      let rect = null;
+      if (mode === 'area') {
+        toUi('toast', 'Drag a box over what you want to capture.');
+        const r = await t.wc.executeJavaScript(AREA_JS); if (!r) { toUi('toast', 'Screenshot cancelled.'); return { ok: false, cancelled: true }; }
+        const z = t.wc.getZoomFactor ? t.wc.getZoomFactor() : 1; rect = { x: Math.round(r.x * z), y: Math.round(r.y * z), width: Math.max(1, Math.round(r.w * z)), height: Math.max(1, Math.round(r.h * z)) };
+        await new Promise(r2 => setTimeout(r2, 120));   // let the dimming box disappear before the picture is taken
+      }
+      let pane = false;
+      /* Web mail keeps the message in a frame (the reading pane). If the last click was inside a frame, a plain screenshot is of that pane, not the whole window. */
+      if (mode === 'visible' && !rect && t.lastClick) {
+        try {
+          const z = t.wc.getZoomFactor ? t.wc.getZoomFactor() : 1;
+          const r = await quick(t.wc.executeJavaScript('(()=>{const e=document.elementFromPoint(' + Math.round(t.lastClick.x / z) + ',' + Math.round(t.lastClick.y / z) + ');let f=e&&((e.closest&&e.closest("iframe,embed,object"))||(/^(IFRAME|EMBED|OBJECT)$/.test(e.tagName)?e:null));if(!f&&e){let best=null,ba=0,n=e;while(n&&n!==document.documentElement&&n!==document.body){const c=getComputedStyle(n);if(/(auto|scroll)/.test(c.overflowY)&&n.scrollHeight>n.clientHeight+20){const bb=n.getBoundingClientRect();const a=bb.width*bb.height;if(bb.width>=150&&bb.height>=100&&a<innerWidth*innerHeight*0.97&&a>ba){best=n;ba=a}}n=n.parentElement}f=best}if(!f)return null;const b=f.getBoundingClientRect();return{x:b.x,y:b.y,w:b.width,h:b.height,vw:innerWidth,vh:innerHeight}})()'), 800);
+          if (r && r.w > 150 && r.h > 100 && r.w * r.h < r.vw * r.vh * 0.97) { const x0 = Math.max(0, r.x), y0 = Math.max(0, r.y); rect = { x: Math.round(x0 * z), y: Math.round(y0 * z), width: Math.max(1, Math.round((Math.min(r.vw, r.x + r.w) - x0) * z)), height: Math.max(1, Math.round((Math.min(r.vh, r.y + r.h) - y0) * z)) }; pane = true; toUi('toast', 'Captured the pane you clicked in. Choose "Whole window" for everything.'); }
+        } catch (e) { /* the whole window */ }
+      }
+      const img = rect ? await t.wc.capturePage(rect) : await t.wc.capturePage(); const sz = img.getSize();
+      openShotViewer(img.toPNG(), t, false, null); return { ok: true, width: sz.width, height: sz.height, mode, pane };
+    } catch (e) { toUi('toast', 'Could not take the screenshot: ' + String(e.message || e).slice(0, 120)); return { ok: false }; }
+    finally { t.shotBusy = false; }
+  }
   if (t.shotBusy) { toUi('toast', 'Still taking the screenshot\u2026'); return { ok: false }; }
+  { const lc = t.lastClick || { x: -1, y: -1 }, z0 = t.wc.getZoomFactor ? t.wc.getZoomFactor() : 1; let sc = null;   // a panel that scrolls inside a page that does not (Outlook): capture that panel
+    try { sc = await quick(t.wc.executeJavaScript(FIND_SCROLLER_JS(lc.x >= 0 ? lc.x / z0 : -1, lc.y >= 0 ? lc.y / z0 : -1)), 1500); } catch (e) { sc = null; }
+    if (sc) { t.shotBusy = true; try { return await shotScroller(t, mode, sc); } catch (e) { toUi('toast', 'Could not take the screenshot: ' + String(e.message || e).slice(0, 120)); return { ok: false }; } finally { t.shotBusy = false; } } }
   t.shotBusy = true; toUi('toast', 'Taking the screenshot\u2026'); const T0 = Date.now(), tm = [];
-  const d = t.wc.debugger;
+  const d = t.wc.debugger; let expanded = 0;
   try {
     if (!d.isAttached()) d.attach('1.3');
     await d.sendCommand('Page.enable');
     /* Many pages load pictures and sections only when they scroll into view, and grow as they do. Scroll down the whole page first (and back), repeating until it stops growing, so the capture has everything. The reader's own scroll position is put back afterwards. */
     toUi('toast', 'Loading the whole page\u2026');
     const origY = await scrollThrough(d);
+    expanded = await expandScroller(d);   // a panel that scrolls inside a page that does not (Outlook and other web apps)
     const m = await d.sendCommand('Page.getLayoutMetrics'); const cs = m.cssContentSize || m.contentSize;
     const dsf = Math.max(1, screen.getDisplayMatching(win.getBounds()).scaleFactor || 1);
     const w = Math.max(1, Math.min(SHOT_MAX, Math.ceil(cs.width)));
     /* One browser capture is limited to about 16000 device pixels, so a taller page is taken in slices from the top and the slices are stacked into one long picture. The total is capped by memory (SHOT_AREA pixels). */
-const sliceCss = Math.max(500, Math.floor(15000 / dsf)), maxCss = sliceCss * SHOT_SLICES;
+const vhCss = Math.max(300, Math.round((m.cssLayoutViewport && m.cssLayoutViewport.clientHeight) || 700));   // one "page" is the window's height
+    const sliceCss = Math.max(500, Math.floor(15000 / dsf)), maxCss = Math.min(sliceCss * SHOT_SLICES, mode === 'all' ? Infinity : SHOT_PAGES * SHOT_PAGE_WINDOWS * vhCss);   // up to 10 long pages   // 'all' has no page limit, only the memory and disk safety limits
     /* Pages often report a height a little shorter than what they draw (footers, late ads), so a margin past it is captured and the empty area below the real content is trimmed off the last slice afterwards. */
     const hh = Math.max(1, Math.min(Math.ceil(cs.height) + SHOT_TAIL, maxCss)); let cut = cs.height > maxCss;
     const grab = async (y, hgt) => Buffer.from((await d.sendCommand('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, captureBeyondViewport: true, fromSurface: true, clip: { x: 0, y, width: w, height: hgt, scale: 1 } })).data, 'base64');
@@ -1198,12 +1436,12 @@ const sliceCss = Math.max(500, Math.floor(15000 / dsf)), maxCss = sliceCss * SHO
     if (isLong) { const pv = await buildPreview(files, d0.w); png = pv.png; full = { files, perPart, dir, w: d0.w, heights, prevW: pv.pw, prevH: pv.ph }; }
     else png = dir ? stitchPngs(files.map(p => fs.readFileSync(p))) : keep[0];
     tm.push('total ' + (Date.now() - T0)); if (process.env.SILO_SHOT_TIMING) console.log('[shot]', tm.join(', '));
-    openShotViewer(png, t, cut, full);
+    openShotViewer(png, t, cut, full, pagePxFor(d0.w, w, SHOT_PAGE_WINDOWS * vhCss));
     try { await d.sendCommand('Runtime.evaluate', { expression: 'scrollTo(0,' + (+origY || 0) + ')' }); } catch (e) { /* page gone */ }
     if (dir && !isLong) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* ignore */ } }
     return { ok: true, width: w, height: hh, cut, slices, parts: Math.ceil(slices / perPart) };
   } catch (e) { toUi('toast', 'Could not take the screenshot: ' + String(e.message || e).slice(0, 120)); return { ok: false }; }
-  finally { t.shotBusy = false; }
+  finally { if (expanded) await restoreScroller(d); t.shotBusy = false; }
 }
 function freeze(t) {
   if (t.frozen || t.wc.isDestroyed()) return;
@@ -1261,7 +1499,7 @@ function fsxSet(on, w) {
       fsxView.webContents.loadFile(path.join(__dirname, 'ui', 'fsx.html'));
     }
     const ch = win.contentView.children; if (ch[ch.length - 1] !== fsxView) win.contentView.addChildView(fsxView);   // keep it above the page
-    fsxView.setBounds({ x: Math.max(0, w - 44), y: 0, width: 44, height: 44 });
+    fsxView.setBounds({ x: Math.max(0, Math.round((w - 44) / 2)), y: 0, width: 44, height: 44 });   // the exit x sits at the top middle of the screen
   } catch (e) { /* the x is a convenience; Esc and F11 still leave full screen */ }
 }
 ipcMain.on('fsx:exit', e => {
@@ -1540,7 +1778,7 @@ handle('download:open', openDownload);
 handle('download:verify', async id => { const d = dlFile(id); if (!d) return { verdict: 'unknown', file: '', msg: 'The file is not there any more.' }; return verifyAgainstGitHub(d.path); });
 /* Downloads dropdown under the toolbar download button: the finished files, a click on the name opens/installs it, the folder button shows it in its folder.
    A small popup window, like the zoom one (the page view is layered above the toolbar, so an HTML dropdown would be hidden behind it). */
-let dlWin = null, dlTimer = null, dlClosedAt = 0; const DLW = 340;
+let dlWin = null, dlTimer = null, dlClosedAt = 0; const DLW = 260;
 const dlSenderOk = e => !!dlWin && !dlWin.isDestroyed() && e.sender === dlWin.webContents;
 const dlRows = () => downloads.filter(d => d.kind === 'file' || d.kind === 'media' || d.kind === 'record').slice(0, 6).map(d => ({ id: d.id, name: d.name, state: d.state, pct: d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0, exists: d.state === 'completed' && !!d.path && fs.existsSync(d.path) }));
 const dlClose = () => { clearTimeout(dlTimer); if (dlWin && !dlWin.isDestroyed()) dlWin.close(); };
@@ -1550,8 +1788,9 @@ ipcMain.handle('dlpop:show', (e, id) => { if (!dlSenderOk(e) || !Number.isIntege
 ipcMain.on('dlpop:all', e => { if (dlSenderOk(e)) { dlClose(); toUi('open-panel', 'downloads'); } });
 ipcMain.on('dlpop:keep', e => { if (dlSenderOk(e)) clearTimeout(dlTimer); });
 ipcMain.on('dlpop:close', e => { if (dlSenderOk(e)) dlClose(); });
-ipcMain.on('dlpop:size', (e, h) => { if (!dlSenderOk(e)) return; h = Number(h); if (!isFinite(h)) return; const [w] = dlWin.getSize(); dlWin.setSize(w, Math.max(70, Math.min(420, Math.round(h)))); });
+ipcMain.on('dlpop:size', (e, h) => { if (!dlSenderOk(e)) return; h = Number(h); if (!isFinite(h)) return; const [w] = dlWin.getSize(); dlWin.setSize(w, Math.max(40, Math.min(420, Math.round(h)))); });
 handle('dlpop:pop', (r, b, auto) => {
+  if (TEST) { global.__dlPopCalls = global.__dlPopCalls || []; global.__dlPopCalls.push(!!auto); }
   if (!win) return; r = Number(r); b = Number(b); if (!isFinite(r) || !isFinite(b)) return;
   if (dlWin && !dlWin.isDestroyed()) { if (!auto) dlClose(); return; }                      // a second click closes it
   if (!auto && Date.now() - dlClosedAt < 350) return;                                        // the click that just closed it (it closes when it loses focus)
@@ -1725,20 +1964,22 @@ handle('frames:blockAll', rule => { const t = tabs.get(activeId); if (!t || !t.t
 handle('threat:trust', host => { host = String(host || '').toLowerCase(); if (!/^[a-z0-9.-]+$/.test(host)) { toUi('toast', 'There is no website address to trust on this page.'); return false; } const s = S(); s.trustedSites = [...new Set([...(s.trustedSites || []), host])].slice(-200); store.save && store.save(); const t = tabs.get(activeId); if (t && t.threat) t.threat.trusted = true; pushState(); return true; });
 handle('threat:leave', () => { const t = tabs.get(activeId); if (t) { t.threat = null; if (tabs.size > 1) closeTab(t.id); else { t.wc.loadURL('about:blank'); } } pushState(); });
 handle('threat:feeds:update', async () => { if (!feeds) return null; return feeds.update(fetchFeed); });
-handle('qr:page', async () => { const t = tabs.get(activeId); if (!t || t.wc.isDestroyed()) return []; const img = await t.wc.capturePage(); const f = scanImageObject(img, 'what is on this page'); if (!f.length) toUi('toast', 'No QR code found on the visible part of the page.'); return f.map(x => x.id); });
-handle('qr:clipboard', async () => { let buf = null; try { const items = await Promise.race([clipboard.read(), new Promise((_, rj) => setTimeout(() => rj(new Error('timeout')), 3000))]); for (const it of items || []) { const ty = (it.types || []).find(x => /^image\//.test(x)); if (ty) { buf = Buffer.from(await (await it.getType(ty)).arrayBuffer()); break; } } } catch (e) { /* none */ } if (!buf) { toUi('toast', 'There is no image on the clipboard.'); return null; } return imageReport(buf, 'clipboard image').id; });
+handle('qr:page', async () => { const t = tabs.get(activeId); if (!t || t.wc.isDestroyed()) return []; scanResults.length = 0;   // every QR scan starts with an empty list
+   const img = await t.wc.capturePage(); const f = await scanAsync(img, 'what is on this page'); if (!f.length) toUi('toast', 'No QR code found on the visible part of the page.'); return f.map(x => x.id); });
+handle('qr:clipboard', async () => { scanResults.length = 0; let buf = null; try { const items = await Promise.race([clipboard.read(), new Promise((_, rj) => setTimeout(() => rj(new Error('timeout')), 3000))]); for (const it of items || []) { const ty = (it.types || []).find(x => /^image\//.test(x)); if (ty) { buf = Buffer.from(await (await it.getType(ty)).arrayBuffer()); break; } } } catch (e) { /* none */ } if (!buf) { toUi('toast', 'There is no image on the clipboard.'); return null; } return imageReport(buf, 'clipboard image').id; });
 handle('mail:file', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Choose a saved email (.eml)', properties: ['openFile'], filters: [{ name: 'Email', extensions: ['eml', 'txt', 'mht'] }, { name: 'All files', extensions: ['*'] }] });
   if (r.canceled || !r.filePaths[0]) return null; const st = fs.statSync(r.filePaths[0]); if (st.size > 30e6) { toUi('toast', 'That email is too large to check.'); return null; }
   const buf = fs.readFileSync(r.filePaths[0]); if (buf.subarray(0, 4).toString('hex') === 'd0cf11e0') { toUi('toast', 'That is an Outlook .msg file. Save the message as .eml instead (Outlook: File, Save As; Gmail: the three dots, Download message).'); return null; }
   try { return (await mailReport(buf, path.basename(r.filePaths[0]))).id; } catch (e) { toUi('toast', 'Could not read that email: ' + String(e.message || e).slice(0, 120)); return null; }
 });
-handle('qr:file', async () => { const r = await dialog.showOpenDialog(win, { title: 'Choose an image', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'] }] }); if (r.canceled || !r.filePaths[0]) return null; const st = fs.statSync(r.filePaths[0]); if (st.size > 25e6) { toUi('toast', 'That file is too large.'); return null; } return imageReport(fs.readFileSync(r.filePaths[0]), path.basename(r.filePaths[0])).id; });
+handle('qr:file', async () => { const r = await dialog.showOpenDialog(win, { title: 'Choose an image', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'] }] }); if (r.canceled || !r.filePaths[0]) return null; scanResults.length = 0; const st = fs.statSync(r.filePaths[0]); if (st.size > 25e6) { toUi('toast', 'That file is too large.'); return null; } return imageReport(fs.readFileSync(r.filePaths[0]), path.basename(r.filePaths[0])).id; });
 handle('inspect:set', on => { insp.setOn(!!on); pushState(); if (insp.on) for (const t of tabs.values()) inspectScan(t); return insp.on; });
 handle('inspect:get', o => insp.view({ reveal: !!(o && o.reveal), onlyClicks: !(o && o.onlyClicks === false) }));
 /* Press-and-hold on a link or image (see guard-preload.js): run the same safety check as the right-click menu and open the explanation. */
 ipcMain.on('hold:check', async (e, a) => {
   const tab = byWc.get(e.sender.id); if (!tab || !a || typeof a !== 'object') return;
+  tab.guardHoldAt = Date.now();
   const email = typeof a.email === 'string' && /^[^\s@]{1,64}@[^\s@]{3,253}$/.test(a.email) ? a.email : '', shown = typeof a.shown === 'string' ? a.shown.slice(0, 200) : '';
   const link = typeof a.link === 'string' && /^https?:/i.test(a.link) ? a.link.slice(0, 2000) : '', img = typeof a.img === 'string' && (/^https?:/i.test(a.img) || /^data:image\//i.test(a.img)) ? a.img : '';
   if (!link && !img && !email) return;
@@ -1913,7 +2154,7 @@ handle('media:mix', req => {
   runTool(rec, ff.path, media.buildMixArgs(v, a, out, { mode, videoHasAudio: pv.hasAudio, volume: (Number(req.volume) || 100) / 100 }), l => { const t = media.parseClock(l); if (t !== null && total) { rec.received = Math.min(99, Math.round(t / total * 100)); pushState(); } });
   return { ok: true };
 });
-handle('page:screenshot', () => screenshotPage(tabs.get(activeId)));
+handle('page:screenshot', () => { Menu.buildFromTemplate(screenshotMenuTemplate(() => tabs.get(activeId), false)).popup({ window: win }); return true; });
 handle('media:page', audioOnly => { const t = act(); if (t && /^https?:/i.test(t.url)) return { ok: startMedia(t.id, { mode: 'page', url: t.url, audioOnly: !!audioOnly }) }; throw new Error('Open a web page first, then try again.'); });
 handle('download:cancel', id => { cancelRecord(downloads.find(x => x.id === id)); });
 
@@ -2013,7 +2254,9 @@ function buildMenu() {
       { label: 'PDF tools: pages, Word, OCR\u2026', click: () => openPdfTools('pages', act()) },
       { label: 'Print\u2026', accelerator: ctrl + '+P', click: () => printPage(act()) },
       { label: 'Save page as PDF\u2026', accelerator: ctrl + '+Shift+P', click: () => savePagePdf(act()) },
-      { label: 'Screenshot of the whole page', accelerator: ctrl + '+Shift+S', click: () => screenshotPage(act()) },
+      { label: 'Screenshot', submenu: screenshotMenuTemplate(() => act(), true) },
+      { label: 'Scan this page for QR codes', accelerator: ctrl + '+Shift+Q', click: () => { const t = act(); if (t) scanVisible(t); } },
+      { label: 'Check this page\u2019s safety', accelerator: ctrl + '+Shift+Y', click: () => toUi('open-panel', 'threat') },
       { label: 'Downloads', accelerator: ctrl + '+J', click: () => toUi('open-panel', 'downloads') },
       { label: 'History', accelerator: ctrl + '+H', click: () => toUi('open-panel', 'history') },
       { label: 'What am I sending? (inspector)', accelerator: ctrl + '+Shift+E', click: () => toUi('open-panel', 'inspect') },
@@ -2026,6 +2269,9 @@ function buildMenu() {
       { type: 'separator' },
       { label: 'Check for updates…', click: () => toUi('check-updates') },
       { label: 'Verify a downloaded file…', click: () => toUi('verify-file') },
+      { label: 'Privacy policy', click: () => createTab({ url: 'https://nesiam.com/privacy.html', container: 'iso' }) },
+      { label: 'Terms and Conditions', click: () => createTab({ url: 'https://nesiam.com/terms.html', container: 'iso' }) },
+      { label: 'EULA', click: () => createTab({ url: 'https://nesiam.com/eula.html', container: 'iso' }) },
       { label: 'Website: nesiam.com', click: () => shell.openExternal('https://nesiam.com') }] }
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
@@ -2080,8 +2326,8 @@ app.whenReady().then(widevineGate).then(() => {
   // Once per start, a few seconds after the window opens: look for a newer release of this edition (setting: Settings > Updates).
   if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
-  if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos by nesiam.com does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
+  if (TEST) global.__silo = { downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
