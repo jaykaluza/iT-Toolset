@@ -23,6 +23,8 @@ const SHORTENERS = new Set(['bit.ly', 't.co', 'tinyurl.com', 'is.gd', 'ow.ly', '
 const CHEAP_TLDS = new Set(['zip', 'mov', 'top', 'xyz', 'click', 'link', 'work', 'support', 'rest', 'gq', 'ml', 'tk', 'cf', 'ga', 'icu', 'cyou', 'cfd', 'sbs', 'buzz', 'monster', 'quest', 'surf', 'live', 'vip', 'shop', 'online', 'site', 'fit', 'bond', 'lol']);
 const FREE_HOSTS = /(\.|^)(pages\.dev|workers\.dev|web\.app|firebaseapp\.com|netlify\.app|vercel\.app|glitch\.me|herokuapp\.com|r2\.dev|weebly\.com|wixsite\.com|blogspot\.com|000webhostapp\.com|webflow\.io|godaddysites\.com|square\.site|ipfs\.io|ipfs\.dweb\.link|cloudfront\.net|blob\.core\.windows\.net|web\.core\.windows\.net|s3\.amazonaws\.com|storage\.googleapis\.com|typedream\.app|carrd\.co|framer\.website|sites\.google\.com|forms\.gle|notion\.site|surge\.sh|repl\.co|replit\.dev|trycloudflare\.com|ngrok\.io|ngrok-free\.app|loca\.lt|pythonanywhere\.com)$/i;
 const W = { high: 40, warn: 15, info: 3 };
+/* the wording of account-expiry and fake DocuSign lures; shared with the email checker */
+const LURE = { expiry: /(password|passcode|account|mailbox|e-?mail|subscription|license).{0,50}(expire[sd]?|expiring|expiry|expiration|suspend(ed)?|deactivat(ed|ion)|disabled|locked|terminated|(will be )?(closed|deleted)|storage (is )?full)|(keep|retain|use)\s*(the\s*)?(same|current|existing)\s*password|(verify|confirm|validate|update|re-?activate)\s*(your\s*)?(account|password|identity|mailbox|e-?mail)\s*(now|today|immediately|within|to avoid|to keep)/i, docusign: /(docu\s*sign|completed document|review (and|&) sign|sign (the )?document|envelope).{0,80}(review|sign|view|complete|access|open)/i };
 
 function norm(s) { return String(s).toLowerCase().replace(/rn/g, 'm').replace(/vv/g, 'w').replace(/[0]/g, 'o').replace(/[1|!]/g, 'l').replace(/5/g, 's').replace(/3/g, 'e').replace(/[-_.]/g, ''); }
 function lev(a, b) { const m = a.length, n = b.length; if (Math.abs(m - n) > 2) return 9; const d = Array.from({ length: m + 1 }, (_, i) => [i]); for (let j = 1; j <= n; j++) d[0][j] = j; for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[m][n]; }
@@ -112,6 +114,13 @@ function assessPage(info, ctx) {
   }
   if (!own && /(document|file|invoice|voicemail|statement|payment|contract|agreement).{0,60}(shared|waiting|review|sign|view|download|access)/i.test(body.slice(0, 3000)) && (info.hasPassword || (info.inputs || []).some(n => /mail|user|login/i.test(n))))
     add(claimed.length ? 'warn' : 'warn', 'lure', 'Looks like a "document shared with you / review and sign" lure that asks you to log in to see it. A real shared document would not require a password on an unrelated site.');
+  /* "Your password expires today", "keep the same password", "mailbox full / account suspended": the classic account-expiry lure, and the fake DocuSign "review and sign" one. */
+  const lureText = body.slice(0, 3500);
+  const expiry = LURE.expiry.test(lureText);
+  const dsLure = LURE.docusign.test(lureText);
+  if (!own && expiry && (info.hasPassword || (info.inputs || []).some(n => /mail|user|login|pass/i.test(n || '')))) add('high', 'expirylure', 'Warns that your password or account is about to expire or be suspended and asks you to log in to prevent it. Real services send you to their own site to change a password; this is the standard credential-theft lure.');
+  else if (!own && expiry && claimsSomeone) add('warn', 'expirylure', 'Uses an "account expiring / action required" warning while presenting itself as another company.');
+  if (!own && dsLure && (info.hasPassword || claimsSomeone || (info.inputs || []).some(n => /mail|user|login|pass/i.test(n || '')))) add(claimed.some(c => c.brand.id === 'docusign') ? 'high' : 'warn', 'docusignlure', 'A "document to review and sign" page that asks you to log in. Real DocuSign signing pages never ask for your email password or Microsoft/Google login, and they are only on docusign.com and docusign.net.');
   if (/(verify|confirm).{0,25}(you are|you.?re)\s*(human|not a robot)/i.test(body.slice(0, 3000)) && /(ctrl|win|paste|press|run)/i.test(body.slice(0, 3000))) add('high', 'fakecaptcha', 'A fake "verify you are human" check that asks you to press keys and paste something. This installs malware.');
   /* A real sign-in page of a known brand (accounts.google.com, login.microsoftonline.com) loads hidden frames from its own company's sites to keep you signed in. Only frames from OTHER sites are a red flag there. */
   const foreignFrames = (info.hiddenFrames || []).filter(u => { const fp = parts(u); return fp && fp.reg !== p.reg && !(own && brandOfHost(fp.host) === own); });
@@ -131,4 +140,4 @@ const ADVICE = {
   fakecaptcha: 'Do not press any keys or paste anything. If you already did, disconnect from the network and call your IT/security team.',
   lookalike: 'Check the address letter by letter. This one is a copy with small changes.'
 };
-module.exports = { BRANDS, SHORTENERS, parts, assessUrl, assessPage, embeddedTargets, brandOfHost, verdictOf, lev, norm, ADVICE };
+module.exports = { LURE, BRANDS, SHORTENERS, parts, assessUrl, assessPage, embeddedTargets, brandOfHost, verdictOf, lev, norm, ADVICE };

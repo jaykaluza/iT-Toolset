@@ -40,7 +40,7 @@ const NOT_COVERED = [
   'The destination server also sees your IP address, the browser version string and the time of each request.'
 ];
 const BROWSER_ITSELF = [
-  'Silos Browser has no account, no sync, no telemetry and no crash upload.',
+  'Silos by nesiam.com has no account, no sync, no telemetry and no crash upload.',
   'Background Chromium services (update checks, component updates, domain-reliability pings, sync) are switched off at startup.',
   'Bookmarks, settings and containers are stored only in a file on this computer (permissions 0600).',
   'Proxy passwords are encrypted with the operating system keychain.'
@@ -48,7 +48,7 @@ const BROWSER_ITSELF = [
 
 function toText(title, traffic) {
   const t = traffic.totals(); const L = [];
-  L.push('Silos Browser privacy report: ' + title, 'Generated ' + new Date().toISOString(), '');
+  L.push('Silos by nesiam.com privacy report: ' + title, 'Generated ' + new Date().toISOString(), '');
   L.push('Pages talked to ' + t.hosts + ' hosts (' + t.thirdPartyHosts + ' third-party, ' + t.trackerHosts + ' known trackers).');
   L.push(t.requests + ' requests sent, about ' + fmt(t.sent) + ' leaving this computer; ' + t.cookiesSent + ' carried cookies; ' + t.blocked + ' blocked; ' + t.insecure + ' not encrypted.', '');
   L.push('HOST | PARTY | REQUESTS | SENT | COOKIE REQS | BLOCKED');

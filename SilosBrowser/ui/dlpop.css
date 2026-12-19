@@ -9,6 +9,7 @@ body{box-sizing:border-box;background:var(--bg);color:var(--ink);font:13px syste
 .fold{flex:none;width:34px;height:34px;border:1px solid var(--line);background:none;border-radius:8px;cursor:pointer;font-size:16px;color:var(--ink)}
 .fold:hover{background:color-mix(in srgb,var(--accent) 16%,var(--bg))}
 .busy .name{cursor:default}.busy .name:hover{background:none;text-decoration:none}
+details.recent{margin-top:2px;border-top:1px solid var(--line)}details.recent>summary{cursor:pointer;padding:7px 8px;color:var(--mut);font-size:12px;border-radius:6px;list-style:none}details.recent>summary::-webkit-details-marker{display:none}details.recent>summary::before{content:'\25B8  '}details.recent[open]>summary::before{content:'\25BE  '}details.recent>summary:hover{background:color-mix(in srgb,var(--accent) 12%,var(--bg))}
 #all{width:100%;margin-top:4px;border:0;border-top:1px solid var(--line);background:none;color:var(--accent);font:inherit;padding:8px;cursor:pointer;border-radius:0 0 8px 8px}
 #all:hover{text-decoration:underline}
 .empty{padding:10px 8px;color:var(--mut)}

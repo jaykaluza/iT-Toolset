@@ -180,7 +180,7 @@ class Inspector {
     const b = ev.body || { kind: 'none', size: 0, fields: [] };
     const body = { kind: b.kind, size: b.size, truncated: b.truncated, preview: reveal || !looksSecret(b.preview) ? b.preview : maskValue(b.preview), fields: (b.fields || []).slice(0, 60).map(f => Object.assign({ key: f.key }, shown(f.key, f.value, reveal))) };
     const bits = [];
-    if (ev.blocked) bits.push('Blocked by Silos Browser (' + (ev.blockReason || 'blocked') + '). Nothing was sent.');
+    if (ev.blocked) bits.push('Blocked by Silos by nesiam.com (' + (ev.blockReason || 'blocked') + '). Nothing was sent.');
     else {
       bits.push('Sent to ' + ev.host + (ev.party === 'third' ? ', another company' : ', the site you are on') + (ev.tracker ? ' (a known tracker)' : '') + '.');
       if (ev.local) bits.push('This is an address on your own network.');

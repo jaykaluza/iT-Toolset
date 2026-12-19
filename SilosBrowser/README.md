@@ -1,4 +1,4 @@
-# Silos Browser
+# Silos by nesiam.com
 
 A simple desktop browser (Electron) where every tab is its own sealed silo.
 
@@ -89,4 +89,4 @@ In the audio/video panel, "Record video and sound" (or "Record sound only") reco
 The standard build cannot play protected (Widevine) video such as Netflix. A second, Windows-only edition, "Silos with DRM Enabled", is built from the same code on castLabs' Electron, which installs Google's Widevine module on first start. It has its own app id, name and data folder, so both can be installed side by side. Protected video is off for every site until you allow it in the shield panel. Build it with `ECS_DIST=<castLabs electron dist> npx electron-builder --win nsis portable --x64 --config electron-builder.drm.js --config.extraMetadata.siloEdition=drm`; CI does this for tags `browser-drm-v*` (`.github/workflows/silos-browser-drm.yml`). Plan and trade-offs: [DRM-EDITION-PLAN.md](DRM-EDITION-PLAN.md).
 
 ## Theme colors
-The Theme button (and View > Theme) switches between light, dark and match-my-PC, and offers 11 accent colors. The colors and their names are original. They are inspired by the translucent, candy-colored look of late-1990s consumer electronics, and are not copies of any company's palette, product names, logos or patterned designs. Silos Browser is not affiliated with or endorsed by any manufacturer.
+The Theme button (and View > Theme) switches between light, dark and match-my-PC, and offers 11 accent colors. The colors and their names are original. They are inspired by the translucent, candy-colored look of late-1990s consumer electronics, and are not copies of any company's palette, product names, logos or patterned designs. Silos by nesiam.com is not affiliated with or endorsed by any manufacturer.

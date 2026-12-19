@@ -201,8 +201,28 @@ function urlActions(body, r, auto) {
       r.verdict === 'danger' ? confirmBtn('Open anyway', 'open' + r.id, () => call('tab:new', { url: r.url }), 'btn dng') : h('button', { class: 'btn', text: 'Open in new silo', onclick: () => call('tab:new', { url: r.url }) })));
     if (f && f !== 'busy') { body.append(h('div', { class: 'sh', text: 'Path it takes' }), f.hops.map((p, i) => h('div', { class: 'hop' }, h('span', { text: (i + 1) + '. ' + (p.status || '–') + '  ' }), h('span', { class: 'fu', text: p.url }), p.note ? h('i', { text: ' ' + p.note }) : null))); if (f.hops.length > 1) body.append(h('div', { class: 'sh', text: 'Final destination' }), verdictCard(f.assess)); else body.append(h('div', { class: 'hint', text: 'It did not redirect anywhere.' })); }
 }
+/* A checked email: verdict, who sent it, what the sending server is, then every finding, link, button and attachment. */
+function mailCard(r, body) {
+  const m = r.mail, v = r.verdict || 'ok';
+  body.append(h('div', { class: 'sh big', text: 'Email: ' + (m.subject || r.source) }),
+    h('div', { class: 'vcard ' + v }, h('div', { class: 'vh', text: VT[v][0] }), h('div', { class: 'hint', text: v === 'ok' ? 'No warning signs found. This is not a guarantee.' : 'Do not click links, open attachments or reply until you have checked who really sent this.' })));
+  const rows = [['From', (m.fromName ? m.fromName + '  ' : '') + '<' + (m.from || 'unknown') + '>'], ['Replies go to', m.replyTo || 'the sender'], ['Hidden return path', m.returnPath || 'none']];
+  rows.push(['Sender checks', 'SPF ' + (m.auth.spf || 'none') + ' \u00b7 DKIM ' + (m.auth.dkim || 'none') + ' \u00b7 DMARC ' + (m.auth.dmarc || 'none')]);
+  rows.push(['Sending server', (m.originIp || 'unknown') + (m.spf && m.spf.length ? (m.spf.some(s => s.ok) ? '  \u2192 IS a DocuSign mail server' : '  \u2192 NOT a DocuSign mail server') : '')]);
+  if (m.claimsDocusign) rows.push(['Mentions DocuSign', m.senderIsDocusign ? 'and is sent from a DocuSign address' : 'but is NOT sent from a DocuSign address']);
+  body.append(kv(rows));
+  if (m.reasons.length) body.append(h('div', { class: 'sh', text: 'What was found' }), ...reasonList(m.reasons.filter(x => x.code !== 'att')));
+  if (m.links.length) {
+    body.append(h('div', { class: 'sh', text: m.links.length + ' link' + (m.links.length === 1 ? '' : 's') + ' and button' + (m.links.length === 1 ? '' : 's') + ' (none were opened)' }));
+    for (const l of m.links.slice(0, 40)) body.append(h('div', { class: 'warn ' + (l.verdict === 'danger' ? 'high' : l.verdict === 'suspicious' ? 'warn' : 'info') }, h('b', { text: (l.kind === 'button' ? 'Button' : l.kind === 'hidden' ? 'HIDDEN link' : l.kind === 'form' ? 'Form' : 'Link') + (l.text ? ' \u201c' + l.text.slice(0, 40) + '\u201d' : '') + ' \u2192 ' }), (l.host || l.href.slice(0, 60)) + (l.docusign ? '  (DocuSign)' : ''), ...l.reasons.slice(0, 3).map(x => h('div', { class: 'hint', text: x.text }))));
+  }
+  if (m.attachments.length) { body.append(h('div', { class: 'sh', text: m.attachments.length + ' attachment' + (m.attachments.length === 1 ? '' : 's') })); for (const a of m.attachments) body.append(h('div', { class: 'warn ' + (a.notes.some(n => n.level === 'high') ? 'high' : a.notes.some(n => n.level === 'warn') ? 'warn' : 'info') }, h('b', { text: a.name + ' ' }), '(' + (a.size > 1024 ? Math.round(a.size / 1024) + ' KB' : a.size + ' B') + ')', ...a.notes.map(n => h('div', { class: 'hint', text: n.text })))); }
+  const kids = (thrData.results || []).filter(x => (r.qr || []).includes(x.id));
+  if (kids.length) { body.append(h('div', { class: 'sh big', text: 'Details for what needs a closer look' })); for (const k of kids) body.append(resultCard(k)); }
+  return body;
+}
 function resultCard(r) {
-  const body = h('div', { class: 'rescard' });
+  const body = h('div', { class: 'rescard' }); if (r.kind === 'mail' && r.mail) return mailCard(r, body);
   if (r.image) {
     const im = r.image; body.append(h('div', { class: 'sh big', text: 'Image: ' + r.source }), h('div', { class: 'hint', text: im.format + (im.width ? ' · ' + im.width + '×' + im.height : '') + ' · ' + (im.size > 1024 ? Math.round(im.size / 1024) + ' KB' : im.size + ' B') }));
     for (const n of im.notes) body.append(h('div', { class: 'warn ' + n.level }, h('b', { text: LV[n.level] + ': ' }), n.text));
@@ -313,6 +333,7 @@ function drawThreat(body, title) {
     h('div', { class: 'row' }, h('button', { class: 'btn', id: 'thrgo', text: 'Check', onclick: () => { if (thrCheck.trim()) call('threat:check', thrCheck).then(() => { thrCheck = ''; loadThreat(); }); } })));
   body.append(h('div', { class: 'sh big', text: 'Read a QR code or analyze an image' }), h('div', { class: 'hint', text: 'Shows exactly what is hidden inside and where it leads, and checks it. Right-click any image on a page for “Analyze image”.' }),
     h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Scan this page', onclick: () => call('qr:page').then(loadThreat) }), h('button', { class: 'btn', text: 'Open image file…', onclick: () => call('qr:file').then(loadThreat) }), h('button', { class: 'btn', text: 'Clipboard image', onclick: () => call('qr:clipboard').then(loadThreat) })));
+  body.append(h('div', { class: 'sh big', text: 'Check a suspicious email (DocuSign, password expiry, invoices)' }), h('div', { class: 'hint', text: 'Save the message as an .eml file (Gmail: three dots, Download message; Outlook: File, Save As) and open it here. Silos checks the sender, whether the sending server belongs to DocuSign, every link, button and hidden link, attachments and QR codes. Nothing is opened or sent to the sender.' }), h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Open email file\u2026', onclick: () => call('mail:file').then(() => loadThreat(true)) })));
   const res = (thrData.results || []).filter(r => !(thrData.results || []).some(i => i.qr && i.qr.includes(r.id)));
   for (const r of res.slice(0, 8)) body.append(resultCard(r));
   if (res.length) body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear results', onclick: () => { call('threat:clear').then(loadThreat); } })));

@@ -587,7 +587,7 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
         <img src="silos-icon.png" alt="" width="24" height="24">
       </div>
       <div class="info">
-        <h3>My Silos Browser</h3>
+        <h3>Silos by nesiam.com</h3>
         <div class="muted"><b>For work and hardened security.</b> Every tab is a sealed silo, with plain-language warnings about fake logins. It does not include a DRM module, so Netflix and similar services will not play. <a href="/browser/" style="font-weight:700;color:inherit">More</a></div>
         <div class="meta">Windows, Mac, Linux · unsigned, check the SHA-256</div>
       </div>
@@ -600,7 +600,7 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
         <img src="silos-drm-icon.png" alt="" width="24" height="24">
       </div>
       <div class="info">
-        <h3>My Silos Browser with DRM Enabled</h3>
+        <h3>Silos by nesiam.com with DRM Enabled</h3>
         <div class="muted"><b>The same browser with the Widevine DRM module included</b>, so Netflix and similar services can play. Protected video is off until you allow it per site. Windows only; it contacts Google to get the module and gets security updates later. <a href="/browser/#drm" style="font-weight:700;color:inherit">More</a></div>
         <div class="meta">Windows only · unsigned, check the SHA-256</div>
       </div>
@@ -752,12 +752,12 @@ const SPOTLIGHTS = [
   [3, 'My Disk: every drive, how full and how healthy', 'Shows what is on each disk and how healthy it is. Resize a drive, check it for errors, ransomware and viruses, or repair Windows.'],
   [4, 'My Active Directory Traffic: every call to your domain', 'Shows each call this PC makes to domain controllers and DNS, plus every other protocol and broadcast. Unsafe ones are marked, with how to fix them and what may break.'],
   [5, 'My DHCP: who hands out your addresses?', 'Shows your DHCP servers, the addresses they offer and every DHCP message on the network. Unknown servers are flagged, and you can renew this PC’s address.'],
-  [6, 'My Silos Browser: every tab sealed', 'A browser that keeps each tab in its own sealed silo, shows every site a page sends data to, and warns you in plain words about fake sign-in pages. Free for Windows, Mac and Linux.']
+  [6, 'Silos by nesiam.com: every tab sealed', 'A browser that keeps each tab in its own sealed silo, shows every site a page sends data to, and warns you in plain words about fake sign-in pages. Free for Windows, Mac and Linux.']
 ];
 function spotlight() {
   let i = 0;
   try { i = (+localStorage.getItem('spotlight-next') || 0) % SPOTLIGHTS.length; localStorage.setItem('spotlight-next', i + 1); } catch (e) { i = Math.floor(Math.random() * SPOTLIGHTS.length); }
-  const [n, title, text] = SPOTLIGHTS[i], t = TOOLS[n] || {exe: 'Silos Browser', name: 'My Silos Browser', browser: true};
+  const [n, title, text] = SPOTLIGHTS[i], t = TOOLS[n] || {exe: 'Silos Browser', name: 'Silos by nesiam.com', browser: true};
   $('#spotTitle').textContent = title;
   $('#spotWhere').textContent = t.browser ? 'Silos Browser · Windows, Mac, Linux' : `${t.exe} · Windows`;
   $('#spotText').textContent = text;
@@ -963,7 +963,7 @@ const APP_TYPES = {
   'My DHCP': ['Active Directory', 'Security']
 };
 // apps that are downloads rather than run-in-place tools: they get a card and a type, but no RUN button
-const EXTRAS = [{name: 'My Silos Browser', row: $('#silosBrowserCard'), types: ['Utility'], jumps: []}, {name: 'My Silos Browser with DRM Enabled', row: $('#silosDrmCard'), types: ['Utility'], jumps: []}];
+const EXTRAS = [{name: 'Silos by nesiam.com', row: $('#silosBrowserCard'), types: ['Utility'], jumps: []}, {name: 'Silos by nesiam.com with DRM Enabled', row: $('#silosDrmCard'), types: ['Utility'], jumps: []}];
 const ALL = TOOLS.concat(EXTRAS);
 const jumpTo = t => {
   t.row.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth', block: 'start'});

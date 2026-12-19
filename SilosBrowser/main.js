@@ -12,7 +12,8 @@ const inspect = require('./src/inspect');
 require('electron').protocol.registerSchemesAsPrivileged([{ scheme: 'silo-empty', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, bypassCSP: true } }, { scheme: 'silo-app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }, { scheme: 'silo-pdf', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 const siteinfo = require('./src/siteinfo'), circles = require('./src/circles'), certsLib = require('./src/certs'), m365 = require('./src/m365');
 const providers = require('./src/trusted');
-const phish = require('./src/phish'), qr = require('./src/qr'), imginfo = require('./src/imginfo'), emailc = require('./src/emailcheck'), { Feeds } = require('./src/feeds');
+const consent = require('./src/consent');
+const phish = require('./src/phish'), qr = require('./src/qr'), imginfo = require('./src/imginfo'), emailc = require('./src/emailcheck'), mailc = require('./src/mailcheck'), { Feeds } = require('./src/feeds');
 let feeds = null; const scanResults = []; let resSeq = 0;
 const insp = new inspect.Inspector(300);
 const pendingBody = new Map();
@@ -22,13 +23,18 @@ const { Store } = require('./src/store');
 /* Two editions from one code base. The standard build is stock Electron with Widevine absent. The DRM edition is built on castLabs' Electron (ECS), which can install
    Google's Widevine module, and is marked by "siloEdition": "drm" in package.json at build time (never by an environment variable or flag). */
 const DRM = (() => { try { return require('./package.json').siloEdition === 'drm'; } catch (e) { return false; } })();
-const APP_NAME = DRM ? 'Silos with DRM Enabled' : 'Silos Browser';
+const APP_NAME = DRM ? 'Silos with DRM Enabled' : 'Silos by nesiam.com';
 app.setName(APP_NAME);
+/* "New window": Silos keeps one window per running copy, so a second window is a second copy of Silos with its own clean, temporary profile (its own cookies, bookmarks and settings;
+   nothing is shared with this window, and its folder is erased when it closes). The address to open first, if any, is the last argument. */
+const WINDOW_MODE = process.argv.includes('--silo-window');
+const WINDOW_URL = WINDOW_MODE ? (process.argv.slice(1).reverse().find(a => /^https?:\/\//i.test(a)) || '') : '';
+const WINDOW_DIR = WINDOW_MODE ? ((process.argv.find(a => a.startsWith('--user-data-dir=')) || '').slice(16)) : '';
 /* The folder name stays as before so existing settings, bookmarks and history are kept after the rename. */
 if (!app.commandLine.hasSwitch('user-data-dir')) { try { app.setPath('userData', path.join(app.getPath('appData'), DRM ? 'Silo Browser DRM' : 'Silo Browser')); } catch (e) { /* ignore */ } }
 /* Make start-up problems visible instead of silent, and keep a small log next to the settings. */
 function startupLog(line) { try { fs.appendFileSync(path.join(app.getPath('userData'), 'startup.log'), new Date().toISOString() + ' ' + line + '\n'); } catch (e) { /* ignore */ } }
-process.on('uncaughtException', err => { startupLog('uncaught: ' + (err && err.stack || err)); try { dialog.showErrorBox('Silos Browser hit an error', String(err && err.stack || err).slice(0, 1500) + '\n\nLog: ' + path.join(app.getPath('userData'), 'startup.log')); } catch (e) { /* ignore */ } });
+process.on('uncaughtException', err => { startupLog('uncaught: ' + (err && err.stack || err)); try { dialog.showErrorBox('Silos by nesiam.com hit an error', String(err && err.stack || err).slice(0, 1500) + '\n\nLog: ' + path.join(app.getPath('userData'), 'startup.log')); } catch (e) { /* ignore */ } });
 process.on('unhandledRejection', err => startupLog('rejection: ' + (err && err.stack || err)));
 /* Refuse to run with launch flags that open a debugging port or switch off browser safety checks (a tampered shortcut could add them).
    Unpackaged runs (development, tests) are exempt because Playwright and the test harness need them. */
@@ -40,7 +46,7 @@ if (app.isPackaged && badFlag && !PENTEST_BUILD) { startupLog('refused to start 
 if (process.argv.includes('--disable-gpu') || process.argv.includes('--safe-mode')) app.disableHardwareAcceleration();
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
-  app.whenReady().then(() => { dialog.showMessageBoxSync({ type: 'info', title: APP_NAME, message: 'Silos Browser is already running.', detail: 'Look for it in the taskbar or Task Manager. If no window is visible, end the "Silos Browser" process in Task Manager and open it again.' }); app.exit(0); });
+  app.whenReady().then(() => { dialog.showMessageBoxSync({ type: 'info', title: APP_NAME, message: 'Silos by nesiam.com is already running.', detail: 'Look for it in the taskbar or Task Manager. If no window is visible, end the "Silos by nesiam.com" process in Task Manager and open it again.' }); app.exit(0); });
 }
 
 const UI_TOP = 105;            // height of title row (with the bookmarks) + tab strip + toolbar (see ui/ui.css)
@@ -266,7 +272,7 @@ function analyzeText(text, source, extra) {
   else if (c.kind === 'sms' || c.kind === 'smsto' || c.kind === 'mms') r.notes.push({ level: 'warn', text: 'This would prepare a text message to a number. Scammers use this to sign you up for paid services.' });
   else if (c.kind === 'tel') r.notes.push({ level: 'info', text: 'This would dial a phone number. Make sure you know who it is.' });
   if (r.assess) r.verdict = r.assess.verdict; else r.verdict = r.notes.some(n => n.level === 'high') ? 'danger' : r.notes.some(n => n.level === 'warn') ? 'suspicious' : 'ok';
-  scanResults.unshift(r); if (scanResults.length > 30) scanResults.pop(); return r;
+  scanResults.unshift(r); if (scanResults.length > 80) scanResults.pop(); return r;
 }
 /* An email address pressed and held (or typed into "Check something else"): does the page's text match the real address, is the site listed as bad, and what does the public registration record of its domain say.
    Only the domain is looked up (in the public registry, and its mail servers in DNS); the part before the @ never leaves the computer. */
@@ -281,7 +287,7 @@ function emailCheck(addr, shown, source) {
     const url = 'https://' + p.ascii + '/'; r.assess = assessUrlFull(url); const f = feedFor(url); em.listed = !!(f && f.hit); em.listNote = em.listed ? 'The site ' + p.ascii + ' is on a published list of ' + (f.list || 'threat') + ' sites.' : '';
   }
   r.verdict = emailc.worst(r.assess ? r.assess.verdict : 'ok', r.notes);
-  scanResults.unshift(r); if (scanResults.length > 30) scanResults.pop();
+  scanResults.unshift(r); if (scanResults.length > 80) scanResults.pop();
   if (p.ok) emailEnrich(r);
   return r;
 }
@@ -305,6 +311,25 @@ async function emailEnrich(r) {
     } catch (e) { em.rdap = { error: 'Could not look up the registration record (' + String(e.message || e).slice(0, 60) + ').' }; }
   };
   try { await Promise.all([doMx(), doRdap()]); } finally { em.busy = false; r.verdict = emailc.worst(r.assess ? r.assess.verdict : 'ok', r.notes); }
+}
+/* A saved email (.eml): sender and server, every link and button (hidden ones, scanner-wrapped ones), attachments and QR codes. Nothing is opened or followed; links stay unvisited until you press "Follow redirects" on one. Only DocuSign's published
+   mail-server list (DNS TXT records of docusign.net and docusign.com) and the sender's domain are looked up; the message itself never leaves the computer. */
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rj) => setTimeout(() => rj(new Error('timeout')), ms))]);
+async function mailReport(buf, source) {
+  const msg = mailc.parseEml(buf); const dns = require('dns').promises, txt = n => withTimeout(dns.resolveTxt(n), 4000);
+  const hops = mailc.ipsFromReceived(msg.headers).filter(x => x.length), early = [...new Set(hops.slice(-2).flat())].slice(0, 2), spf = [];
+  for (const ip of early) { let ok = false, listed = false; for (const d of mailc.DOCUSIGN) { try { const s = await mailc.spfAllows(ip, d, txt); ok = ok || s.ok; listed = listed || s.listed; } catch (e) { /* offline or no record */ } } if (listed || ok) spf.push({ ip, domainChecked: 'docusign', ok, listed }); }
+  const rep = await mailc.analyze(msg, { spf, assess: assessUrlFull });
+  const kids = []; const r = { id: ++resSeq, t: Date.now(), source, text: rep.subject || '(no subject)', kind: 'mail', notes: [], box: null };
+  for (const l of rep.links) { if (kids.length >= 24) break; if (l.kind === 'mailto' || l.docusign && l.verdict === 'ok') continue; if (l.verdict !== 'ok' || l.button || l.hidden) { const c = analyzeText(l.href, 'link in the email (' + l.kind + ')'); l.id = c.id; kids.push(c.id); } }
+  let qrFound = 0; for (const im of rep.imageBuffers.slice(0, 10)) { try { const ir = imageReport(im.data, 'picture in the email: ' + im.name); l_push(ir); qrFound += ir.qr.length; if (ir.qr.some(id => (scanResults.find(x => x.id === id) || {}).verdict === 'danger')) rep.reasons.unshift({ level: 'high', code: 'qrbad', text: 'A QR code in the picture "' + im.name + '" leads somewhere dangerous.' }); } catch (e) { /* undecodable */ } }
+  function l_push(ir) { kids.push(ir.id); for (const id of ir.qr) { const k = scanResults.find(x => x.id === id); const host = k && k.url ? policy.hostOf(k.url) : ''; if (host && rep.claimsDocusign && !mailc.isDocusignHost(host)) rep.reasons.unshift({ level: 'high', code: 'qrnotds', text: 'A QR code in this DocuSign-style email sends you to ' + host + ', which is not DocuSign.' }); } }
+  if (qrFound) { rep.reasons.push({ level: 'warn', code: 'qr', text: qrFound + ' QR code' + (qrFound === 1 ? '' : 's') + ' inside pictures of this email. Scammers put the link in a QR code so mail scanners cannot read it. Each one is checked below.' }); }
+  if (rep.from) { try { const e = emailCheck(rep.from, '', 'sender of the email'); if (e && e.id) kids.push(e.id); } catch (e) { /* ignore */ } }
+  const v = phish.verdictOf(rep.reasons); const worstKid = kids.map(id => (scanResults.find(x => x.id === id) || {}).verdict);
+  rep.verdict = worstKid.includes('danger') && v.verdict !== 'danger' ? 'suspicious' : v.verdict; if (v.verdict === 'danger') rep.verdict = 'danger';
+  delete rep.imageBuffers; for (const l of rep.links) delete l.assess;
+  r.mail = rep; r.qr = kids; r.verdict = rep.verdict; scanResults.unshift(r); if (scanResults.length > 80) scanResults.pop(); return r;
 }
 function scanImageObject(img, source) {
   const sz = img.getSize(); if (!sz.width || !sz.height) return [];
@@ -354,7 +379,7 @@ function imageReport(buf, source) {
   if (info.format !== 'SVG' && info.format !== 'unknown') { try { const img = nativeImage.createFromBuffer(buf); if (!img.isEmpty()) out.qr = scanImageObject(img, source).map(x => x.id); } catch (e) { /* undecodable */ } }
   out.verdict = info.notes.some(n => n.level === 'high') ? 'danger' : info.notes.some(n => n.level === 'warn') ? 'suspicious' : 'ok';
   const qrs = out.qr.map(id => scanResults.find(r => r.id === id)).filter(Boolean); if (qrs.some(r => r.verdict === 'danger')) out.verdict = 'danger'; else if (qrs.some(r => r.verdict === 'suspicious') && out.verdict === 'ok') out.verdict = 'suspicious';
-  scanResults.unshift(out); if (scanResults.length > 30) scanResults.pop(); return out;
+  scanResults.unshift(out); if (scanResults.length > 80) scanResults.pop(); return out;
 }
 /* Tidy up the empty boxes left where blocked ads and trackers used to be: hide them completely so the page reflows. */
 const AD_CSS = 'ins.adsbygoogle,[id^="google_ads_iframe"],[data-ad-slot],[data-google-query-id],iframe[src*="doubleclick.net"],iframe[src*="googlesyndication"],iframe[src*="adservice"],iframe[id^="aswift"],.ad-slot:empty,.adsbox,[class*="ad-placeholder" i],[id*="ad-placeholder" i],[class*="advert-slot" i]{display:none!important}';
@@ -439,7 +464,10 @@ function m365Nav(tab, url) {
   for (const t of m365.tokenInUrl(url)) { if (secrets.has(t.value)) continue; const ms = m365.isMicrosoftHost(host);
     addToken(tab, { kind: 'url-' + t.kind, title: t.kind === 'code' ? 'Sign-in code in the address' : t.kind === 'access_token' ? 'Access token in the address' : t.kind === 'id_token' ? 'ID token in the address' : 'Token in the address', via: 'returned to ' + host, lines: [t.kind === 'code' ? 'A one-time code an app swaps for tokens. Whoever has it can finish signing in as you.' : 'A token placed in the web address. Addresses end up in history and logs, so this is easy to leak.', ms ? 'It is going to a Microsoft address.' : 'It is being handed to ' + host + ', which is not a Microsoft address. That is normal only if you chose to sign in to that app.'] }, t.value);
     if (!ms) noteM365(tab, 'token-handoff', 'warn', 'A Microsoft sign-in ' + t.kind.replace('_', ' ') + ' was handed to ' + host + '. This is normal if you just signed in to that app, and exactly how a malicious app takes over an account if you did not.', { host }, true); }
-  const a = m365.analyzeAuthorize(url); if (a && !tab.authSeen) { tab.authSeen = new Set(); } if (a && !tab.authSeen.has(a.clientId + a.scopes.length)) { tab.authSeen.add(a.clientId + a.scopes.length); noteM365(tab, 'authorize', a.risk === 'high' ? 'high' : a.risk === 'warn' ? 'warn' : 'info', a.text, { app: a.appName || a.clientId, redirectHost: a.redirectHost, scopes: a.scopes, offline: a.offline }, a.risk !== 'info'); }
+  /* OAuth consent phishing: Microsoft, Google, GitHub, Slack and DocuSign consent pages are read for who is asking, what for, and where the result goes. */
+  const a = consent.analyze(url, { fromHost: tab.lastWebHost || '' });
+  if (a) { if (!tab.authSeen) tab.authSeen = new Set(); const key = a.provider + a.clientId + a.scopes.length + a.redirectHost; if (!tab.authSeen.has(key)) { tab.authSeen.add(key); noteM365(tab, 'authorize', a.risk, a.text, { app: a.appName || a.clientId, provider: a.provider, redirectHost: a.redirectHost, scopes: a.scopes, offline: a.persistent }, a.risk !== 'info'); } }
+  else if (host && !m365.isAuthHost(host) && !/(^|\.)accounts\.google\.com$/.test(host)) tab.lastWebHost = host;
   if (m365.deviceCodeUrl(url)) noteM365(tab, 'device-code', 'warn', 'This is the Microsoft "enter a code" page. Attackers send people a code and ask them to type it here; that signs the attacker in as you. Only continue if YOU started a sign-in on a device you control.', {}, true);
 }
 function m365Protect(tab, url, e) {
@@ -723,6 +751,7 @@ function wireTab(tab) {
   });
   wc.on('context-menu', (e, p) => {
     const items = [];
+    if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Open link in new window (separate, nothing shared)', click: () => openNewWindow(p.linkURL) });
     if (p.linkURL) items.push({ label: 'Open link in new silo tab', click: () => createTab({ url: p.linkURL, container: 'iso', proxied: tab.proxied }) }, { label: 'Open link in this container', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied }) }, { label: 'Copy link address', click: () => require('electron').clipboard.writeText(p.linkURL) }, { type: 'separator' });
     if (tab.container !== 'iso') { const lab = labelOf(tab.container);
       if (p.selectionText) items.push({ label: 'Send selection to ' + tab.container + ' vault', click: () => { vault.put(tab.container, lab, p.selectionText, { from: tab.topHost }); toUi('toast', 'Stored encrypted in the ' + tab.container + ' vault. Only tabs in this container can paste it.'); } });
@@ -1039,8 +1068,22 @@ async function buildPreview(files, W) {
 const siteName = u => (policy.hostOf(u) || 'page').replace(/^www\./i, '');
 const SHOT_TMP = path.join(app.getPath('temp'), 'silos-shot-');
 function rmShotDir() { if (shotData && shotData.full && shotData.full.dir) { try { fs.rmSync(shotData.full.dir, { recursive: true, force: true }); } catch (e) { /* ignore */ } shotData.full = null; } }
+function openNewWindow(url) {
+  try {
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'silos-win-'));
+    const args = (app.isPackaged ? [] : [app.getAppPath()]).concat(['--silo-window', '--user-data-dir=' + dir]); if (TEST && process.env.SILO_WIN_EXTRA) args.push(...process.env.SILO_WIN_EXTRA.split(' '));
+    if (url && /^https?:\/\//i.test(url)) args.push(url);
+    spawn(process.execPath, args, { detached: true, stdio: 'ignore', shell: false }).unref();
+  } catch (e) { toUi('toast', 'Could not open a new window: ' + String(e.message || e).slice(0, 100)); }
+}
+/* A separate window leaves nothing behind: after it has closed, its temporary folder is deleted by a small helper that waits for the files to be released. Old folders from crashed windows are cleaned at start. */
+function eraseWindowDir() {
+  if (!WINDOW_DIR || !/silos-win-/.test(WINDOW_DIR)) return;
+  try { if (process.platform === 'win32') spawn('cmd.exe', ['/d', '/s', '/c', '"for /l %i in (1,1,20) do @(rmdir /s /q "' + WINDOW_DIR + '" 2>nul & if not exist "' + WINDOW_DIR + '" exit /b & ping -n 3 127.0.0.1 >nul)"'], { detached: true, stdio: 'ignore', windowsHide: true, shell: false, windowsVerbatimArguments: true }).unref(); else spawn('sh', ['-c', 'sleep 5; rm -rf "$0"', WINDOW_DIR], { detached: true, stdio: 'ignore', shell: false }).unref(); } catch (e) { /* the sweep at the next start gets it */ }
+}
+function sweepWindowDirs() { try { const base = require('os').tmpdir(); for (const n of fs.readdirSync(base)) { if (!/^silos-win-/.test(n)) continue; const p = path.join(base, n); try { if (Date.now() - fs.statSync(p).mtimeMs > 2 * 86400e3 && p !== WINDOW_DIR) { try { fs.rmSync(path.join(p, 'lockfile'), { force: true }); } catch (e) { continue; } fs.rmSync(p, { recursive: true, force: true }); } } catch (e) { /* in use */ } } } catch (e) { /* ignore */ } }
 function sweepShotTmp() { try { const base = path.dirname(SHOT_TMP); for (const n of fs.readdirSync(base)) if (n.startsWith('silos-shot-')) fs.rmSync(path.join(base, n), { recursive: true, force: true }); } catch (e) { /* ignore */ } }
-app.on('will-quit', () => { rmShotDir(); });
+app.on('will-quit', () => { rmShotDir(); eraseWindowDir(); });
 /* Stack full-width PNG slices (top to bottom) into one PNG. */
 function stitchPngs(bufs) {
   if (bufs.length === 1) return bufs[0];
@@ -1236,7 +1279,7 @@ function layout() {
 function onDownload(ses, e, item) {
   const name = item.getFilename();
   if (policy.dangerousFile(name)) {
-    const r = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Cancel', 'Download anyway'], defaultId: 0, cancelId: 0, title: 'File can run code', message: name + ' can run code on your computer.', detail: 'Only keep it if you trust the site and expected this file. Scan it with Silos Browser’s analyzer first if unsure.' });
+    const r = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Cancel', 'Download anyway'], defaultId: 0, cancelId: 0, title: 'File can run code', message: name + ' can run code on your computer.', detail: 'Only keep it if you trust the site and expected this file. Scan it with Silos by nesiam.com’s analyzer first if unsure.' });
     if (r === 0) { e.preventDefault(); return; }
   }
   const dir = app.getPath('downloads');
@@ -1441,7 +1484,7 @@ async function verifyAgainstGitHub(file) {
   const name = path.basename(file); let hash;
   try { hash = await sha256File(file); } catch (e) { return { verdict: 'unknown', file: name, msg: 'Could not read that file: ' + String(e.message || e).slice(0, 100) }; }
   const out = (verdict, msg, extra) => Object.assign({ verdict, file: name, sha: hash, msg }, extra || {});
-  const ses = await appSession(), ed = rel => /^browser-drm-/.test(rel.tag_name) ? 'Silos with DRM Enabled' : 'Silos Browser', ver = rel => rel.tag_name.replace(/^browser(-drm)?-v/, '');
+  const ses = await appSession(), ed = rel => /^browser-drm-/.test(rel.tag_name) ? 'Silos with DRM Enabled' : 'Silos by nesiam.com', ver = rel => rel.tag_name.replace(/^browser(-drm)?-v/, '');
   /* 1) the list of releases: GitHub's API (it also records a fingerprint for every file); if that is refused (anonymous use is rate limited) the public release feed, which has no such limit */
   let rels = null, why = '';
   try {
@@ -1499,7 +1542,7 @@ handle('download:verify', async id => { const d = dlFile(id); if (!d) return { v
    A small popup window, like the zoom one (the page view is layered above the toolbar, so an HTML dropdown would be hidden behind it). */
 let dlWin = null, dlTimer = null, dlClosedAt = 0; const DLW = 340;
 const dlSenderOk = e => !!dlWin && !dlWin.isDestroyed() && e.sender === dlWin.webContents;
-const dlRows = () => downloads.filter(d => d.kind === 'file' || d.kind === 'media' || d.kind === 'record').slice(0, 5).map(d => ({ id: d.id, name: d.name, state: d.state, pct: d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0, exists: d.state === 'completed' && !!d.path && fs.existsSync(d.path) }));
+const dlRows = () => downloads.filter(d => d.kind === 'file' || d.kind === 'media' || d.kind === 'record').slice(0, 6).map(d => ({ id: d.id, name: d.name, state: d.state, pct: d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0, exists: d.state === 'completed' && !!d.path && fs.existsSync(d.path) }));
 const dlClose = () => { clearTimeout(dlTimer); if (dlWin && !dlWin.isDestroyed()) dlWin.close(); };
 ipcMain.handle('dlpop:list', e => dlSenderOk(e) ? dlRows() : []);
 ipcMain.handle('dlpop:open', (e, id) => dlSenderOk(e) && Number.isInteger(id) ? openDownload(id) : { ok: false, msg: '' });
@@ -1671,7 +1714,7 @@ handle('site:unblock', host => { store.data.blockedSites = store.data.blockedSit
 handle('site:clear', () => { const t = act(); if (t) { t.ses.clearStorageData().catch(() => {}); t.wc.reload(); } });
 handle('container:add', (name, color) => { name = String(name || '').trim().slice(0, 24); if (!name || ['isolated', 'iso'].includes(name.toLowerCase()) || store.data.containers.some(c => c.name.toLowerCase() === name.toLowerCase())) throw new Error('Pick a different name'); store.data.containers.push({ name, color: COLORS.includes(color) ? color : COLORS[2] }); store.save(); pushState(); });
 handle('media:download', req => { const t = act(); if (!t) return { ok: false }; return { ok: startMedia(t.id, { mode: ['direct', 'stream', 'page', 'together'].includes(req.mode) ? req.mode : 'page', url: String(req.url || ''), videoUrl: String(req.videoUrl || ''), audioUrl: String(req.audioUrl || ''), audioOnly: !!req.audioOnly }) }; });
-handle('threat:get', () => { const t = tabs.get(activeId); if (t) t.threatPending = false; const pg = t && t.threat ? Object.assign({}, t.threat, { frames: (t.threat.frames || []).map(f => Object.assign({ rule: hostRuleOf(f.host) }, f)) }) : null; return { page: pg, results: scanResults.slice(0, 20), feeds: feeds ? feeds.status() : { updated: 0, lists: [] } }; });
+handle('threat:get', () => { const t = tabs.get(activeId); if (t) t.threatPending = false; const pg = t && t.threat ? Object.assign({}, t.threat, { frames: (t.threat.frames || []).map(f => Object.assign({ rule: hostRuleOf(f.host) }, f)) }) : null; return { page: pg, results: scanResults.slice(0, 60), feeds: feeds ? feeds.status() : { updated: 0, lists: [] } }; });
 handle('check:run', text => { text = String(text || '').trim().slice(0, 4000); if (!text) return null; const em = /^(mailto:)?([^\s@<>]{1,64}@[^\s@<>]{3,253})$/i.exec(text); if (em) return emailCheck(em[2], '', 'typed or pasted'); const r = analyzeText(text, 'typed or pasted'); autoFollow(r); return r; });
 handle('threat:check', text => { text = String(text || '').trim().slice(0, 4000); if (!text) return null; return analyzeText(text, 'typed or pasted'); });
 handle('threat:clear', () => { scanResults.length = 0; });
@@ -1684,6 +1727,12 @@ handle('threat:leave', () => { const t = tabs.get(activeId); if (t) { t.threat =
 handle('threat:feeds:update', async () => { if (!feeds) return null; return feeds.update(fetchFeed); });
 handle('qr:page', async () => { const t = tabs.get(activeId); if (!t || t.wc.isDestroyed()) return []; const img = await t.wc.capturePage(); const f = scanImageObject(img, 'what is on this page'); if (!f.length) toUi('toast', 'No QR code found on the visible part of the page.'); return f.map(x => x.id); });
 handle('qr:clipboard', async () => { let buf = null; try { const items = await Promise.race([clipboard.read(), new Promise((_, rj) => setTimeout(() => rj(new Error('timeout')), 3000))]); for (const it of items || []) { const ty = (it.types || []).find(x => /^image\//.test(x)); if (ty) { buf = Buffer.from(await (await it.getType(ty)).arrayBuffer()); break; } } } catch (e) { /* none */ } if (!buf) { toUi('toast', 'There is no image on the clipboard.'); return null; } return imageReport(buf, 'clipboard image').id; });
+handle('mail:file', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose a saved email (.eml)', properties: ['openFile'], filters: [{ name: 'Email', extensions: ['eml', 'txt', 'mht'] }, { name: 'All files', extensions: ['*'] }] });
+  if (r.canceled || !r.filePaths[0]) return null; const st = fs.statSync(r.filePaths[0]); if (st.size > 30e6) { toUi('toast', 'That email is too large to check.'); return null; }
+  const buf = fs.readFileSync(r.filePaths[0]); if (buf.subarray(0, 4).toString('hex') === 'd0cf11e0') { toUi('toast', 'That is an Outlook .msg file. Save the message as .eml instead (Outlook: File, Save As; Gmail: the three dots, Download message).'); return null; }
+  try { return (await mailReport(buf, path.basename(r.filePaths[0]))).id; } catch (e) { toUi('toast', 'Could not read that email: ' + String(e.message || e).slice(0, 120)); return null; }
+});
 handle('qr:file', async () => { const r = await dialog.showOpenDialog(win, { title: 'Choose an image', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'] }] }); if (r.canceled || !r.filePaths[0]) return null; const st = fs.statSync(r.filePaths[0]); if (st.size > 25e6) { toUi('toast', 'That file is too large.'); return null; } return imageReport(fs.readFileSync(r.filePaths[0]), path.basename(r.filePaths[0])).id; });
 handle('inspect:set', on => { insp.setOn(!!on); pushState(); if (insp.on) for (const t of tabs.values()) inspectScan(t); return insp.on; });
 handle('inspect:get', o => insp.view({ reveal: !!(o && o.reveal), onlyClicks: !(o && o.onlyClicks === false) }));
@@ -1951,6 +2000,7 @@ function buildMenu() {
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
     { label: 'Tab', submenu: [
       { label: 'New isolated tab', accelerator: ctrl + '+T', click: () => createTab({}) },
+      { label: 'New window (separate, nothing shared)', accelerator: ctrl + '+N', click: () => openNewWindow('') },
       { label: 'Close tab', accelerator: ctrl + '+W', click: () => closeTab(activeId) },
       { label: 'Focus address bar', accelerator: ctrl + '+L', click: () => toUi('focus-address') },
       { label: 'Reload', accelerator: ctrl + '+R', click: go(t => t.wc.reload()) },
@@ -1971,7 +2021,7 @@ function buildMenu() {
     { role: 'editMenu' },
     { label: 'View', submenu: [{ label: 'Theme', submenu: [{ label: 'Theme panel\u2026', click: () => toUi('open-panel', 'theme') }, { type: 'separator' }, { label: 'Match my PC', click: () => setTheme({ mode: 'system' }) }, { label: 'Light', click: () => setTheme({ mode: 'light' }) }, { label: 'Dark', click: () => setTheme({ mode: 'dark' }) }, { type: 'separator' }, ...THEME_ACCENTS.map(([id, label]) => ({ label, click: () => setTheme({ accent: id }) }))] }, { type: 'separator' }, { label: 'Developer tools for this tab', accelerator: 'F12', click: go(t => t.wc.toggleDevTools()) }, { label: 'Full screen', accelerator: process.platform === 'darwin' ? 'Ctrl+Cmd+F' : 'F11', click: () => toggleFullscreen() }, { label: 'Zoom in', accelerator: ctrl + '+=', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() + .5)) }, { label: 'Zoom out', accelerator: ctrl + '+-', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() - .5)) }, { label: 'Reset zoom', accelerator: ctrl + '+0', click: go(t => t.wc.setZoomLevel(0)) }] },
     { label: 'About', submenu: [
-      { label: (DRM ? 'Silos with DRM Enabled ' : 'Silos Browser ') + app.getVersion(), enabled: false },
+      { label: (DRM ? 'Silos with DRM Enabled ' : 'Silos by nesiam.com ') + app.getVersion(), enabled: false },
       { label: 'Electron ' + process.versions.electron + ' · Chromium ' + process.versions.chrome, enabled: false },
       { type: 'separator' },
       { label: 'Check for updates…', click: () => toUi('check-updates') },
@@ -1996,7 +2046,7 @@ function createWindow() {
   win.setTitle(APP_NAME); win.on('page-title-updated', e => e.preventDefault());
   // Hover over the taskbar icon / thumbnail: remind how to check a link or image (Windows).
   if (process.platform === 'win32') { try { win.setThumbnailToolTip(APP_NAME + ' - press and hold the left mouse button on a link or image to check it for danger'); } catch (e) { /* ignore */ } }
-  win.loadFile(path.join(__dirname, 'ui', 'index.html')).catch(err => { startupLog('ui load failed: ' + err); dialog.showErrorBox('Silos Browser could not load its window', String(err)); });
+  win.loadFile(path.join(__dirname, 'ui', 'index.html')).catch(err => { startupLog('ui load failed: ' + err); dialog.showErrorBox('Silos by nesiam.com could not load its window', String(err)); });
   win.webContents.on('render-process-gone', (e, d) => startupLog('ui process gone: ' + d.reason));
   win.once('ready-to-show', () => { if (win && !win.isVisible()) win.show(); });
   win.webContents.on('will-navigate', e => e.preventDefault());
@@ -2005,7 +2055,8 @@ function createWindow() {
   win.on('resize', layout);
   win.on('enter-full-screen', () => { layout(); pushState(); }); win.on('leave-full-screen', () => { layout(); pushState(); });
   win.on('closed', () => { win = null; });
-  win.webContents.once('did-finish-load', () => { createTab({}); });
+  win.webContents.once('did-finish-load', () => { createTab(WINDOW_URL ? { url: WINDOW_URL, container: 'iso' } : {}); });
+  if (WINDOW_MODE) { win.setTitle(APP_NAME + ' \u2013 separate window'); win.on('page-title-updated', ev => ev.preventDefault()); }
 }
 
 for (const sw of ['disable-background-networking', ...(DRM ? [] : ['disable-component-update']), 'disable-sync', 'disable-domain-reliability', 'no-pings', 'disable-client-side-phishing-detection', 'disable-default-apps', 'no-default-browser-check', 'no-first-run']) app.commandLine.appendSwitch(sw);
@@ -2013,7 +2064,7 @@ app.commandLine.appendSwitch('disable-features', 'OptimizationHints,MediaRouter,
 /* DRM edition: let castLabs' component updater install the Widevine module before the first window (waits at most 90 s, so an offline start still opens). */
 const widevineGate = () => !DRM ? null : Promise.race([require('electron').components.whenReady(), new Promise(r => setTimeout(r, 90000))]).catch(e => startupLog('widevine component: ' + (e && e.message || e)));
 app.whenReady().then(widevineGate).then(() => {
-  sweepShotTmp();
+  sweepShotTmp(); sweepWindowDirs();
   try { session.defaultSession.protocol.handle('silo-app', serveApp); } catch (e) { /* already registered */ }
   if (!gotLock) return;
   startupLog('started ' + app.getVersion() + ' on ' + process.platform + ' ' + process.arch);
@@ -2029,8 +2080,8 @@ app.whenReady().then(widevineGate).then(() => {
   // Once per start, a few seconds after the window opens: look for a newer release of this edition (setting: Settings > Updates).
   if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
-  if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos by nesiam.com does not include this.', buttons: ['OK'] }); }, 1500); }
+  if (TEST) global.__silo = { downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });

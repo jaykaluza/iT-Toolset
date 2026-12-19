@@ -11,7 +11,7 @@
     "harden": "node scripts/harden-fuses.js"
   },
   "keywords": [],
-  "author": "",
+  "author": "Nesiam.com",
   "license": "ISC",
   "devDependencies": {
     "@electron/fuses": "^1.8.0",
@@ -20,10 +20,10 @@
     "electron-builder": "26.18.0",
     "qrcode": "^1.5.4"
   },
-  "productName": "Silos Browser",
+  "productName": "Silos by nesiam.com",
   "build": {
     "appId": "com.nesiam.silobrowser",
-    "productName": "Silos Browser",
+    "productName": "Silos by nesiam.com",
     "directories": {
       "output": "out"
     },
