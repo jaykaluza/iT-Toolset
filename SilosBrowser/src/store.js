@@ -30,6 +30,8 @@ const DEFAULTS = {
     ffmpegPath: 'ffmpeg'
   },
   bookmarks: [],
+  bmFolders: [],
+  bmSort: {},
   pins: [],
   hostRules: {},
   icons: {},
@@ -62,6 +64,8 @@ class Store {
     const out = {
       settings: Object.assign({}, DEFAULTS.settings, raw.settings, { proxy: Object.assign({}, DEFAULTS.settings.proxy, (raw.settings || {}).proxy) }),
       bookmarks: Array.isArray(raw.bookmarks) ? raw.bookmarks : [],
+      bmFolders: Array.isArray(raw.bmFolders) ? raw.bmFolders.filter(f => f && typeof f.id === 'string' && typeof f.name === 'string').slice(0, 200) : [],
+      bmSort: raw.bmSort && typeof raw.bmSort === 'object' ? raw.bmSort : {},
       pins: Array.isArray(raw.pins) ? raw.pins.filter(p => p && /^https?:/i.test(p.url)).slice(0, 100) : [],
       blockedSites: Array.isArray(raw.blockedSites) ? raw.blockedSites : [],
       icons: raw.icons && typeof raw.icons === 'object' ? raw.icons : {},

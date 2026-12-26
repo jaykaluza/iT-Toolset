@@ -2,7 +2,7 @@
 const path = require('path');
 const fs = require('fs');
 const { spawn, spawnSync } = require('child_process');
-const { clipboard, app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, safeStorage, nativeImage, net, nativeTheme, screen, utilityProcess } = require('electron');
+const { clipboard, app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, safeStorage, nativeImage, net, nativeTheme, screen, utilityProcess, desktopCapturer } = require('electron');
 const policy = require('./src/policy');
 const media = require('./src/media');
 const report = require('./src/report');
@@ -1654,7 +1654,7 @@ async function scanPageMedia(tab) {
 async function builtinStream(rec, tab, url, ctx, ac, ref) {
   const get = sesGetter(tab.ses, ref, ctx.spoofIp), tmp = fs.mkdtempSync(path.join(app.getPath('temp'), 'silo-hls-'));
   try {
-    const r = await hls.resolve(get, url, { signal: ac.signal, audioOnly: ctx.audioOnly });
+    const r = await hls.resolve(get, url, { signal: ac.signal, audioOnly: ctx.audioOnly, maxHeight: ctx.maxHeight });
     const vf = path.join(tmp, 'v.bin'), af = path.join(tmp, 'a.bin'); const span = r.audioUrl && ctx.ffOk ? 40 : 80;
     rec.name = 'Saving the stream with the built-in downloader…'; pushState();
     const v = await hls.saveMedia(get, r.pl, vf, { signal: ac.signal, onProgress: p => { rec.received = 10 + Math.round(p * span); pushState(); } });
@@ -1745,6 +1745,14 @@ function startMedia(tabId, req) {
   if (req.mode === 'stream' && onProxy) { toUi('toast', 'The streaming (ffmpeg) download cannot be guaranteed to go through your VPN/proxy, so it is blocked while the proxy is on. Use the standard "Download video/audio" option to stay hidden.'); return false; }
   const toolDir = path.join(app.getPath('userData'), 'tools');
   const ff = tools.resolve('ffmpeg', S().ffmpegPath, toolDir), yt = tools.resolve('yt-dlp', S().ytdlpPath, toolDir);
+  if (req.mode === 'hlsq') {   // one quality of a stream, saved by the built-in downloader (no other program needed; goes through the tab's own connection)
+    const rec = { id: ++dlSeq, name: 'Preparing…', kind: 'media', state: 'progressing', received: 0, total: 100, path: '', error: '' }; downloads.unshift(rec); pushState();
+    const ac = new AbortController(); rec.kill = () => { ac.abort(); if (rec.ffchild) killTree(rec.ffchild); };
+    builtinStream(rec, tab, media.safeHttpUrl(req.url), { audioOnly, ffOk: ff.ok, ffPath: ff.path, spoofIp, maxHeight: req.maxHeight }, ac, tab.url)
+      .then(o => { if (rec.cancelled) { removeAll(o.path); return; } rec.path = o.path; rec.name = path.basename(o.path) + (o.note || ''); rec.state = 'completed'; rec.received = rec.total = 100; rec.kill = null; pushState(); })
+      .catch(err => { if (rec.cancelled) return; rec.state = 'failed'; rec.error = err && err.code === 'drm' ? 'This video is protected by DRM, which Silos does not get around.' : String((err && err.message) || err).slice(0, 200); rec.kill = null; pushState(); });
+    return true;
+  }
   const need = (req.mode === 'stream' || req.mode === 'together') ? (ff.ok ? null : 'ffmpeg') : (yt.ok ? null : 'yt-dlp');
   if (need) { toUi('toast', need + ' is not installed yet. Press “Install video tools” in this panel.'); toUi('open-panel', 'media'); return false; }
   const rec = { id: ++dlSeq, name: 'Preparing…', kind: 'media', state: 'progressing', received: 0, total: 100, path: '', error: '' }; downloads.unshift(rec);
@@ -1767,7 +1775,7 @@ function startMedia(tabId, req) {
         }
         fs.rmSync(pathFile, { force: true });
       };
-      const ytArgs = media.buildYtDlpArgs(req.url, { outDir: dir, audioOnly, videoFormat: S().dlVideoFormat, ffmpegDir: ffDir, pathFile, tempDir, proxy: onProxy ? rule : '', userAgent: dlUa, spoofIp });
+      const ytArgs = media.buildYtDlpArgs(req.url, { outDir: dir, audioOnly, maxHeight: req.maxHeight, videoFormat: S().dlVideoFormat, ffmpegDir: ffDir, pathFile, tempDir, proxy: onProxy ? rule : '', userAgent: dlUa, spoofIp });
       const onYtLine = l => { const p = media.parseProgress(l); if (p !== null) { rec.received = p; pushState(); } const m = l.match(/(?:Merging formats into|\[ExtractAudio\] Destination:|\[download\] Destination:)\s*"?(.+?)"?$/); if (m) { rec.path = m[1]; rec.name = path.basename(m[1]); } };
       const onYt = l => { const er = l.match(/^ERROR:\s*(?:\[[^\]]+\]\s*)?(.*)$/); if (er) rec.lastErr = er[1].slice(0, 160); onYtLine(l); };
       rec.ytRun = () => runWait(yt.path, ytArgs, onYt, rec, 'yt-dlp').then(() => { if (rec.finish) rec.finish(0); if (!rec.path || !fs.existsSync(rec.path)) throw new Error('no file was written'); });
@@ -1792,7 +1800,7 @@ function stateForUi() {
     version: app.getVersion(), update: updNotice, edition: DRM ? 'drm' : 'standard', drm: DRM ? widevineInfo() : null, drmSites: store.data.drmSites || [], drmAllowed: !!(active && drmAllowedFor(active.topHost)),
     media: active ? [...active.media.values()] : [],
     settings: Object.assign({}, S(), { proxy: Object.assign({}, S().proxy, { pass: S().proxy.pass ? '••••' : '' }) }),
-    bookmarks: store.data.bookmarks, blockedSites: store.data.blockedSites, containers: store.data.containers, downloads: downloads.slice(0, 30).map(d => ({ id: d.id, name: d.name, state: d.state, received: d.received, total: d.total, path: d.path, error: d.error, kind: d.kind }))
+    bookmarks: store.data.bookmarks, bmCounts: bmColumns().map(c => c.length), blockedSites: store.data.blockedSites, containers: store.data.containers, downloads: downloads.slice(0, 30).map(d => ({ id: d.id, name: d.name, state: d.state, received: d.received, total: d.total, path: d.path, error: d.error, kind: d.kind }))
   };
 }
 function pushState() { if (pushTimer) return; pushTimer = setTimeout(() => { pushTimer = null; toUi('state', stateForUi()); }, 40); }
@@ -1998,7 +2006,7 @@ handle('chrome:colors', (bg, fg) => {
   if (process.platform === 'win32' && win && ok(bg) && ok(fg)) { try { win.setTitleBarOverlay({ color: bg, symbolColor: fg, height: 28 }); } catch (e) { /* ignore */ } }
 });
 handle('panel', open => { panelOpen = !!open; layout(); pushState(); });
-handle('bookmark:toggle', () => { const t = act(); if (!t || !t.url) return; const i = store.data.bookmarks.findIndex(b => b.url === t.url); if (i >= 0) store.data.bookmarks.splice(i, 1); else store.data.bookmarks.push({ title: (t.title || t.url).slice(0, 80), url: t.url }); store.save(); pushState(); });
+handle('bookmark:toggle', () => { const t = act(); if (!t || !t.url) return; const i = store.data.bookmarks.findIndex(b => b.url === t.url); if (i >= 0) store.data.bookmarks.splice(i, 1); else store.data.bookmarks.push({ title: (t.title || t.url).slice(0, 80), url: t.url, added: bmStamp() }); store.save(); pushState(); });
 /* Bookmarks export / import: a standard bookmarks HTML file (opens in Chrome, Edge, Firefox) or this browser's own JSON. Only http(s) addresses are kept. */
 const escHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const unEsc = s => String(s).replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0*39;|&apos;/g, "'").replace(/&amp;/g, '&');
@@ -2026,7 +2034,7 @@ async function bmImport() {
     for (const b of found) {
       let u; try { u = new URL(b.url); } catch (e) { skipped++; continue; }
       if (!/^https?:$/.test(u.protocol) || have.has(u.href) || (store.data.bookmarks || []).length >= 2000) { skipped++; continue; }
-      store.data.bookmarks.push({ title: (b.title || u.href).slice(0, 80), url: u.href }); have.add(u.href); added++;
+      store.data.bookmarks.push({ title: (b.title || u.href).slice(0, 80), url: u.href, added: bmStamp() }); have.add(u.href); added++;
     }
     store.save(); pushState();
     return { msg: 'Imported ' + added + ' bookmark' + (added === 1 ? '' : 's') + (skipped ? ' (' + skipped + ' skipped: duplicates or not web addresses).' : '.') };
@@ -2042,6 +2050,61 @@ handle('bm:menu', (mode, cut, x, y) => {
   if (!list.length) tpl.push({ label: 'No bookmarks yet (press the star in the toolbar)', enabled: false });
   for (const b of list) tpl.push({ label: String(b.title || b.url).slice(0, 60).replace(/&/g, '&&'), toolTip: b.url, click: () => { const t = tabs.get(activeId); if (t) openUrl(t, b.url); } });
   Menu.buildFromTemplate(tpl).popup({ window: win, x: Math.round(+x) || 0, y: Math.round(+y) || 0 });
+});
+/* Bookmarks sit in three columns by age: the newest 100 in column 1, the next 100 in column 2, the rest in column 3. Adding a 101st moves the oldest of column 1 over, and so on.
+   A bookmark inside a folder is kept in that folder and does not count toward the 100. Folders belong to the column they were added in and always show first. */
+const BM_CAP = 100;
+function bmMigrate() { let i = 0; for (const b of store.data.bookmarks) { i++; if (!Number.isFinite(b.added)) b.added = i; } }
+function bmStamp() { bmMigrate(); return Math.max(Date.now(), store.data.bookmarks.reduce((m, b) => Math.max(m, b.added || 0), 0) + 1); }
+function bmColumns() {
+  bmMigrate(); const ids = new Set((store.data.bmFolders || []).map(f => f.id));
+  const free = store.data.bookmarks.filter(b => !(b.folder && ids.has(b.folder))).sort((a, b) => b.added - a.added);
+  return [free.slice(0, BM_CAP), free.slice(BM_CAP, 2 * BM_CAP), free.slice(2 * BM_CAP)];
+}
+function bmPopData(col) {
+  const cols = bmColumns(), sort = (store.data.bmSort || {})[col] === 'az' ? 'az' : 'date', title = b => String(b.title || b.url);
+  const ord = l => l.slice().sort(sort === 'az' ? (a, b) => title(a).localeCompare(title(b)) : (a, b) => b.added - a.added), view = b => ({ title: title(b), url: b.url });
+  const all = store.data.bmFolders || [];
+  const folders = all.filter(f => f.col === col).sort(sort === 'az' ? (a, b) => a.name.localeCompare(b.name) : (a, b) => b.added - a.added)
+    .map(f => ({ id: f.id, name: f.name, items: ord(store.data.bookmarks.filter(b => b.folder === f.id)).map(view) }));
+  return { col, sort, total: cols[col - 1].length, folders, items: ord(cols[col - 1]).map(view), allFolders: all.map(f => ({ id: f.id, name: f.name })) };
+}
+let bmWin = null, bmCol = 0, bmClosedAt = 0;
+const bmOk = e => !!bmWin && !bmWin.isDestroyed() && e.sender === bmWin.webContents;
+const bmChanged = () => { store.save(); pushState(); };
+ipcMain.handle('bmpop:data', e => bmOk(e) ? (bmCol === 0 ? { col: 0, allFolders: (store.data.bmFolders || []).map(f => ({ id: f.id, name: f.name })) } : bmPopData(bmCol)) : null);
+ipcMain.handle('bmpop:search', (e, q) => {   // looks in all three columns and in the folders
+  if (!bmOk(e)) return []; q = String(q || '').trim().toLowerCase().slice(0, 100); if (!q) return [];
+  const cols = bmColumns(), where = new Map(); cols.forEach((c, i) => c.forEach(b => where.set(b, 'Column ' + (i + 1)))); const fn = new Map((store.data.bmFolders || []).map(f => [f.id, f.name]));
+  const words = q.split(/\s+/);
+  return store.data.bookmarks.filter(b => { const hay = (String(b.title || '') + ' ' + b.url).toLowerCase(); return words.every(w => hay.includes(w)); })
+    .sort((a, b) => b.added - a.added).slice(0, 200).map(b => ({ title: String(b.title || b.url), url: b.url, where: where.get(b) || (fn.has(b.folder) ? 'Folder ' + fn.get(b.folder) : '') }));
+});
+ipcMain.handle('bmpop:open', (e, url, where) => { if (!bmOk(e) || typeof url !== 'string') return; const t = tabs.get(activeId); if (!t) return; if (where === 'tab') createTab({ url, container: t.container, proxied: t.proxied, background: true }); else openUrl(t, url); });
+ipcMain.handle('bmpop:remove', (e, url) => { if (!bmOk(e) || typeof url !== 'string') return; store.data.bookmarks = store.data.bookmarks.filter(b => b.url !== url); bmChanged(); });
+ipcMain.handle('bmpop:sort', (e, s) => { if (!bmOk(e) || !bmCol) return; store.data.bmSort = Object.assign({}, store.data.bmSort, { [bmCol]: s === 'az' ? 'az' : 'date' }); bmChanged(); });
+ipcMain.handle('bmpop:folder-add', (e, name) => { if (!bmOk(e) || !bmCol) return; name = String(name || '').trim().slice(0, 40); if (!name || (store.data.bmFolders || []).length >= 200) return; store.data.bmFolders.push({ id: 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, added: Date.now(), col: bmCol }); bmChanged(); });
+ipcMain.handle('bmpop:folder-del', (e, id) => { if (!bmOk(e)) return; store.data.bmFolders = (store.data.bmFolders || []).filter(f => f.id !== id); bmChanged(); });
+ipcMain.handle('bmpop:move', (e, url, id) => { if (!bmOk(e) || typeof url !== 'string') return; const b = store.data.bookmarks.find(x => x.url === url); if (!b) return; if (id && (store.data.bmFolders || []).some(f => f.id === id)) b.folder = id; else delete b.folder; bmChanged(); });
+ipcMain.on('bmpop:close', e => { if (bmOk(e)) bmWin.close(); });
+ipcMain.on('bmpop:size', (e, h) => { if (!bmOk(e)) return; h = Number(h); if (!isFinite(h)) return; const [w] = bmWin.getSize(); bmWin.setSize(w, Math.max(60, Math.min(470, Math.round(h)))); });
+handle('bmpop:pop', (col, r, b) => {
+  if (!win) return; col = Math.round(+col); r = Number(r); b = Number(b); if (![0, 1, 2, 3].includes(col) || !isFinite(r) || !isFinite(b)) return;
+  if (bmWin && !bmWin.isDestroyed()) { const same = bmCol === col; bmWin.close(); if (same) return; }
+  else if (Date.now() - bmClosedAt < 350) return;
+  const cb = win.getContentBounds(), W = 300;
+  bmCol = col; bmWin = new BrowserWindow({ parent: win, x: Math.round(cb.x + Math.max(0, r - W)), y: Math.round(cb.y + b + 2), width: W, height: 140, frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, show: false, backgroundColor: '#ffffff',
+    webPreferences: { preload: path.join(__dirname, 'ui', 'bmpop-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  const z = bmWin; z.setMenuBarVisibility(false); z.webContents.on('will-navigate', ev => ev.preventDefault()); z.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  z.once('ready-to-show', () => { if (z.isDestroyed()) return; if (TEST && process.env.MTL_SHOW !== '1') return; z.show(); });
+  z.on('blur', () => { if (!TEST && !z.isDestroyed()) z.close(); });
+  z.on('closed', () => { bmClosedAt = Date.now(); if (bmWin === z) bmWin = null; });
+  z.loadFile(path.join(__dirname, 'ui', 'bmpop.html'));
+});
+handle('bookmark:add', tabId => {   // a tab or the padlock was dropped on the bookmarks
+  const t = (Number.isInteger(tabId) && tabId > 0 && tabs.get(tabId)) || act(); if (!t || t.special || !/^https?:/i.test(t.url || '')) return { ok: false, msg: 'Only web pages can be bookmarked.' };
+  if (store.data.bookmarks.some(b => b.url === t.url)) return { ok: false, msg: 'Already in your bookmarks.' };
+  store.data.bookmarks.push({ title: (t.title || t.url).slice(0, 80), url: t.url, added: bmStamp() }); bmChanged(); return { ok: true, msg: 'Bookmarked in column 1.' };
 });
 handle('bookmark:remove', url => { store.data.bookmarks = store.data.bookmarks.filter(b => b.url !== url); store.save(); pushState(); });
 handle('settings:set', patch => {
@@ -2084,7 +2147,39 @@ handle('site:block', host => { const h = policy.registrable(host); if (h && !sto
 handle('site:unblock', host => { store.data.blockedSites = store.data.blockedSites.filter(x => x !== host); store.save(); pushState(); });
 handle('site:clear', () => { const t = act(); if (t) { t.ses.clearStorageData().catch(() => {}); t.wc.reload(); } });
 handle('container:add', (name, color) => { name = String(name || '').trim().slice(0, 24); if (!name || ['isolated', 'iso'].includes(name.toLowerCase()) || store.data.containers.some(c => c.name.toLowerCase() === name.toLowerCase())) throw new Error('Pick a different name'); store.data.containers.push({ name, color: COLORS.includes(color) ? color : COLORS[2] }); store.save(); pushState(); });
-handle('media:download', req => { const t = act(); if (!t) return { ok: false }; return { ok: startMedia(t.id, { mode: ['direct', 'stream', 'page', 'together'].includes(req.mode) ? req.mode : 'page', url: String(req.url || ''), videoUrl: String(req.videoUrl || ''), audioUrl: String(req.audioUrl || ''), audioOnly: !!req.audioOnly }) }; });
+handle('media:download', req => { const t = act(); if (!t) return { ok: false }; return { ok: startMedia(t.id, { maxHeight: +req.maxHeight || 0, mode: ['direct', 'stream', 'page', 'together', 'hlsq'].includes(req.mode) ? req.mode : 'page', url: String(req.url || ''), videoUrl: String(req.videoUrl || ''), audioUrl: String(req.audioUrl || ''), audioOnly: !!req.audioOnly }) }; });
+/* Video Helper: everything the page offers, with the qualities of each stream */
+async function helperScan(tab) {
+  const seen = new Map(); for (const m of tab.media.values()) seen.set(m.url, Object.assign({}, m)); for (const m of await scanPageMedia(tab)) if (!seen.has(m.url)) seen.set(m.url, Object.assign({}, m, { size: m.size || 0 }));
+  const items = [...seen.values()].slice(0, 30), get = sesGetter(tab.ses, tab.url, '');
+  await Promise.all(items.filter(m => m.kind === 'hls').slice(0, 6).map(async m => {
+    try {
+      const pl = hls.parse((await withTimeout(get(m.url, { max: 2e6 }), 8000)).toString('utf8'), m.url);
+      if (pl.master) { const seenH = new Set(); m.variants = pl.variants.filter(v => v.height).sort((a, b) => b.height - a.height).filter(v => !seenH.has(v.height) && seenH.add(v.height)).map(v => ({ height: v.height, mbps: Math.round((v.bandwidth || 0) / 1e5) / 10 })); }
+      else { m.live = !pl.endlist; m.seconds = Math.round(pl.seconds || 0); }
+    } catch (e) { m.note = 'could not read'; }
+  }));
+  return items.map(m => ({ url: m.url, kind: m.kind, size: m.size || 0, type: m.type || '', variants: m.variants || [], live: !!m.live, seconds: m.seconds || 0, note: m.note || '' }));
+}
+handle('helper:scan', async () => { const t = act(); if (!t || t.special || !/^https?:/i.test(t.url || '')) return { title: '', url: '', items: [] }; return { title: t.title || '', url: t.url, items: await helperScan(t) }; });
+handle('helper:formats', async () => {   // the qualities yt-dlp can get for the page address
+  const t = act(); if (!t || !/^https?:/i.test(t.url || '')) return { ok: false, error: 'Open a web page first.' };
+  const toolDir = path.join(app.getPath('userData'), 'tools'), yt = tools.resolve('yt-dlp', S().ytdlpPath, toolDir);
+  if (!yt.ok) return { ok: false, error: 'yt-dlp is not installed. Use “Install video tools” in Audio and video.' };
+  const onProxy = proxiedFor(t); let ua = ''; try { ua = t.ses.getUserAgent(); } catch (e) { /* default */ }
+  const args = ['-J', '--no-playlist', '--no-warnings', '--no-exec', '--socket-timeout', '20']; if (onProxy) args.push('--proxy', String(proxyRule())); if (ua) args.push('--user-agent', ua); args.push('--', media.safeHttpUrl(t.url));
+  return await new Promise(resolve => {
+    let out = '', err = '', child; try { child = spawn(yt.path, args, { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return resolve({ ok: false, error: e.message }); }
+    const timer = setTimeout(() => { killTree(child); }, 60000);
+    child.stdout.on('data', b => { if (out.length < 8e6) out += b; }); child.stderr.on('data', b => { err += b; });
+    child.on('error', e => { clearTimeout(timer); resolve({ ok: false, error: e.message }); });
+    child.on('close', () => { clearTimeout(timer); try {
+      const j = JSON.parse(out), hs = new Map();
+      for (const f of j.formats || []) if (f.vcodec && f.vcodec !== 'none' && f.height) { const o = hs.get(f.height) || { height: f.height, size: 0, fps: 0 }; o.size = Math.max(o.size, f.filesize || f.filesize_approx || 0); o.fps = Math.max(o.fps, f.fps || 0); hs.set(f.height, o); }
+      resolve({ ok: true, title: String(j.title || '').slice(0, 120), duration: j.duration || 0, heights: [...hs.values()].sort((a, b) => b.height - a.height) });
+    } catch (e) { resolve({ ok: false, error: (err.split(/\r?\n/).filter(l => /ERROR/.test(l)).pop() || 'This page has no video the tool can read.').replace(/^ERROR:\s*(\[[^\]]+\]\s*)?/, '').slice(0, 160) }); } });
+  });
+});
 handle('threat:get', () => { const t = tabs.get(activeId); if (t) t.threatPending = false; const pg = t && t.threat ? Object.assign({}, t.threat, { frames: (t.threat.frames || []).map(f => Object.assign({ rule: hostRuleOf(f.host) }, f)) }) : null; return { page: pg, results: scanResults.slice(0, 60), feeds: feeds ? feeds.status() : { updated: 0, lists: [] } }; });
 handle('check:run', text => { text = String(text || '').trim().slice(0, 4000); if (!text) return null; const em = /^(mailto:)?([^\s@<>]{1,64}@[^\s@<>]{3,253})$/i.exec(text); if (em) return emailCheck(em[2], '', 'typed or pasted'); const r = analyzeText(text, 'typed or pasted'); autoFollow(r); return r; });
 handle('threat:check', text => { text = String(text || '').trim().slice(0, 4000); if (!text) return null; return analyzeText(text, 'typed or pasted'); });
@@ -2329,18 +2424,26 @@ handle('download:cancel', id => { cancelRecord(downloads.find(x => x.id === id))
    pieces here to be written to a .webm file. Only the toolbar window can start it, only for the active tab, and only once per request:
    web pages have their own sessions, so they can never ask for a screen or tab capture. Nothing is sent over the network. */
 const recs = new Map();                  // id -> { rec, fd, bytes }
-let pendingCapture = null;               // { tabId, at } set by rec:begin, consumed by the capture handler below
+let pendingCapture = null, recWin = null, pillWin = null, lastArea = null;               // { tabId, at } set by rec:begin, consumed by the capture handler below
 function setupCapture() {
   session.defaultSession.setDisplayMediaRequestHandler((request, cb) => {
     const p = pendingCapture; pendingCapture = null;
     const t = p && tabs.get(p.tabId);
     const fromToolbar = !!(win && request.frame && request.frame === win.webContents.mainFrame);
-    if (!fromToolbar || !t || Date.now() - p.at > 15000) { cb(); return; }
+    const fromRecorder = !!(recWin && !recWin.isDestroyed() && request.frame && request.frame === recWin.webContents.mainFrame);
+    if (!p || Date.now() - p.at > 15000) { cb(); return; }
+    if (p.mode === 'screen' || p.mode === 'screen-area') {   // a whole screen, with the sound the PC plays (Windows)
+      if (!fromRecorder) { cb(); return; }
+      desktopCapturer.getSources({ types: ['screen'] }).then(srcs => { const src = srcs.find(x => String(x.display_id) === String(p.displayId)) || srcs[0]; cb(src ? Object.assign({ video: src }, process.platform === 'win32' ? { audio: 'loopback' } : {}) : undefined); }).catch(() => cb());
+      return;
+    }
+    if (!t || !(p.mode === 'tab-area' ? fromRecorder : fromToolbar)) { cb(); return; }
     cb({ video: t.wc.mainFrame, audio: t.wc.mainFrame });
   }, { useSystemPicker: false });
 }
+function closeRecUi() { for (const w of [recWin, pillWin]) { try { if (w && !w.isDestroyed()) w.destroy(); } catch (e) { /* gone */ } } recWin = pillWin = null; }
 function finishRecording(id, ok) {
-  const r = recs.get(id); if (!r) return;
+  const r = recs.get(id); if (!r) return; closeRecUi();
   recs.delete(id); try { fs.closeSync(r.fd); } catch (e) { /* already closed */ }
   const rec = r.rec; rec.kill = null; rec.received = r.bytes; rec.total = r.bytes;
   if (!ok || r.bytes < 1) { rec.state = 'failed'; rec.error = rec.error || 'Nothing was recorded.'; removeAll(rec.path); } else if (rec.state === 'progressing') { if (rec.format && rec.format !== 'webm') convertRecording(rec); else { rec.state = 'completed'; remuxRecording(rec); } }
@@ -2369,7 +2472,49 @@ function remuxRecording(rec) {
     child.on('close', code => { try { if (code === 0 && fs.existsSync(tmp) && fs.statSync(tmp).size > 0) { fs.renameSync(tmp, rec.path); rec.total = fs.statSync(rec.path).size; pushState(); } else removeAll(tmp); } catch (e) { removeAll(tmp); } });
   } catch (e) { /* the unfixed file is still fine to play */ }
 }
-handle('rec:begin', (tabId, audioOnly, format) => {
+/* ---- record an area of the tab, an area of the screen, or a whole screen ---- */
+const RECW_PREFS = file => ({ preload: path.join(__dirname, 'ui', file), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false });
+function chooseArea(bounds) {
+  return new Promise(resolve => {
+    let w, fin = false; const done = v => { if (fin) return; fin = true; ipcMain.removeListener('recarea:done', on); try { if (w && !w.isDestroyed()) w.destroy(); } catch (e) { /* gone */ } resolve(v); };
+    const on = (e, r) => { if (!w || w.isDestroyed() || e.sender !== w.webContents) return; const ok = r && [r.x, r.y, r.w, r.h].every(Number.isFinite) && r.w >= 64 && r.h >= 64 && r.x >= 0 && r.y >= 0 && r.x + r.w <= bounds.width + 1 && r.y + r.h <= bounds.height + 1; done(ok ? { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) } : null); };
+    ipcMain.on('recarea:done', on);
+    w = new BrowserWindow({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, skipTaskbar: true, hasShadow: false, show: false, alwaysOnTop: true, webPreferences: RECW_PREFS('recarea-preload.js') });
+    w.setAlwaysOnTop(true, 'screen-saver'); w.webContents.on('will-navigate', e => e.preventDefault()); w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    w.once('ready-to-show', () => { if (!w.isDestroyed()) { w.show(); w.focus(); } }); w.on('closed', () => done(null)); w.on('blur', () => { /* stays until Esc or a choice */ });
+    w.loadFile(path.join(__dirname, 'ui', 'recarea.html'));
+    if (TEST && process.env.SILO_REC_AREA) setTimeout(() => done(JSON.parse(process.env.SILO_REC_AREA)), 1500);   // test only: pretend the user dragged this box
+  });
+}
+handle('rec:area', async mode => {
+  if (mode !== 'screen-area' && mode !== 'tab-area') return null;
+  const disp = screen.getDisplayMatching(win.getBounds());
+  if (mode === 'tab-area') {   // a box on the page in front: only that part is kept, with the tab's own sound
+    const t = act(); if (!t || t.special || !/^https?:/i.test(t.url || '')) throw new Error('Open the page you want to record and keep it in front.');
+    const vb = t.view.getBounds(), cb = win.getContentBounds(); const rect = await chooseArea({ x: cb.x + vb.x, y: cb.y + vb.y, width: vb.width, height: vb.height }); if (!rect) return null;
+    lastArea = { mode, rect, srcW: vb.width, srcH: vb.height, tabId: t.id, at: Date.now() }; return { ok: true };
+  }
+  const rect = await chooseArea(disp.bounds); if (!rect) return null;
+  lastArea = { mode, rect, srcW: disp.bounds.width, srcH: disp.bounds.height, displayId: disp.id, at: Date.now() }; return { ok: true };
+});
+function openRecorder(rec, cfg, disp) {
+  recWin = new BrowserWindow({ x: -12000, y: -12000, width: 160, height: 120, show: false, focusable: false, skipTaskbar: true, frame: false, webPreferences: RECW_PREFS('recorder-preload.js') });   // kept off-screen but "shown", because a hidden page stops producing video frames
+  recWin.webContents.on('will-navigate', e => e.preventDefault()); recWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  recWin.webContents.once('did-finish-load', () => { if (recWin && !recWin.isDestroyed()) { recWin.showInactive(); recWin.webContents.send('recw:go', cfg); } });
+  recWin.loadFile(path.join(__dirname, 'ui', 'recorder.html'));
+  pillWin = new BrowserWindow({ width: 236, height: 40, x: Math.round(disp.workArea.x + (disp.workArea.width - 236) / 2), y: disp.workArea.y + 8, frame: false, resizable: false, movable: true, minimizable: false, maximizable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false, transparent: true, show: false, webPreferences: RECW_PREFS('recpill-preload.js') });
+  pillWin.setAlwaysOnTop(true, 'screen-saver'); try { pillWin.setContentProtection(true); } catch (e) { /* the stop button then appears in the recording */ }   // keeps the Stop button out of the recording
+  pillWin.webContents.on('will-navigate', e => e.preventDefault()); pillWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  pillWin.once('ready-to-show', () => { if (pillWin && !pillWin.isDestroyed() && !(TEST && process.env.MTL_SHOW !== '1')) pillWin.showInactive(); });
+  pillWin.loadFile(path.join(__dirname, 'ui', 'recpill.html'));
+}
+const recSender = e => !!recWin && !recWin.isDestroyed() && e.sender === recWin.webContents;
+ipcMain.handle('recw:chunk', (e, id, buf) => { if (!recSender(e)) throw new Error('forbidden'); return recChunk(id, buf); });
+ipcMain.handle('recw:end', (e, id, ok, msg) => { if (!recSender(e)) throw new Error('forbidden'); const r = recs.get(id); if (r && msg && !ok) r.rec.error = String(msg).slice(0, 200); return finishRecording(id, ok !== false); });
+ipcMain.on('recpill:stop', e => { if (pillWin && !pillWin.isDestroyed() && e.sender === pillWin.webContents) { for (const [id, r] of recs) if (r.rec.external) { r.rec.kill && r.rec.kill(); } } });
+handle('rec:begin', (tabId, audioOnly, format, mode) => {
+  mode = ['tab-area', 'screen', 'screen-area'].includes(mode) && !audioOnly ? mode : 'tab';
+  if (mode !== 'tab') return beginExternal(tabId, format, mode);
   const t = tabs.get(tabId);
   if (!t || t.id !== activeId || t.special) throw new Error('Open the page you want to record and keep it in front.');
   if ([...recs.values()].length) throw new Error('A recording is already running. Stop it first.');
@@ -2385,13 +2530,36 @@ handle('rec:begin', (tabId, audioOnly, format) => {
   pendingCapture = { tabId, at: Date.now() };
   pushState(); return { id: rec.id };
 });
-handle('rec:chunk', (id, buf) => {
+function recChunk(id, buf) {
   const r = recs.get(id); if (!r) return false;
   const b = Buffer.from(buf); if (b.length > 64 * 1024 * 1024) throw new Error('chunk too large');
   fs.writeSync(r.fd, b); r.bytes += b.length; r.rec.received = r.bytes; pushState(); return true;
-});
+}
+handle('rec:chunk', (id, buf) => recChunk(id, buf));
+function beginExternal(tabId, format, mode) {
+  if ([...recs.values()].length) throw new Error('A recording is already running. Stop it first.');
+  format = media.recFormat('video', format);
+  if (format !== 'webm' && !tools.resolve('ffmpeg', S().ffmpegPath, path.join(app.getPath('userData'), 'tools')).ok) { toUi('open-panel', 'media'); throw new Error('Saving as ' + format.toUpperCase() + ' needs ffmpeg. Press \u201cInstall video tools\u201d in this panel (or pick WebM), then record again.'); }
+  const disp = screen.getDisplayMatching(win.getBounds()); let area = null;
+  if (mode === 'tab-area' || mode === 'screen-area') { area = lastArea; lastArea = null; if (!area || area.mode !== mode || Date.now() - area.at > 300000) throw new Error('Choose the area first.'); }
+  if (mode === 'tab-area') { const t = tabs.get(tabId); if (!t || t.id !== activeId || t.id !== area.tabId || t.special) throw new Error('Keep the page you chose in front.'); }
+  else {
+    const r = TEST && process.env.SILO_REC_OK ? 1 : dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Cancel', 'Start recording'], defaultId: 0, cancelId: 0, title: APP_NAME, message: mode === 'screen' ? 'Record the whole screen?' : 'Record this area of the screen?', detail: (mode === 'screen' ? 'Everything on this screen goes into the video: every program, notifications and anything private that appears.' : 'Whatever appears inside the chosen box goes into the video, from any program, including notifications and anything private that moves into it.') + (process.platform === 'win32' ? ' The sound your PC plays is recorded too (your microphone is not).' : ' The sound your PC plays cannot be recorded on this system, only the picture.') + ' The file is saved on this computer only. A small Stop button stays at the top of the screen and is not part of the video.' });
+    if (r !== 1) return { ok: false, cancelled: true };
+  }
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  const out = media.uniquePath(app.getPath('downloads'), (mode === 'screen' ? 'screen-' : mode === 'screen-area' ? 'screen-area-' : 'area-') + stamp, '.webm', fs.existsSync);
+  const fd = fs.openSync(out, 'w');
+  const rec = { id: ++dlSeq, name: path.basename(out), kind: 'record', state: 'progressing', received: 0, total: 0, path: out, error: '', started: Date.now(), format, audioOnly: false, external: true };
+  rec.kill = () => { if (recWin && !recWin.isDestroyed()) recWin.webContents.send('recw:stop'); else finishRecording(rec.id, true); };
+  rec.cleanup = () => removeAll(out);
+  downloads.unshift(rec); recs.set(rec.id, { rec, fd, bytes: 0 });
+  pendingCapture = { mode, tabId: mode === 'tab-area' ? tabId : 0, displayId: mode === 'tab-area' ? 0 : (mode === 'screen-area' ? area.displayId : disp.id), at: Date.now() };
+  openRecorder(rec, { id: rec.id, crop: area ? area.rect : null, srcW: area ? area.srcW : 0, srcH: area ? area.srcH : 0 }, disp);
+  pushState(); return { id: rec.id, external: true };
+}
 handle('rec:end', (id, ok) => finishRecording(id, ok !== false));
-handle('rec:stop', id => { const r = recs.get(id); if (r) toUi('rec:stop', id); });
+handle('rec:stop', id => { const r = recs.get(id); if (r) { if (r.rec.external) r.rec.kill(); else toUi('rec:stop', id); } });
 handle('download:show', id => {
   const d = downloads.find(x => x.id === id);
   if (d && d.path && fs.existsSync(d.path)) { shell.showItemInFolder(d.path); return 'file'; }
@@ -2417,7 +2585,7 @@ function buildMenu() {
       { label: 'Forward', accelerator: 'Alt+Right', click: go(t => t.wc.navigationHistory.canGoForward() && t.wc.navigationHistory.goForward()) },
       { label: 'Next tab', accelerator: 'Ctrl+Tab', click: () => { const ids = [...tabs.keys()]; activate(ids[(ids.indexOf(activeId) + 1) % ids.length]); } },
       { label: 'Previous tab', accelerator: 'Ctrl+Shift+Tab', click: () => { const ids = [...tabs.keys()]; activate(ids[(ids.indexOf(activeId) - 1 + ids.length) % ids.length]); } },
-      { label: 'Bookmark this page', accelerator: ctrl + '+D', click: () => { ipcMain.emit('x'); const t = act(); if (t && t.url) { const i = store.data.bookmarks.findIndex(b => b.url === t.url); if (i >= 0) store.data.bookmarks.splice(i, 1); else store.data.bookmarks.push({ title: (t.title || t.url).slice(0, 80), url: t.url }); store.save(); pushState(); } } },
+      { label: 'Bookmark this page', accelerator: ctrl + '+D', click: () => { ipcMain.emit('x'); const t = act(); if (t && t.url) { const i = store.data.bookmarks.findIndex(b => b.url === t.url); if (i >= 0) store.data.bookmarks.splice(i, 1); else store.data.bookmarks.push({ title: (t.title || t.url).slice(0, 80), url: t.url, added: bmStamp() }); store.save(); pushState(); } } },
       { label: 'Open PDF file\u2026', accelerator: ctrl + '+O', click: () => openPdfFile() },
       { label: 'PDF tools: pages, Word, OCR\u2026', click: () => openPdfTools('pages', act()) },
       { label: 'Print\u2026', accelerator: ctrl + '+P', click: () => printPage(act()) },
@@ -2495,7 +2663,7 @@ app.whenReady().then(widevineGate).then(() => {
   if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (TEST) global.__silo = { bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });

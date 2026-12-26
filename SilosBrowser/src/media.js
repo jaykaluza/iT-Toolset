@@ -50,7 +50,8 @@ function buildYtDlpArgs(pageUrl, opts) {
   if (opts.audioOnly) args.push('-x', '--audio-format', opts.audioFormat || 'mp3');
   else {
     const vf = DL_FORMATS.includes(opts.videoFormat) && opts.videoFormat !== 'auto' ? opts.videoFormat : '';
-    args.push('-f', 'bv*+ba/b');
+    const mh = Math.round(Number(opts.maxHeight)) || 0;
+    args.push('-f', mh >= 100 && mh <= 8000 ? `bv*[height<=${mh}]+ba/b[height<=${mh}]/bv*+ba/b` : 'bv*+ba/b');
     /* mp4 and mov: prefer H.264 + AAC so the picture and sound fit the container without re-encoding. */
     if (vf === 'mp4' || vf === 'mov') args.push('-S', 'vcodec:h264,acodec:aac');
     if (vf) args.push('--merge-output-format', vf);

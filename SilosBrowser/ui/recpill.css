@@ -1,0 +1,6 @@
+html,body{margin:0;height:100%;overflow:hidden}
+body{display:flex;align-items:center;gap:10px;box-sizing:border-box;padding:0 8px 0 14px;background:#161617;color:#fff;font:13px system-ui,"Segoe UI",sans-serif;border-radius:999px;border:1px solid #333}
+#dot{width:10px;height:10px;border-radius:50%;background:#e5484d;animation:b 1.2s infinite}
+@keyframes b{50%{opacity:.25}}
+#t{flex:1;font-weight:600;font-variant-numeric:tabular-nums}
+#stop{border:0;border-radius:999px;padding:7px 14px;background:#8c1515;color:#fff;font:inherit;cursor:pointer}

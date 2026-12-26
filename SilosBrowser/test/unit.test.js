@@ -500,3 +500,11 @@ test('built-in stream saver: playlists, AES-128, DRM and live streams', async ()
     assert.throws(() => H.parse('#EXTM3U\n#EXTINF:2,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n', 'http://x.test/p.m3u8'), /non-web/);
   } finally { srv.close(); }
 });
+
+test('yt-dlp quality cap picks the chosen height with a fallback', () => {
+  const media = require('../src/media');
+  const a = media.buildYtDlpArgs('https://example.com/v', { outDir: 'x', maxHeight: 720 });
+  assert.ok(a.includes('bv*[height<=720]+ba/b[height<=720]/bv*+ba/b'));
+  assert.ok(media.buildYtDlpArgs('https://example.com/v', { outDir: 'x' }).includes('bv*+ba/b'));
+  assert.ok(media.buildYtDlpArgs('https://example.com/v', { outDir: 'x', maxHeight: 'x; rm' }).includes('bv*+ba/b'));
+});
