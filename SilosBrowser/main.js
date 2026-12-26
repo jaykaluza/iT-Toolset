@@ -48,7 +48,9 @@ const PENTEST_BUILD = (() => { try { return require('./package.json').siloPentes
 if (app.isPackaged && badFlag && !PENTEST_BUILD) { startupLog('refused to start with ' + badFlag.split('=')[0]); process.exit(2); }
 if (process.argv.includes('--disable-gpu') || process.argv.includes('--safe-mode')) app.disableHardwareAcceleration();
 const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) {
+if (!gotLock && OPEN_URL) {   // a Silos shortcut was opened while Silos runs: the running copy opens the page, this one just leaves
+  app.exit(0);
+} else if (!gotLock) {
   app.whenReady().then(() => { dialog.showMessageBoxSync({ type: 'info', title: APP_NAME, message: 'Silos by nesiam.com is already running.', detail: 'Look for it in the taskbar or Task Manager. If no window is visible, end the "Silos by nesiam.com" process in Task Manager and open it again.' }); app.exit(0); });
 }
 
