@@ -30,7 +30,9 @@ app.setName(APP_NAME);
 const WINDOW_MODE = process.argv.includes('--silo-window');
 const WINDOW_URL = WINDOW_MODE ? (process.argv.slice(1).reverse().find(a => /^https?:\/\//i.test(a)) || '') : '';
 /* A shortcut made by dragging a tab out of Silos starts this exe with --silo-open=<address>. Only an http(s) address is accepted, and it is opened in a new tab here, never in another browser. */
-const shortcutUrl = argv => { const a = (argv || []).slice(1).find(x => /^--silo-open=/i.test(x)); if (!a) return ''; const v = a.slice(12); try { const u = new URL(v); return /^https?:$/.test(u.protocol) && !u.username && !u.password && u.hostname && v.length <= 2000 ? u.href : ''; } catch (e) { return ''; } };
+/* Opening shortcuts is rate-limited (a script launching the exe in a loop cannot flood the window with tabs). */
+const shortcutTimes = []; const shortcutAllowed = () => { const now = Date.now(); while (shortcutTimes.length && now - shortcutTimes[0] > 10000) shortcutTimes.shift(); if (shortcutTimes.length >= 5 || tabs.size >= 60) return false; shortcutTimes.push(now); return true; };
+const shortcutUrl = argv => { const a = (argv || []).slice(1).find(x => /^--silo-open=/i.test(x)); if (!a) return ''; const v = a.slice(12); try { const u = new URL(v); return /^https?:$/.test(u.protocol) && !u.username && !u.password && u.hostname && v.length <= 2000 && !/[\s"\\\x00-\x1f\x7f]/.test(v) ? u.href : ''; } catch (e) { return ''; } };
 const OPEN_URL = WINDOW_MODE ? '' : shortcutUrl(process.argv);
 const WINDOW_DIR = WINDOW_MODE ? ((process.argv.find(a => a.startsWith('--user-data-dir=')) || '').slice(16)) : '';
 /* The folder name stays as before so existing settings, bookmarks and history are kept after the rename. */
@@ -174,7 +176,9 @@ function topHostOf(wcId, d) {
   if (!t) return policy.hostOf(d.url);
   return t.topHost || policy.hostOf(d.url);
 }
-function cleanUserAgent(ses) { ses.setUserAgent(ses.getUserAgent().replace(/\s?Electron\/\S+/, '').replace(/\s?silo-browser\/\S+/i, '')); }
+/* Electron adds "<app name>/<version>" after Safari/537.36. Whatever the app is called (it was renamed once), drop it so the User-Agent is the common Chrome one and does not single out Silos users. */
+const cleanUA = ua => String(ua).replace(/\s?Electron\/\S+/g, '').replace(/\s?silo\S*\/\S+/ig, '').replace(/(Safari\/[\d.]+)(\s+[^\s\/]+\/[\d.]+)+\s*$/, '$1');
+function cleanUserAgent(ses) { ses.setUserAgent(cleanUA(ses.getUserAgent())); }
 
 const pendingUpload = new Map();
 /* ---- TLS certificates: who does the site's certificate say runs it? ---- */
@@ -1526,12 +1530,14 @@ function layout() {
 }
 
 /* ---------- downloads ---------- */
+/* A file that can run code is held (paused) while the question is on screen. The question never blocks the browser, and only one is shown at a time:
+   a page that fires several of these downloads gets the extra ones refused instead of a pile of dialogs. */
+let dangerAsk = false, dangerLast = 0;
 function onDownload(ses, e, item, wc) {
   const name = item.getFilename();
-  if (policy.dangerousFile(name)) {
-    const r = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Cancel', 'Download anyway'], defaultId: 0, cancelId: 0, title: 'File can run code', message: name + ' can run code on your computer.', detail: 'Only keep it if you trust the site and expected this file. Scan it with Silos by nesiam.com’s analyzer first if unsure.' });
-    if (r === 0) { e.preventDefault(); return; }
-  }
+  const danger = policy.dangerousFile(name);
+  if (danger && (dangerAsk || Date.now() - dangerLast < 3000 || !win || win.isDestroyed())) { e.preventDefault(); return; }
+  if (danger) { dangerAsk = true; dangerLast = Date.now(); }
   const dir = app.getPath('downloads');
   const ext = path.extname(name); const out = media.uniquePath(dir, path.basename(name, ext), ext, fs.existsSync);
   item.setSavePath(out);
@@ -1541,6 +1547,13 @@ function onDownload(ses, e, item, wc) {
     rec.state = st === 'interrupted' ? 'interrupted' : item.isPaused() ? 'paused' : 'progressing'; pushState(); });
   rec.kill = () => item.cancel();
   rec.cleanup = () => removeAll(out);
+  if (danger) {
+    const drop = () => { rec.cancelled = true; const i = downloads.indexOf(rec); if (i >= 0) downloads.splice(i, 1); try { item.cancel(); } catch (x) { /* already stopped */ } removeAll(out); pushState(); };
+    try { item.pause(); } catch (x) { drop(); dangerAsk = false; return; }
+    dialog.showMessageBox(win, { type: 'warning', buttons: ['Cancel', 'Download anyway'], defaultId: 0, cancelId: 0, title: 'File can run code', message: name + ' can run code on your computer.', detail: 'Only keep it if you trust the site and expected this file. Scan it with Silos by nesiam.com’s analyzer first if unsure.' })
+      .then(r => { dangerAsk = false; if (r.response === 0) drop(); else { try { item.resume(); } catch (x) { drop(); } } })
+      .catch(() => { dangerAsk = false; drop(); });
+  }
   const srcUrl = item.getURL(), refUrl = wc && !wc.isDestroyed() ? wc.getURL() : '';
   /* A download the browser gave up on ("Did not finish") gets one more try, fetched again with the page as referrer and this tab's cookies. */
   const again = () => {
@@ -1911,9 +1924,9 @@ handle('sha:verify', async () => {
    The file is always looked up by the download's id, never by a path sent from the page. */
 const dlFile = id => { const d = downloads.find(x => x.id === id); return d && d.state === 'completed' && d.path && fs.existsSync(d.path) ? d : null; };
 if (TEST) handle('test:fakedl', p => { const rec = { id: ++dlSeq, name: path.basename(String(p)), kind: 'file', state: 'completed', received: 1, total: 100, path: String(p), error: '' }; downloads.unshift(rec); pushState(); toUi('dl-done'); });   // tests only
-const openDownload = id => {
+const openDownload = async id => {
   const d = dlFile(id); if (!d) return { ok: false, msg: 'The file is not there any more.' };
-  if (policy.dangerousFile(path.basename(d.path)) && dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Cancel', 'Open anyway'], defaultId: 0, cancelId: 0, title: 'File can run code', message: path.basename(d.path) + ' can run code on your computer.', detail: 'Only open it if you trust where it came from. "Verify" compares it with the official file on GitHub for Silos downloads.' }) === 0) return { ok: false, msg: '' };
+  if (policy.dangerousFile(path.basename(d.path)) && (await dialog.showMessageBox(win, { type: 'warning', buttons: ['Cancel', 'Open anyway'], defaultId: 0, cancelId: 0, title: 'File can run code', message: path.basename(d.path) + ' can run code on your computer.', detail: 'Only open it if you trust where it came from. "Verify" compares it with the official file on GitHub for Silos downloads.' })).response === 0) return { ok: false, msg: '' };
   return shell.openPath(d.path).then(err => err ? { ok: false, msg: 'Could not open it: ' + err } : { ok: true, msg: '' });
 };
 handle('download:open', openDownload);
@@ -2139,12 +2152,13 @@ handle('bmpop:pop', (col, r, b) => {
 const SHORTCUT_DIR = () => path.join(app.getPath('temp'), 'silos-shortcuts');
 function makeShortcut(t) {
   if (!t || t.special || !/^https?:/i.test(t.url || '') || t.url.length > 1000) return '';
+  const url = shortcutUrl(['', '--silo-open=' + t.url]); if (!url) return '';   // same rules as when it is opened: web address only, no quotes, spaces or control characters
   const dir = SHORTCUT_DIR(); fs.mkdirSync(dir, { recursive: true });
   let host = ''; try { host = new URL(t.url).hostname; } catch (e) { /* none */ }
-  const file = path.join(dir, (media.safeName(String(t.title || '').trim()) || host || 'Silos page').slice(0, 80) + '.lnk');
+  const file = path.join(dir, (media.safeName(String(t.title || '').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, '').trim()) || host || 'Silos page').slice(0, 80) + '.lnk');
   const exe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
-  const args = (app.isPackaged ? '' : '"' + app.getAppPath() + '" ') + '"--silo-open=' + t.url + '"';
-  return shell.writeShortcutLink(file, 'create', { target: exe, args, icon: exe, iconIndex: 0, description: t.url.slice(0, 250) }) ? file : '';
+  const args = (app.isPackaged ? '' : '"' + app.getAppPath() + '" ') + '"--silo-open=' + url + '"';
+  return shell.writeShortcutLink(file, 'create', { target: exe, args, icon: exe, iconIndex: 0, description: url.slice(0, 250) }) ? file : '';
 }
 handle('tab:dragout', async tabId => {
   if (!win) return false; const t = (Number.isInteger(tabId) && tabId > 0 && tabs.get(tabId)) || act(); let file = '';
@@ -2794,7 +2808,7 @@ function createWindow() {
   if (WINDOW_MODE) { win.setTitle(APP_NAME + ' \u2013 separate window'); win.on('page-title-updated', ev => ev.preventDefault()); }
 }
 
-for (const sw of ['disable-background-networking', ...(DRM ? [] : ['disable-component-update']), 'disable-sync', 'disable-domain-reliability', 'no-pings', 'disable-client-side-phishing-detection', 'disable-default-apps', 'no-default-browser-check', 'no-first-run']) app.commandLine.appendSwitch(sw);
+for (const sw of ['disable-background-networking', ...(DRM ? [] : ['disable-component-update']), 'disable-sync', 'disable-domain-reliability', 'no-pings', 'disable-client-side-phishing-detection', 'disable-quic', 'disable-default-apps', 'no-default-browser-check', 'no-first-run']) app.commandLine.appendSwitch(sw);
 app.commandLine.appendSwitch('disable-features', 'OptimizationHints,MediaRouter,Translate,InterestFeedContentSuggestions,CalculateNativeWinOcclusion');
 /* DRM edition: let castLabs' component updater install the Widevine module before the first window (waits at most 90 s, so an offline start still opens). */
 const widevineGate = () => !DRM ? null : Promise.race([require('electron').components.whenReady(), new Promise(r => setTimeout(r, 90000))]).catch(e => startupLog('widevine component: ' + (e && e.message || e)));
@@ -2816,10 +2830,10 @@ app.whenReady().then(widevineGate).then(() => {
   if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (TEST) global.__silo = { cleanUA, makeShortcut, shortcutUrl, cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
-app.on('second-instance', (e, argv) => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); const u = shortcutUrl(argv); if (u) createTab({ url: u }); } });
+app.on('second-instance', (e, argv) => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); const u = shortcutUrl(argv); if (u && shortcutAllowed()) createTab({ url: u }); } });
 app.on('before-quit', () => { if (hist) hist.flush(); });
 app.on('window-all-closed', () => { app.quit(); });
 /* Containers keep their storage between runs; isolated tabs never do. */

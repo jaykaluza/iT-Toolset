@@ -2,7 +2,7 @@
 /* Microsoft 365 / Entra ID sign-in artefacts: recognise them, explain them, and spot attempts to send them somewhere else. Pure functions, no secrets stored. */
 const AUTH = ['login.microsoftonline.com', 'login.microsoft.com', 'login.live.com', 'login.windows.net', 'login.microsoftonline.us', 'login.partner.microsoftonline.cn'];
 const APP = ['cloud.microsoft', 'office.com', 'office365.com', 'microsoft365.com', 'sharepoint.com', 'microsoftonline.com', 'outlook.live.com', 'admin.microsoft.com', 'teams.microsoft.com', 'portal.azure.com', 'entra.microsoft.com', 'graph.microsoft.com', 'officeapps.live.com', 'cloud.microsoft', 'onedrive.com', 'onedrive.live.com', 'powerapps.com', 'powerbi.com', 'dynamics.com', 'management.azure.com', 'microsoftonline-p.com'];
-const SUPPORT = ['msauth.net', 'msftauth.net', 'msecnd.net', 'microsoft.com', 'live.com', 'office.net', 'sharepointonline.com', 'azureedge.net', 'msidentity.com', 'msn.com', 'skype.com', 'windows.com', 'bing.com'];
+const SUPPORT = ['msauth.net', 'msftauth.net', 'microsoft.com', 'live.com', 'office.net', 'sharepointonline.com', 'msidentity.com', 'msn.com', 'skype.com', 'windows.com', 'bing.com'];
 const on = (h, list) => list.some(d => h === d || h.endsWith('.' + d));
 const isAuthHost = h => on(String(h).toLowerCase(), AUTH);
 const isM365Host = h => { h = String(h).toLowerCase(); return on(h, AUTH) || on(h, APP); };
