@@ -471,3 +471,32 @@ test('email check: fake DocuSign message, hidden links, wrapped links, attachmen
   assert.equal(M.unwrap('https://nam.safelinks.protection.outlook.com/?url=https%3A%2F%2Fexample.org%2Fa&data=x').url, 'https://example.org/a');
   assert.throws(() => M.parseEml(Buffer.alloc(31e6)), /too large/);
 });
+
+test('built-in stream saver: playlists, AES-128, DRM and live streams', async () => {
+  const H = require('../src/hls'), http = require('http'), crypto = require('crypto'), fs = require('fs'), os = require('os'), path = require('path');
+  const key = crypto.randomBytes(16), plain = [crypto.randomBytes(5000), crypto.randomBytes(7000), crypto.randomBytes(300)];
+  const enc = plain.map((b, i) => { const iv = Buffer.alloc(16); iv.writeUInt32BE(i, 12); const c = crypto.createCipheriv('aes-128-cbc', key, iv); return Buffer.concat([c.update(b), c.final()]); });
+  const files = {
+    '/master.m3u8': '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=320x180\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=1280x720\nhigh.m3u8\n',
+    '/high.m3u8': '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="k.bin"\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:2,\ns0.ts\n#EXTINF:2,\ns1.ts\n#EXTINF:1,\ns2.ts\n#EXT-X-ENDLIST\n',
+    '/low.m3u8': '#EXTM3U\n#EXTINF:2,\nlow0.ts\n#EXT-X-ENDLIST\n',
+    '/drm.m3u8': '#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://x",KEYFORMAT="com.apple.streamingkeydelivery"\n#EXTINF:2,\na.ts\n#EXT-X-ENDLIST\n',
+    '/live.m3u8': '#EXTM3U\n#EXTINF:2,\na.ts\n',
+    '/k.bin': key, '/s0.ts': enc[0], '/s1.ts': enc[1], '/s2.ts': enc[2],
+  };
+  const srv = http.createServer((q, s) => { const f = files[q.url.split('?')[0]]; if (!f) { s.statusCode = 404; return s.end(); } s.end(f); });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r)); const base = 'http://127.0.0.1:' + srv.address().port;
+  const get = async u => { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); return Buffer.from(await r.arrayBuffer()); };
+  try {
+    const r = await H.resolve(get, base + '/master.m3u8', {}); assert.equal(r.pl.segments.length, 3); assert.ok(r.url.endsWith('/high.m3u8'));
+    const out = path.join(os.tmpdir(), 'hls-test-' + process.pid + '.ts'); const prog = [];
+    const res = await H.saveMedia(get, r.pl, out, { concurrency: 2, onProgress: p => prog.push(p) });
+    assert.deepEqual(fs.readFileSync(out), Buffer.concat(plain)); assert.equal(res.container, 'ts'); assert.equal(prog[prog.length - 1], 1); fs.rmSync(out, { force: true });
+    await assert.rejects(() => H.resolve(get, base + '/drm.m3u8', {}), e => e.code === 'drm' && /DRM/.test(e.message));
+    await assert.rejects(() => H.resolve(get, base + '/live.m3u8', {}), e => e.code === 'live');
+    await assert.rejects(() => H.resolve(get, base + '/k.bin', {}), e => e.code === 'not-hls');
+    const m = H.parse('#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:2,\n#EXT-X-BYTERANGE:100@0\nf.mp4\n#EXTINF:2,\n#EXT-X-BYTERANGE:50\nf.mp4\n#EXT-X-ENDLIST\n', 'http://x.test/a/p.m3u8');
+    assert.deepEqual(m.segments.map(s => s.range), [[0, 99], [100, 149]]); assert.equal(m.segments[0].map.url, 'http://x.test/a/init.mp4');
+    assert.throws(() => H.parse('#EXTM3U\n#EXTINF:2,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n', 'http://x.test/p.m3u8'), /non-web/);
+  } finally { srv.close(); }
+});

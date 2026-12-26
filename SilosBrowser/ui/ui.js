@@ -81,14 +81,15 @@ function render() {
     strip.append(h('div', { class: 'tab' + (shk ? ' shake' : ''), style: shk ? 'animation-delay:-' + (Date.now() - shaken) + 'ms' : false, 'data-tid': t.id, role: 'tab', 'aria-selected': String(t.id === S.activeId), title: t.title + ' · ' + t.containerLabel, onclick: () => call('tab:activate', t.id), onauxclick: e => { if (e.button === 1) call('tab:close', t.id); }, oncontextmenu: e => { e.preventDefault(); e.stopPropagation(); call('tab:menu', t.id); } },
       pend ? h('button', { class: 'chip alert', type: 'button', title: 'This tab tried to reach other tabs. Click for details.', text: '!', onclick: e => { e.stopPropagation(); showGuard(pend.gid, false); } }) : null,
       h('span', { class: 'lock ' + (t.secure === 'secure' ? 'secure' : t.secure === 'insecure' ? 'insecure' : ''), title: t.secure === 'secure' ? 'Encrypted connection' : t.secure === 'insecure' ? 'Not encrypted' : 'Built-in page' }), t.m365 ? h('span', { class: 'chip m', title: 'Microsoft 365 session' + (t.tokenCount ? ': ' + t.tokenCount + ' token' + (t.tokenCount > 1 ? 's' : '') + ' protected' : ''), text: '365' }) : null, t.sens ? h('span', { class: 'chip s ' + t.sens, title: 'Label: ' + t.sens, text: t.sens === 'restricted' ? 'R' : t.sens === 'confidential' ? 'C' : t.sens === 'public' ? 'P' : 'I' }) : null, t.loading ? h('span', { class: 'spin' }) : null,
-      h('span', { class: 't', text: t.title }), h('button', { class: 'x', 'aria-label': 'Close tab', text: '×', onclick: e => { e.stopPropagation(); call('tab:close', t.id); } })));
+      h('span', { class: 't', text: t.title }), t.audible || t.muted ? h('button', { class: 'snd' + (t.muted ? ' off' : ''), type: 'button', title: t.muted ? 'Sound is off. Click to unmute' : 'Playing sound. Click to mute', 'aria-label': t.muted ? 'Unmute tab' : 'Mute tab', text: t.muted ? '\u{1F507}' : '\u{1F50A}', onclick: e => { e.stopPropagation(); call('tab:mute', t.id); } }) : null, h('button', { class: 'x', 'aria-label': 'Close tab', text: '×', onclick: e => { e.stopPropagation(); call('tab:close', t.id); } })));
   }
   const t = active(); if (!t) return;
   $('#back').disabled = !t.canBack; $('#fwd').disabled = !t.canForward;
   $('#reload').innerHTML = t.loading ? RELOAD_STOP : RELOAD_ICON; $('#reload').title = t.loading ? 'Stop' : 'Reload';
   if (document.activeElement !== $('#addr')) $('#addr').value = t.url;
-  $('#lock').className = 'lock ' + (t.secure === 'secure' ? 'secure' : t.secure === 'insecure' ? 'insecure' : '');
-  $('#lock').title = t.secure === 'secure' ? 'Encrypted connection' : t.secure === 'insecure' ? 'Not encrypted' : 'Built-in page';
+  const tls = t.tls || { level: 'none', title: 'Built-in page', text: '' };
+  $('#lock').className = 'lock tls-' + tls.level + (tls.icon ? ' ' + tls.icon : ''); $('#lock').title = tls.title + (tls.text ? '\n' + tls.text : '') + '\nClick for details about this site';
+  $('#lock').setAttribute('role', 'button'); $('#lock').setAttribute('tabindex', '0'); $('#lock').setAttribute('aria-label', 'Connection: ' + tls.title + '. ' + tls.text);
   const chip = $('#chip'); chip.textContent = t.containerLabel; chip.style.background = t.color;
   const starred = S.bookmarks.some(b => b.url === t.url); $('#star').firstElementChild.setAttribute('fill', starred ? 'currentColor' : 'none'); $('#star').classList.toggle('on', starred);
   const bl = t.blocked.requests + t.blocked.cookies; $('#shieldn').textContent = bl ? String(Math.min(bl, 99)) : '';
@@ -461,7 +462,7 @@ function drawM365(body, title) {
   body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear this list', onclick: () => call('m365:clear').then(loadTok) })));
 }
 
-let toolsInfo = null, lastFinished = null;
+let toolsInfo = null, lastFinished = null, grpIn = '', grpRen = '';
 const dlPct = d => d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0;
 const dlVerify = {};
 function dlItem(d) {
@@ -746,6 +747,24 @@ function drawPanel() {
     if (!S.downloads.length) body.append(h('div', { class: 'hint', text: 'Nothing downloaded in this session.' }));
     for (const d of S.downloads) body.append(dlItem(d));
     body.append(mixSection());
+  } else if (panel === 'groups') {
+    title.textContent = 'Saved tab groups';
+    const nOpen = S.tabs.filter(x => /^https?:/i.test(x.url || '')).length;
+    body.append(h('div', { class: 'sec' }, h('h3', { text: 'Save the open tabs' }),
+      h('div', { class: 'hint', text: 'Keeps the address, title and container of every web tab open now, so you can bring the whole set back later.' }),
+      h('div', { class: 'field' }, h('label', { for: 'grpname', text: 'Name (optional)' }), h('input', { id: 'grpname', class: 'f', type: 'text', maxlength: '60', value: grpIn, placeholder: 'For example: Research', oninput: e => { grpIn = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); $('#grpsave').click(); } } })),
+      h('div', { class: 'row' }, h('button', { class: 'btn pri', id: 'grpsave', disabled: !nOpen, text: nOpen ? 'Save ' + nOpen + ' open tab' + (nOpen === 1 ? '' : 's') + ' as a group' : 'No web tabs to save', onclick: () => call('groups:save', grpIn).then(r => { if (r && r.ok) { grpIn = ''; drawPanel(); } }) }))));
+    const gl = S.groups || [];
+    body.append(h('div', { class: 'sec' }, h('h3', { text: 'Saved groups (' + gl.length + ')' }),
+      gl.length ? gl.map(g => h('div', { class: 'item' }, h('b', { text: g.name }), h('div', { class: 'hint', text: g.count + ' tab' + (g.count === 1 ? '' : 's') + ' · saved ' + new Date(g.t).toLocaleString() }),
+        h('div', { class: 'u', text: g.tabs.map(x => x.title || x.url).slice(0, 5).join(' · ') + (g.count > 5 ? ' …' : '') }),
+        h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Open all', onclick: () => call('groups:open', g.id) }),
+          h('button', { class: 'btn', text: 'Replace with open tabs', disabled: !nOpen, title: 'Saves the tabs open now into this group', onclick: () => call('groups:update', g.id) }),
+          h('button', { class: 'btn', text: 'Rename', onclick: () => { grpRen = g.id; drawPanel(); } }),
+          h('button', { class: 'btn dng', text: 'Delete', onclick: () => call('groups:delete', g.id) })),
+        grpRen === g.id ? h('div', { class: 'field' }, h('input', { id: 'grpren', class: 'f', type: 'text', maxlength: '60', value: g.name, onkeydown: e => { if (e.key === 'Enter') { call('groups:rename', { id: g.id, name: e.target.value }).then(() => { grpRen = ''; drawPanel(); }); } else if (e.key === 'Escape') { grpRen = ''; drawPanel(); } } }), h('div', { class: 'hint', text: 'Press Enter to save the new name.' })) : null))
+        : h('div', { class: 'hint', text: 'Nothing saved yet.' })));
+    if (grpRen) setTimeout(() => { const i = $('#grpren'); if (i) { i.focus(); i.select(); } }, 0);
   } else if (panel === 'theme') {
     title.textContent = 'Theme'; const th = themeOf();
     body.append(
@@ -799,7 +818,7 @@ $('#star').onclick = () => call('bookmark:toggle');
 $('#brand').onclick = e => { e.preventDefault(); call('app:site'); };
 document.querySelectorAll('.mnu').forEach(b => { b.onclick = () => { const r = b.getBoundingClientRect(); call('menu:popup', b.dataset.m, r.left, r.bottom); }; });
 $('#zoombtn').onclick = () => { const r = $('#zoombtn').getBoundingClientRect(); call('zoom:pop', Math.round(r.left + r.width / 2), Math.round(r.bottom)); };
-$('#thmbtn').onclick = () => openPanel('theme'); $('#shield').onclick = () => openPanel('site'); $('#vpn').onclick = () => openPanel('vpn'); $('#mediabtn').onclick = () => openPanel('media'); $('#shotbtn').onclick = () => call('page:screenshot'); $('#pdfbtn').onclick = () => call('pdf:menu'); $('#privbtn').onclick = () => openPanel('privacy'); $('#histbtn').onclick = () => openPanel('history'); $('#inspbtn').onclick = () => openPanel('inspect'); $('#cirbtn').onclick = () => openPanel('circles'); $('#tokbtn').onclick = () => openPanel('m365'); $('#pinbtn').onclick = () => { const b = $('#pinbtn'); b.classList.remove('pinpop'); void b.offsetWidth; b.classList.add('pinpop'); call('pin:toggle').then(r => { if (r === false) toast('Open a website first, then pin it.'); else toast(r ? 'Pinned. It now shows on the new-tab page.' : 'Unpinned.'); }); }; $('#thrbtn').onclick = () => openPanel('threat'); $('#fsbtn').onclick = () => call('window:fullscreen'); const dlPop = auto => { const r = $('#dlbtn').getBoundingClientRect(); call('dlpop:pop', Math.round(r.right), Math.round(r.bottom), !!auto); };
+$('#thmbtn').onclick = () => openPanel('theme'); $('#shield').onclick = () => openPanel('site'); $('#lock').onclick = () => openPanel('site'); $('#lock').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPanel('site'); } }; $('#vpn').onclick = () => openPanel('vpn'); $('#mediabtn').onclick = () => openPanel('media'); $('#shotbtn').onclick = () => call('page:screenshot'); $('#pdfbtn').onclick = () => call('pdf:menu'); $('#privbtn').onclick = () => openPanel('privacy'); $('#histbtn').onclick = () => openPanel('history'); $('#inspbtn').onclick = () => openPanel('inspect'); $('#cirbtn').onclick = () => openPanel('circles'); $('#tokbtn').onclick = () => openPanel('m365'); $('#pinbtn').onclick = () => { const b = $('#pinbtn'); b.classList.remove('pinpop'); void b.offsetWidth; b.classList.add('pinpop'); call('pin:toggle').then(r => { if (r === false) toast('Open a website first, then pin it.'); else toast(r ? 'Pinned. It now shows on the new-tab page.' : 'Unpinned.'); }); }; $('#thrbtn').onclick = () => openPanel('threat'); $('#fsbtn').onclick = () => call('window:fullscreen'); const dlPop = auto => { const r = $('#dlbtn').getBoundingClientRect(); call('dlpop:pop', Math.round(r.right), Math.round(r.bottom), !!auto); };
 $('#dlbtn').onclick = () => dlPop(false);
 window.silo.on('dl-done', () => dlPop(true)); $('#setbtn').onclick = () => openPanel('settings');
 $('#pclose').onclick = closePanel;

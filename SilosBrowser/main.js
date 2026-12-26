@@ -13,7 +13,7 @@ require('electron').protocol.registerSchemesAsPrivileged([{ scheme: 'silo-empty'
 const siteinfo = require('./src/siteinfo'), circles = require('./src/circles'), certsLib = require('./src/certs'), m365 = require('./src/m365');
 const providers = require('./src/trusted');
 const consent = require('./src/consent');
-const phish = require('./src/phish'), qr = require('./src/qr'), imginfo = require('./src/imginfo'), emailc = require('./src/emailcheck'), mailc = require('./src/mailcheck'), { Feeds } = require('./src/feeds');
+const hls = require('./src/hls'), pagescan = require('./src/pagescan'); const phish = require('./src/phish'), qr = require('./src/qr'), imginfo = require('./src/imginfo'), emailc = require('./src/emailcheck'), mailc = require('./src/mailcheck'), { Feeds } = require('./src/feeds');
 let feeds = null; const scanResults = []; let resSeq = 0;
 const insp = new inspect.Inspector(300);
 const pendingBody = new Map();
@@ -775,8 +775,9 @@ function createTab(opts) {
   if (tab.proxied) applyProxyTo(ses, tab);
   wc.setWebRTCIPHandlingPolicy(proxyRule() ? 'disable_non_proxied_udp' : 'default_public_interface_only');
   wireTab(tab);
+  wc.on('audio-state-changed', () => pushState());
   win.contentView.addChildView(view);
-  activate(id);
+  if (opts.background && activeId && tabs.has(activeId)) { view.setVisible(false); pushState(); } else activate(id);   // opened behind the tab you are on
   openUrl(tab, opts.url || 'silo://newtab');
   return tab;
 }
@@ -823,6 +824,7 @@ function wireTab(tab) {
   wc.on('did-fail-load', (e, code, desc, url, isMain) => {
     if (!isMain || code === -3) return;
     const https = tab.upgradedFrom && policy.hostOf(tab.upgradedFrom) === policy.hostOf(url) ? tab.upgradedFrom : '';
+    tab.certErr = code <= -200 && code >= -299 ? String(desc || '').replace(/^ERR_/, '').replace(/_/g, ' ').toLowerCase() : '';   // -2xx are certificate problems
     tab.special = 'error'; tab.url = url; tab.topHost = ''; wc.loadURL(errorPage(url, code, desc, https)); pushState();
   });
   wc.on('render-process-gone', (e, d) => { tab.special = 'error'; wc.loadURL(errorPage(tab.url || 'this page', -2, 'The page crashed (' + d.reason + ')', '')); });
@@ -872,8 +874,13 @@ function wireTab(tab) {
   wc.on('context-menu', (e, p) => {
     tab.ctxSeen = Date.now(); if ((global.__ctxLog = (global.__ctxLog || 0) + 1) <= 12) startupLog('context-menu event: ' + (p.mediaType || 'none') + (p.frameURL ? ' frame ' + String(p.frameURL).slice(0, 80) : '') + (tab.isPdf ? ' [pdf tab]' : ''));
     const items = [];
-    if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Open link in new window (separate, nothing shared)', click: () => openNewWindow(p.linkURL) });
-    if (p.linkURL) items.push({ label: 'Open link in new silo tab', click: () => createTab({ url: p.linkURL, container: 'iso', proxied: tab.proxied }) }, { label: 'Open link in this container', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied }) }, { label: 'Copy link address', click: () => require('electron').clipboard.writeText(p.linkURL) }, { type: 'separator' });
+    if (p.linkURL) {
+      items.push({ label: 'Open link in new tab', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied, background: true }) },
+        { label: 'Open link in new tab and switch to it', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied }) });
+      if (/^https?:/i.test(p.linkURL)) items.push({ label: 'Open link in new window (separate, nothing shared)', click: () => openNewWindow(p.linkURL) });
+      if (tab.container !== 'iso') items.push({ label: 'Open link in a new isolated silo tab', click: () => createTab({ url: p.linkURL, container: 'iso', proxied: tab.proxied }) });
+      items.push({ label: 'Copy link address', click: () => require('electron').clipboard.writeText(p.linkURL) }, { type: 'separator' });
+    }
     if (tab.container !== 'iso') { const lab = labelOf(tab.container);
       if (p.selectionText) items.push({ label: 'Send selection to ' + tab.container + ' vault', click: () => { vault.put(tab.container, lab, p.selectionText, { from: tab.topHost }); toUi('toast', 'Stored encrypted in the ' + tab.container + ' vault. Only tabs in this container can paste it.'); } });
       const its = vault.list(tab.container); if (p.isEditable && its.length) items.push({ label: 'Paste from ' + tab.container + ' vault', submenu: its.slice(0, 8).map(i => ({ label: i.preview.slice(0, 40) || '(empty)', click: () => { const v = vault.get(tab.container, i.id); if (v != null) tab.wc.insertText(v); } })) }); }
@@ -1514,7 +1521,7 @@ function layout() {
 }
 
 /* ---------- downloads ---------- */
-function onDownload(ses, e, item) {
+function onDownload(ses, e, item, wc) {
   const name = item.getFilename();
   if (policy.dangerousFile(name)) {
     const r = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Cancel', 'Download anyway'], defaultId: 0, cancelId: 0, title: 'File can run code', message: name + ' can run code on your computer.', detail: 'Only keep it if you trust the site and expected this file. Scan it with Silos by nesiam.com’s analyzer first if unsure.' });
@@ -1525,10 +1532,24 @@ function onDownload(ses, e, item) {
   item.setSavePath(out);
   const rec = { id: ++dlSeq, name: path.basename(out), kind: 'file', state: 'progressing', received: 0, total: item.getTotalBytes(), path: out, error: '' };
   downloads.unshift(rec);
-  item.on('updated', (ev, st) => { rec.received = item.getReceivedBytes(); rec.total = item.getTotalBytes(); rec.state = st === 'interrupted' ? 'interrupted' : item.isPaused() ? 'paused' : 'progressing'; pushState(); });
+  item.on('updated', (ev, st) => { rec.received = item.getReceivedBytes(); rec.total = item.getTotalBytes(); if (st === 'interrupted' && !rec.cancelled && !rec.retried && /^https?:/i.test(item.getURL())) { rec.retried = true; rec.swap = true; rec.name = path.basename(out) + ' · trying again'; pushState(); try { item.cancel(); } catch (e) { /* done fires either way */ } return; }
+    rec.state = st === 'interrupted' ? 'interrupted' : item.isPaused() ? 'paused' : 'progressing'; pushState(); });
   rec.kill = () => item.cancel();
   rec.cleanup = () => removeAll(out);
-  item.once('done', (ev, st) => { if (!rec.cancelled) rec.state = st; rec.received = item.getReceivedBytes(); if (st !== 'completed') removeAll(out); rec.kill = null; pushState(); if (st === 'completed' && !rec.cancelled) toUi('dl-done'); });
+  const srcUrl = item.getURL(), refUrl = wc && !wc.isDestroyed() ? wc.getURL() : '';
+  /* A download the browser gave up on ("Did not finish") gets one more try, fetched again with the page as referrer and this tab's cookies. */
+  const again = () => {
+    const ac = new AbortController(); rec.kill = () => ac.abort(); rec.state = 'progressing'; rec.error = ''; rec.received = 0; rec.total = 100; rec.name = path.basename(out) + ' · trying again'; pushState();
+    fetchToFile(ses, media.safeHttpUrl(srcUrl), out, f => { rec.received = Math.round(f * 100); pushState(); }, ac.signal, refUrl, '')
+      .then(() => { if (rec.cancelled) { removeAll(out); return; } rec.state = 'completed'; rec.received = rec.total = 100; rec.name = path.basename(out); rec.kill = null; pushState(); toUi('dl-done'); })
+      .catch(err => { removeAll(out); if (rec.cancelled) return; rec.state = 'failed'; rec.error = String((err && err.message) || err).slice(0, 160); rec.name = path.basename(out); rec.kill = null; pushState(); });
+  };
+  item.once('done', (ev, st) => {
+    rec.received = item.getReceivedBytes();
+    if (rec.swap && !rec.cancelled) { rec.swap = false; removeAll(out); again(); return; }
+    if (st === 'interrupted' && !rec.cancelled && !rec.retried && /^https?:/i.test(srcUrl)) { rec.retried = true; removeAll(out); again(); return; }
+    if (!rec.cancelled) rec.state = st; if (st !== 'completed') removeAll(out); rec.kill = null; pushState(); if (st === 'completed' && !rec.cancelled) toUi('dl-done');
+  });
   pushState();
 }
 /* Stop a program AND everything it started (yt-dlp runs a helper process underneath itself, so a plain kill leaves the download going). */
@@ -1553,6 +1574,11 @@ function runTool(rec, cmd, args, onLine) {
   child.on('error', err => { if (rec.cancelled) return; rec.state = 'failed'; rec.error = err.code === 'ENOENT' ? cmd + ' was not found. Install it and set its path in Settings, Downloads.' : err.message; pushState(); });
   child.on('close', code => {
     if (rec.cancelled) { try { rec.cleanup && rec.cleanup(); } catch (e) { /* ignore */ } rec.kill = null; pushState(); return; }
+    if (code !== 0 && rec.failover) {   // the first way failed: try the other ways before giving up
+      const fo = rec.failover; rec.failover = null; rec.kill = null; rec.name = 'Trying another way…'; pushState();
+      fo(rec.lastErr || ('the tool stopped with code ' + code)).catch(err => { if (!rec.cancelled) { rec.state = 'failed'; rec.error = String(err.message || err).slice(0, 300); } }).finally(() => { if (rec.state === 'progressing') { rec.state = 'failed'; if (!rec.error) rec.error = 'Could not save it.'; } rec.kill = null; if (rec.cleanup && rec.state !== 'progressing') { try { rec.cleanup(); } catch (e) { /* ignore */ } } pushState(); });
+      return;
+    }
     try { if (rec.finish) rec.finish(code); } catch (e) { /* keep going */ }
     if (rec.state !== 'failed') { rec.state = code === 0 ? 'completed' : 'failed'; if (code !== 0 && !rec.error) rec.error = 'The tool stopped with code ' + code + '. DRM-protected or login-only media cannot be saved.'; rec.received = rec.total = 100; }
     if (rec.cleanup && rec.state === 'completed') { try { rec.cleanup(); } catch (e) { /* ignore */ } }
@@ -1570,16 +1596,16 @@ async function fetchToFile(ses, url, file, onFrac, signal, referer, spoofIp) {
     for await (const chunk of res.body) { got += chunk.length; if (got > 8e9) throw new Error('File too large'); if (!out.write(chunk)) await new Promise(r => out.once('drain', r)); if (onFrac && total) onFrac(got / total); }
   } finally { await new Promise(r => out.end(r)); }
 }
-function runWait(cmd, args, onLine, rec) {   // rec.kill is set so Cancel can stop it
+function runWait(cmd, args, onLine, rec, label) {   // rec.kill is set so Cancel can stop it
   return new Promise((resolve, reject) => {
     let child; try { child = spawn(cmd, args, { shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return reject(e); }
     let tail = ''; const feed = b => String(b).split(/\r?\n|\r/).forEach(l => { if (l) { tail = l; onLine && onLine(l); } });
     child.stdout.on('data', feed); child.stderr.on('data', feed); child.on('error', reject);
-    child.on('close', code => code === 0 ? resolve() : reject(new Error('ffmpeg stopped: ' + tail.slice(0, 200))));
+    child.on('close', code => code === 0 ? resolve() : reject(new Error((label || 'ffmpeg') + ' stopped: ' + tail.slice(0, 200))));
     if (rec) rec.ffchild = child;
   });
 }
-async function runTogether(rec, tab, req, ffPath, spoofIp) {
+async function runTogether(rec, tab, req, ffPath, spoofIp, chain) {
   const ac = new AbortController(); rec.kill = () => { ac.abort(); if (rec.ffchild) killTree(rec.ffchild); };
   const tmp = fs.mkdtempSync(path.join(app.getPath('temp'), 'silo-tog-'));
   try {
@@ -1603,8 +1629,105 @@ async function runTogether(rec, tab, req, ffPath, spoofIp) {
     }
     if (rec.cancelled) { removeAll(out); return; }
     rec.path = out; rec.name = path.basename(out) + note; rec.received = rec.total = 100; rec.state = 'completed';
-  } catch (err) { if (!rec.cancelled) { rec.state = 'failed'; rec.error = String(err.message || err); } }
+  } catch (err) { if (chain && !rec.cancelled) { removeAll(tmp); throw err; } if (!rec.cancelled) { rec.state = 'failed'; rec.error = String(err.message || err); } }
   finally { removeAll(tmp); if (rec.cancelled && rec.path) removeAll(rec.path); rec.kill = null; pushState(); }
+}
+/* When the first way of saving a video fails, try the others instead of stopping at "Did not finish":
+   1. the newest yt-dlp (an old one is the usual reason a site stops working), once a day at most;
+   2. the video the page itself loads: a stream through ffmpeg, a picture file plus a sound file, or one plain file,
+      sent with the page as referrer and this tab's own cookies (what the page itself would send). */
+const cookieHeader = async (ses, url) => { try { return (await ses.cookies.get({ url })).map(c => c.name + '=' + c.value).join('; ').slice(0, 4000); } catch (e) { return ''; } };
+/* Silos' own stream saver (src/hls.js) and a page scan for video addresses. Both go through the tab's own session, so cookies, referrer and proxy are the page's. */
+const sesGetter = (ses, ref, spoofIp) => async (url, o) => {
+  o = o || {}; const headers = {}; if (ref) headers.Referer = ref; if (spoofIp) { headers['X-Forwarded-For'] = spoofIp; headers['X-Real-IP'] = spoofIp; }
+  if (o.range) headers.Range = 'bytes=' + o.range[0] + '-' + o.range[1];
+  const res = await ses.fetch(media.safeHttpUrl(url), { signal: o.signal, credentials: 'include', headers });
+  if (!res.ok) throw new Error('The site refused (HTTP ' + res.status + ').');
+  if (o.range && res.status !== 206) throw new Error('The site ignored a partial-file request.');
+  const chunks = []; let n = 0; for await (const c of res.body) { n += c.length; if (n > (o.max || 1e8)) throw new Error('A piece was too large.'); chunks.push(c); }
+  return Buffer.concat(chunks);
+};
+async function scanPageMedia(tab) {
+  try { return pagescan.classify(await withTimeout(tab.wc.executeJavaScriptInIsolatedWorld(997, [{ code: pagescan.CODE }]), 6000), media.safeHttpUrl); } catch (e) { return []; }
+}
+/* Saves one HLS stream with the built-in downloader; joins picture and sound and converts to MP4 when ffmpeg is there. Returns the finished file. */
+async function builtinStream(rec, tab, url, ctx, ac, ref) {
+  const get = sesGetter(tab.ses, ref, ctx.spoofIp), tmp = fs.mkdtempSync(path.join(app.getPath('temp'), 'silo-hls-'));
+  try {
+    const r = await hls.resolve(get, url, { signal: ac.signal, audioOnly: ctx.audioOnly });
+    const vf = path.join(tmp, 'v.bin'), af = path.join(tmp, 'a.bin'); const span = r.audioUrl && ctx.ffOk ? 40 : 80;
+    rec.name = 'Saving the stream with the built-in downloader…'; pushState();
+    const v = await hls.saveMedia(get, r.pl, vf, { signal: ac.signal, onProgress: p => { rec.received = 10 + Math.round(p * span); pushState(); } });
+    let hasA = false;
+    if (r.audioUrl && ctx.ffOk) { const ar = await hls.resolve(get, r.audioUrl, { signal: ac.signal }); await hls.saveMedia(get, ar.pl, af, { signal: ac.signal, onProgress: p => { rec.received = 50 + Math.round(p * 40); pushState(); } }); hasA = true; }
+    const base = media.safeName(tab.title && tab.title !== 'New tab' ? tab.title : policy.hostOf(tab.url)).slice(0, 60), dir = app.getPath('downloads');
+    if (ctx.ffOk) {
+      const out = media.uniquePath(dir, base, ctx.audioOnly ? '.m4a' : '.mp4', fs.existsSync);
+      const inFile = path.join(tmp, 'v.' + v.container), aFile = path.join(tmp, 'a.' + (hasA ? 'ts' : 'bin')); fs.renameSync(vf, inFile); if (hasA) fs.renameSync(af, aFile);
+      rec.name = 'Finishing the file…'; rec.received = 93; pushState();
+      try {
+        await runWait(ctx.ffPath, ['-hide_banner', '-nostdin', '-y', '-i', inFile, ...(hasA ? ['-i', aFile, '-map', '0:v:0?', '-map', '1:a:0'] : []), ...(ctx.audioOnly ? ['-vn'] : []), '-c', 'copy', out], null, rec, 'ffmpeg');
+        if (fs.statSync(out).size > 20000) return { path: out, note: '' };
+      } catch (e) { removeAll(out); if (ac.signal.aborted) throw e; }
+      const raw = media.uniquePath(dir, base, '.' + v.container, fs.existsSync); fs.copyFileSync(inFile, raw); return { path: raw, note: ' (could not convert to MP4; saved as ' + v.container.toUpperCase() + ')' };
+    }
+    const raw = media.uniquePath(dir, base, '.' + v.container, fs.existsSync); fs.copyFileSync(vf, raw);
+    return { path: raw, note: (r.audioUrl && !ctx.audioOnly ? ' (picture only: press “Install video tools” to get the sound joined)' : '') };
+  } finally { removeAll(tmp); }
+}
+async function mediaFailover(rec, tabId, ctx, firstError) {
+  const tried = []; const why = (what, err) => tried.push(what + ': ' + String((err && err.message) || err).replace(/^(ffmpeg|yt-dlp) stopped: /, '').replace(/\s+/g, ' ').slice(0, 80));
+  const gone = () => rec.cancelled; const ac = new AbortController(); rec.kill = () => { ac.abort(); if (rec.ffchild) killTree(rec.ffchild); };
+  const ok = (p, note) => { rec.path = p; rec.name = path.basename(p) + (note || ''); rec.received = rec.total = 100; rec.state = 'completed'; rec.error = ''; pushState(); };
+  const exists = p => { try { return fs.statSync(p).size > 20000; } catch (e) { return false; } };
+  why('first try', firstError || 'failed');
+  if (ctx.ytManaged && !ctx.seed && !ctx.onProxy && Date.now() - (store.data.ytUpdated || 0) > 864e5) {
+    rec.name = 'Updating the download tool…'; rec.received = 5; pushState(); let upd = false;
+    try { await tools.installYtdlp(ctx.toolDir); store.data.ytUpdated = Date.now(); store.save(); upd = true; } catch (e) { why('tool update', e); }
+    if (upd && !gone()) { rec.name = 'Trying again with the newest tool…'; pushState(); try { await rec.ytRun(); if (gone()) return; return ok(rec.path); } catch (e) { why('newest tool', e); } }
+  }
+  const tab = tabs.get(tabId); if (!tab || tab.wc.isDestroyed() || gone()) throw new Error(tried.join(' · '));
+  rec.name = 'Looking for the video on the page…'; pushState();
+  let found = ctx.seed ? ctx.seed.slice() : [...tab.media.values()]; if (!ctx.seed) { const have = new Set(found.map(m => m.url)); for (const m of await scanPageMedia(tab)) if (!have.has(m.url)) found.push(m); }
+  if (gone()) return;
+  const ref = /^https?:/i.test(tab.url) ? tab.url : '', origin = ref ? new URL(ref).origin : '';
+  const base = media.safeName(tab.title && tab.title !== 'New tab' ? tab.title : policy.hostOf(tab.url)).slice(0, 60), dir = app.getPath('downloads'), ua = ctx.ua;
+  const bump = p => { rec.received = 10 + Math.round(p * 85); pushState(); };
+  const streams = found.filter(m => m.kind === 'hls' || m.kind === 'dash').sort((x, y) => (x.scanned ? 1 : 0) - (y.scanned ? 1 : 0)).slice(0, 3);
+  for (const m of streams) {
+    if (gone()) return;
+    if (m.kind === 'hls') {   // 1. the built-in downloader: no other program needed, and it goes through the tab's own connection (so also through your proxy)
+      rec.received = 10; pushState();
+      try { const r = await builtinStream(rec, tab, m.url, ctx, ac, ref); if (gone()) { removeAll(r.path); return; } return ok(r.path, r.note); }
+      catch (e) { if (gone()) return; why('built-in stream saver', e); if (e && e.code === 'drm') throw new Error('Could not save it. This video is protected by DRM, which Silos does not get around. You can try "Record this tab".'); }
+    }
+    if (ctx.onProxy) { why('stream', 'ffmpeg skipped, it cannot go through your proxy'); continue; }
+    if (!ctx.ffOk) { why('stream', 'ffmpeg is not installed'); continue; }
+    const out = media.uniquePath(dir, base, ctx.audioOnly ? '.m4a' : '.mp4', fs.existsSync); rec.name = 'Trying the stream the page loads…'; rec.received = 10; pushState();
+    try {
+      const cookie = await cookieHeader(tab.ses, m.url);
+      await runWait(ctx.ffPath, media.buildFfmpegArgs(m.url, out, { audioOnly: ctx.audioOnly, userAgent: ua, spoofIp: ctx.spoofIp, referer: ref, origin, cookie }), l => { if (/time=/.test(l)) { rec.name = 'Saving the stream · ' + (l.match(/time=(\S+)/) || [])[1]; pushState(); } }, rec, 'ffmpeg');
+      if (gone()) { removeAll(out); return; } if (!exists(out)) throw new Error('the file came out empty'); return ok(out);
+    } catch (e) { removeAll(out); if (gone()) return; why('stream', e); }
+  }
+  const big = k => found.filter(m => m.kind === k).sort((x, y) => (y.size || 0) - (x.size || 0))[0];
+  const bv = big('video'), ba = big('audio');
+  if (!ctx.audioOnly && bv && ba && ctx.ffOk) {
+    rec.name = 'Trying the picture and sound files…'; rec.received = 10; pushState();
+    try { await runTogether(rec, tab, { videoUrl: bv.url, audioUrl: ba.url }, ctx.ffPath, ctx.spoofIp, true); if (gone()) return; if (rec.state === 'completed') return; } catch (e) { if (gone()) return; why('picture + sound', e); }
+  }
+  const one = ctx.audioOnly ? ba : bv;
+  if (one && !(bv && ba && !ctx.audioOnly && rec.state === 'completed')) {
+    let u = ''; try { u = media.safeHttpUrl(one.url); } catch (e) { why('file', 'not a web address'); }
+    if (u) {
+      const ex = path.extname(new URL(u).pathname).toLowerCase(), out = media.uniquePath(dir, base, /^\.[a-z0-9]{2,4}$/.test(ex) ? ex : (ctx.audioOnly ? '.m4a' : '.mp4'), fs.existsSync);
+      rec.name = 'Trying the file the page loads…'; rec.received = 10; pushState();
+      try { await fetchToFile(tab.ses, u, out, bump, ac.signal, ref, ctx.spoofIp); if (gone()) { removeAll(out); return; } if (!exists(out)) throw new Error('the file came out empty'); return ok(out); }
+      catch (e) { removeAll(out); if (gone()) return; why('file', e); }
+    }
+  }
+  if (!streams.length && !bv && !ba) why('page', 'no video file was seen on the page yet (press play, then try again)');
+  throw new Error('Could not save it. ' + tried.join(' · ') + '. You can also use "Record this tab".');
 }
 function startMedia(tabId, req) {
   const tab = tabs.get(tabId); const dir = app.getPath('downloads');
@@ -1629,6 +1752,7 @@ function startMedia(tabId, req) {
   try {
     if (req.mode === 'stream') {
       const out = media.uniquePath(dir, 'stream-' + Date.now(), audioOnly ? '.m4a' : '.mp4', fs.existsSync); rec.name = path.basename(out); rec.path = out; rec.cleanup = () => removeAll(out);
+      rec.failover = err => mediaFailover(rec, tabId, { seed: [{ url: req.url, kind: /\.mpd(\?|$)/i.test(req.url) ? 'dash' : 'hls', size: 0, type: '' }], onProxy, audioOnly, ffOk: ff.ok, ffPath: ff.path, spoofIp, ua: dlUa }, err);
       runTool(rec, ff.path, media.buildFfmpegArgs(req.url, out, { audioOnly, userAgent: dlUa, spoofIp }), l => { if (/time=/.test(l)) { rec.name = path.basename(out) + ' · ' + (l.match(/time=(\S+)/) || [])[1]; pushState(); } });
     } else {
       rec.name = (audioOnly ? 'Audio from ' : 'Video from ') + policy.hostOf(req.url);
@@ -1643,7 +1767,12 @@ function startMedia(tabId, req) {
         }
         fs.rmSync(pathFile, { force: true });
       };
-      runTool(rec, yt.path, media.buildYtDlpArgs(req.url, { outDir: dir, audioOnly, videoFormat: S().dlVideoFormat, ffmpegDir: ffDir, pathFile, tempDir, proxy: onProxy ? rule : '', userAgent: dlUa, spoofIp }), l => { const p = media.parseProgress(l); if (p !== null) { rec.received = p; pushState(); } const m = l.match(/(?:Merging formats into|\[ExtractAudio\] Destination:|\[download\] Destination:)\s*"?(.+?)"?$/); if (m) { rec.path = m[1]; rec.name = path.basename(m[1]); } });
+      const ytArgs = media.buildYtDlpArgs(req.url, { outDir: dir, audioOnly, videoFormat: S().dlVideoFormat, ffmpegDir: ffDir, pathFile, tempDir, proxy: onProxy ? rule : '', userAgent: dlUa, spoofIp });
+      const onYtLine = l => { const p = media.parseProgress(l); if (p !== null) { rec.received = p; pushState(); } const m = l.match(/(?:Merging formats into|\[ExtractAudio\] Destination:|\[download\] Destination:)\s*"?(.+?)"?$/); if (m) { rec.path = m[1]; rec.name = path.basename(m[1]); } };
+      const onYt = l => { const er = l.match(/^ERROR:\s*(?:\[[^\]]+\]\s*)?(.*)$/); if (er) rec.lastErr = er[1].slice(0, 160); onYtLine(l); };
+      rec.ytRun = () => runWait(yt.path, ytArgs, onYt, rec, 'yt-dlp').then(() => { if (rec.finish) rec.finish(0); if (!rec.path || !fs.existsSync(rec.path)) throw new Error('no file was written'); });
+      if (req.mode === 'page') rec.failover = err => mediaFailover(rec, tabId, { ytManaged: !!yt.path && path.dirname(yt.path) === toolDir, toolDir, onProxy, audioOnly, ffOk: ff.ok, ffPath: ff.path, spoofIp, ua: dlUa }, err);
+      runTool(rec, yt.path, ytArgs, onYt);
     }
   } catch (err) { rec.state = 'failed'; rec.error = err.message; }
   pushState();
@@ -1655,10 +1784,10 @@ let pushTimer = null;
 function stateForUi() {
   const active = tabs.get(activeId);
   return {
-    activeId, panelOpen, test: TEST, pins: store.data.pins || [], pinned: !!(active && (store.data.pins || []).some(p => p.url === active.url)), guardNew: Math.max(0, guardLog.filter(g => g.id > guardSeen).length), m365Alerts: m365log.filter(x => x.level !== 'info').length, m365Tabs: [...tabs.values()].filter(t => t.m365).length, threat: active && active.threat ? { verdict: active.threat.verdict, score: active.threat.score, trusted: !!active.threat.trusted } : null, inspecting: insp.on, inspectCount: insp.events.length, inspectWarn: insp.on ? insp.view({ onlyClicks: false }).warnings : 0, fullscreen: !!(win && !win.isDestroyed() && win.isFullScreen()),
+    activeId, panelOpen, test: TEST, groups: (store.data.tabGroups || []).map(g => ({ id: g.id, name: g.name, t: g.t, count: g.tabs.length, tabs: g.tabs.slice(0, 8).map(x => ({ title: x.title, url: x.url })) })), pins: store.data.pins || [], pinned: !!(active && (store.data.pins || []).some(p => p.url === active.url)), guardNew: Math.max(0, guardLog.filter(g => g.id > guardSeen).length), m365Alerts: m365log.filter(x => x.level !== 'info').length, m365Tabs: [...tabs.values()].filter(t => t.m365).length, threat: active && active.threat ? { verdict: active.threat.verdict, score: active.threat.score, trusted: !!active.threat.trusted } : null, inspecting: insp.on, inspectCount: insp.events.length, inspectWarn: insp.on ? insp.view({ onlyClicks: false }).warnings : 0, fullscreen: !!(win && !win.isDestroyed() && win.isFullScreen()),
     tabs: [...tabs.values()].map(t => {
       const ci = containerInfo(t.container); const sens = t.container === 'iso' ? '' : labelOf(t.container); const proto = t.url.split(':')[0];
-      return { id: t.id, title: t.special === 'newtab' ? 'New tab' : (t.title || t.url || 'New tab'), url: t.special === 'newtab' ? '' : t.url, loading: t.loading, canBack: t.wc.navigationHistory.canGoBack(), canForward: t.wc.navigationHistory.canGoForward(), isPdf: !!t.isPdf, container: t.container, containerLabel: ci.label, color: ci.color, secure: t.special ? 'internal' : proto === 'https' ? 'secure' : proto === 'http' ? 'insecure' : 'internal', blocked: t.blocked, mediaCount: t.media.size, proxied: !!(proxyRule() && (S().proxy.scope === 'all' || t.proxied)), denied: [...t.denied], host: t.topHost, siteRule: store.data.siteRules[policy.registrable(t.topHost)] || 'default', sens, m365: !!t.m365 || t.container === M365C, tokenCount: tokens.filter(x => x.tabId === t.id).length };
+      return { id: t.id, title: t.special === 'newtab' ? 'New tab' : (t.title || t.url || 'New tab'), url: t.special === 'newtab' ? '' : t.url, tls: tabTls(t), loading: t.loading, audible: !t.wc.isDestroyed() && t.wc.isCurrentlyAudible(), muted: !t.wc.isDestroyed() && t.wc.audioMuted, canBack: t.wc.navigationHistory.canGoBack(), canForward: t.wc.navigationHistory.canGoForward(), isPdf: !!t.isPdf, container: t.container, containerLabel: ci.label, color: ci.color, secure: t.special ? 'internal' : proto === 'https' ? 'secure' : proto === 'http' ? 'insecure' : 'internal', blocked: t.blocked, mediaCount: t.media.size, proxied: !!(proxyRule() && (S().proxy.scope === 'all' || t.proxied)), denied: [...t.denied], host: t.topHost, siteRule: store.data.siteRules[policy.registrable(t.topHost)] || 'default', sens, m365: !!t.m365 || t.container === M365C, tokenCount: tokens.filter(x => x.tabId === t.id).length };
     }),
     version: app.getVersion(), update: updNotice, edition: DRM ? 'drm' : 'standard', drm: DRM ? widevineInfo() : null, drmSites: store.data.drmSites || [], drmAllowed: !!(active && drmAllowedFor(active.topHost)),
     media: active ? [...active.media.values()] : [],
@@ -1780,13 +1909,16 @@ handle('download:verify', async id => { const d = dlFile(id); if (!d) return { v
    A small popup window, like the zoom one (the page view is layered above the toolbar, so an HTML dropdown would be hidden behind it). */
 let dlWin = null, dlTimer = null, dlClosedAt = 0; const DLW = 260;
 const dlSenderOk = e => !!dlWin && !dlWin.isDestroyed() && e.sender === dlWin.webContents;
-const dlRows = () => downloads.filter(d => d.kind === 'file' || d.kind === 'media' || d.kind === 'record').slice(0, 6).map(d => ({ id: d.id, name: d.name, state: d.state, pct: d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0, exists: d.state === 'completed' && !!d.path && fs.existsSync(d.path) }));
-const dlClose = () => { clearTimeout(dlTimer); if (dlWin && !dlWin.isDestroyed()) dlWin.close(); };
+const dlRows = () => downloads.filter(d => d.kind === 'file' || d.kind === 'media' || d.kind === 'record').slice(0, 6).map(d => ({ id: d.id, name: d.name, state: d.state, error: String(d.error || '').slice(0, 300), pct: d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0, exists: d.state === 'completed' && !!d.path && fs.existsSync(d.path) }));
+let dlFade = null;
+function dlFadeOut(z) { let n = 0; clearInterval(dlFade); dlFade = setInterval(() => { if (z.isDestroyed()) { clearInterval(dlFade); return; } n++; try { z.setOpacity(Math.max(0, 1 - n / 28)); } catch (e) { /* not supported */ } if (n >= 28) { clearInterval(dlFade); z.close(); } }, 100); }   // about 2.8 seconds from solid to gone
+const dlKeep = () => { clearTimeout(dlTimer); clearInterval(dlFade); try { if (dlWin && !dlWin.isDestroyed()) dlWin.setOpacity(1); } catch (e) { /* ignore */ } };
+const dlClose = () => { clearTimeout(dlTimer); clearInterval(dlFade); if (dlWin && !dlWin.isDestroyed()) dlWin.close(); };
 ipcMain.handle('dlpop:list', e => dlSenderOk(e) ? dlRows() : []);
 ipcMain.handle('dlpop:open', (e, id) => dlSenderOk(e) && Number.isInteger(id) ? openDownload(id) : { ok: false, msg: '' });
 ipcMain.handle('dlpop:show', (e, id) => { if (!dlSenderOk(e) || !Number.isInteger(id)) return false; const d = downloads.find(x => x.id === id); if (d && d.path && fs.existsSync(d.path)) { shell.showItemInFolder(d.path); return true; } return false; });
 ipcMain.on('dlpop:all', e => { if (dlSenderOk(e)) { dlClose(); toUi('open-panel', 'downloads'); } });
-ipcMain.on('dlpop:keep', e => { if (dlSenderOk(e)) clearTimeout(dlTimer); });
+ipcMain.on('dlpop:keep', e => { if (dlSenderOk(e)) dlKeep(); });   // the mouse is on it: stop fading and stay
 ipcMain.on('dlpop:close', e => { if (dlSenderOk(e)) dlClose(); });
 ipcMain.on('dlpop:size', (e, h) => { if (!dlSenderOk(e)) return; h = Number(h); if (!isFinite(h)) return; const [w] = dlWin.getSize(); dlWin.setSize(w, Math.max(40, Math.min(420, Math.round(h)))); });
 handle('dlpop:pop', (r, b, auto) => {
@@ -1801,8 +1933,8 @@ handle('dlpop:pop', (r, b, auto) => {
   z.webContents.on('will-navigate', ev => ev.preventDefault()); z.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   z.once('ready-to-show', () => { if (z.isDestroyed()) return; if (TEST && process.env.MTL_SHOW !== '1') return; if (auto) z.showInactive(); else z.show(); });   // shown without taking focus when a download has just finished
   z.on('blur', () => { if (!TEST && !z.isDestroyed()) z.close(); });
-  z.on('closed', () => { clearTimeout(dlTimer); dlClosedAt = Date.now(); if (dlWin === z) dlWin = null; });
-  if (auto && !TEST) dlTimer = setTimeout(() => { if (!z.isDestroyed()) z.close(); }, 12000);
+  z.on('closed', () => { clearTimeout(dlTimer); clearInterval(dlFade); dlClosedAt = Date.now(); if (dlWin === z) dlWin = null; });
+  if (auto && (!TEST || process.env.SILO_DL_FADE)) dlTimer = setTimeout(() => dlFadeOut(z), Number(process.env.SILO_DL_FADE) || 7000);   // a popup that opened by itself fades slowly away after 7 seconds
   z.loadFile(path.join(__dirname, 'ui', 'dlpop.html'));
 });
 /* Zoom slider: a small popup window (the page view is layered above the toolbar, so an HTML dropdown would be hidden behind it). */
@@ -2030,6 +2162,38 @@ function moveTabTo(id, container) {
   const t = tabs.get(id); if (!t || t.container === container) return;
   const url = t.special ? '' : t.url; createTab({ url: url || undefined, container, force: true, proxied: t.proxied }); closeTab(id);
 }
+/* What the address-bar icon says about the connection: level none (built-in page), ok, verified (the certificate names the company), warn, bad. */
+function tabTls(t) {
+  const proto = String(t.url || '').split(':')[0];
+  if (t.special === 'error' && t.certErr && proto === 'https') return { level: 'bad', title: 'Invalid certificate', text: 'The site\u2019s certificate is not valid (' + t.certErr + '). The page was not opened.' };
+  if (t.special || (proto !== 'http' && proto !== 'https')) return { level: 'none', title: 'Built-in page', text: 'This is a page of the browser itself.' };
+  const thr = t.threat && t.threat.verdict;
+  if (proto === 'http') return { level: 'bad', icon: 'open', title: 'Not encrypted', text: 'This page is not encrypted. Anyone on the network can read or change what you send and receive.' + (thr === 'danger' ? ' It was also flagged as unsafe.' : '') };
+  const c = certFor(t.topHost);
+  if (c && c.status === 'invalid') return { level: 'bad', title: 'Invalid certificate', text: c.lines.join(' ') };
+  if (c && c.status === 'mismatch') return { level: 'bad', title: 'Certificate names a different company', text: c.lines.join(' ') };
+  if (c && c.reasons.some(r => r.level === 'high')) return { level: 'bad', title: 'Certificate problem', text: c.reasons.filter(r => r.level === 'high').map(r => r.text).join(' ') };
+  if (thr === 'danger') return { level: 'bad', title: 'Unsafe page', text: 'The connection is encrypted, but this page was flagged as unsafe. Do not enter passwords or payment details.' };
+  if (thr === 'suspicious' || (c && c.reasons.some(r => r.level === 'warn'))) return { level: 'warn', title: 'Be careful', text: 'The connection is encrypted and the certificate is valid, but this page looks suspicious.' + (c && c.reasons.length ? ' ' + c.reasons.map(r => r.text).join(' ') : '') };
+  if (!c) return { level: 'ok', title: 'Encrypted connection', text: 'The connection is encrypted and the certificate is valid.' };
+  const note = c.reasons.filter(r => r.level === 'info').map(r => r.text).join(' ');
+  return { level: c.status === 'verified' ? 'verified' : 'ok', title: c.status === 'verified' ? c.title : 'Valid certificate', text: (c.status === 'verified' ? c.title + '. ' : 'The certificate is valid and the connection is encrypted. ') + (c.org && c.status !== 'verified' ? 'Issued to ' + c.org + '. ' : '') + (c.issuer ? 'Issued by ' + c.issuer + '. ' : '') + (c.validTo ? 'Valid until ' + new Date(c.validTo).toLocaleDateString() + '. ' : '') + note };
+}
+/* Saved tab groups: the web address, title and container of every open web tab, kept so the whole set can be reopened later. */
+const GROUP_MAX_TABS = 80, GROUP_MAX = 60;
+function openWebTabs() { return [...tabs.values()].filter(t => /^https?:/i.test(t.url || '') && !t.special).slice(0, GROUP_MAX_TABS).map(t => ({ url: t.url.slice(0, 2000), title: String(t.title || '').slice(0, 200), container: t.container })); }
+function groupName(n) { n = String(n || '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 60); return n || ('Tabs of ' + new Date().toLocaleString()); }
+const groupList = () => store.data.tabGroups = store.data.tabGroups || [];
+handle('groups:save', name => { const ts = openWebTabs(); if (!ts.length) { toUi('toast', 'There are no web tabs open to save.'); return { ok: false }; } const l = groupList(); if (l.length >= GROUP_MAX) { toUi('toast', 'You have ' + GROUP_MAX + ' saved groups. Delete one first.'); return { ok: false }; } l.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: groupName(name), t: Date.now(), tabs: ts }); store.save(); pushState(); toUi('toast', 'Saved ' + ts.length + ' tab' + (ts.length === 1 ? '' : 's') + ' as "' + l[0].name + '".'); return { ok: true }; });
+handle('groups:update', id => { const g = groupList().find(x => x.id === String(id)); const ts = openWebTabs(); if (!g || !ts.length) return { ok: false }; g.tabs = ts; g.t = Date.now(); store.save(); pushState(); toUi('toast', 'Updated "' + g.name + '" with ' + ts.length + ' tab' + (ts.length === 1 ? '' : 's') + '.'); return { ok: true }; });
+handle('groups:delete', id => { const l = groupList(); const i = l.findIndex(x => x.id === String(id)); if (i < 0) return false; l.splice(i, 1); store.save(); pushState(); return true; });
+handle('groups:rename', p => { const g = p && groupList().find(x => x.id === String(p.id)); if (!g) return false; g.name = groupName(p.name); store.save(); pushState(); return true; });
+handle('groups:open', id => {
+  const g = groupList().find(x => x.id === String(id)); if (!g) return { ok: false }; let n = 0, first = 0;
+  for (const x of g.tabs) { if (!/^https?:/i.test(x.url)) continue; const c = x.container === 'iso' || store.data.containers.some(k => k.name === x.container) ? x.container : 'iso'; createTab({ url: x.url, container: c, background: n > 0 }); if (!n) first = activeId; n++; }
+  if (n) toUi('toast', 'Opened ' + n + ' tab' + (n === 1 ? '' : 's') + ' from "' + g.name + '".'); return { ok: n > 0, n };
+});
+function setMuted(id, on) { const t = tabs.get(id); if (!t || t.wc.isDestroyed()) return false; t.wc.setAudioMuted(!!on); pushState(); return !!on; }
 function tabMenuTemplate(id) {
   const t = tabs.get(id); if (!t) return [];
   const mk = (label, c) => ({ label, type: 'radio', checked: t.container === c, click: () => moveTabTo(id, c) });
@@ -2037,6 +2201,7 @@ function tabMenuTemplate(id) {
     { label: 'Move to container', submenu: [mk('Isolated (own sealed silo)', 'iso'), { type: 'separator' }, ...store.data.containers.map(c => mk(c.name, c.name))] },
     { type: 'separator' },
     { label: 'Reload', click: () => t.wc.reload() },
+    { label: t.wc.audioMuted ? 'Unmute tab' : 'Mute tab', click: () => setMuted(id, !t.wc.audioMuted) },
     { label: 'Close tab', click: () => closeTab(id) },
     { label: 'Close other tabs', enabled: tabs.size > 1, click: () => { for (const x of [...tabs.keys()]) if (x !== id) closeTab(x); } }
   ];
@@ -2051,6 +2216,7 @@ function newTabMenuTemplate() {
   ];
 }
 handle('tab:newmenu', () => { Menu.buildFromTemplate(newTabMenuTemplate()).popup({ window: win }); });
+handle('tab:mute', id => { const t = tabs.get(id); return t ? setMuted(id, !t.wc.audioMuted) : false; });
 handle('tab:menu', id => { const tpl = tabMenuTemplate(id); if (tpl.length) Menu.buildFromTemplate(tpl).popup({ window: win }); });
 handle('tab:join', (id, container) => { const t = tabs.get(id); if (!t) return false; if (container !== 'iso' && !store.data.containers.some(c => c.name === container)) return false; if (t.container === container) return true; const url = t.special ? '' : t.url; createTab({ url: url || undefined, container, force: true, proxied: t.proxied }); closeTab(id); return true; });
 const vaultCtx = () => { const t = tabs.get(activeId); if (!t || t.container === 'iso') return null; return { t, c: t.container, label: labelOf(t.container) }; };
@@ -2242,6 +2408,8 @@ function buildMenu() {
     { label: 'Tab', submenu: [
       { label: 'New isolated tab', accelerator: ctrl + '+T', click: () => createTab({}) },
       { label: 'New window (separate, nothing shared)', accelerator: ctrl + '+N', click: () => openNewWindow('') },
+      { label: 'Save open tabs as a group\u2026', accelerator: ctrl + '+Shift+G', click: () => toUi('open-panel', 'groups') },
+      { label: 'Saved tab groups\u2026', click: () => toUi('open-panel', 'groups') },
       { label: 'Close tab', accelerator: ctrl + '+W', click: () => closeTab(activeId) },
       { label: 'Focus address bar', accelerator: ctrl + '+L', click: () => toUi('focus-address') },
       { label: 'Reload', accelerator: ctrl + '+R', click: go(t => t.wc.reload()) },
@@ -2327,7 +2495,7 @@ app.whenReady().then(widevineGate).then(() => {
   if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (TEST) global.__silo = { startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });

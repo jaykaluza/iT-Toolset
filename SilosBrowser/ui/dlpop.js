@@ -15,7 +15,8 @@ function rowFor(d) {
     r.append(nm, f);
   } else {
     r.classList.add('busy');
-    nm.append(mk('span', 'sub', d.state === 'progressing' ? 'Downloading' + (d.pct ? ' ' + d.pct + '%' : '\u2026') : d.state === 'completed' ? 'The file is not there any more' : d.state === 'paused' ? 'Paused' : 'Did not finish'));
+    const why = d.error ? d.error.replace(/^Could not save it\.\s*/, '') : ''; nm.title = d.name + (why ? '\n' + why : '');
+    nm.append(mk('span', 'sub', d.state === 'progressing' ? 'Downloading' + (d.pct ? ' ' + d.pct + '%' : '\u2026') : d.state === 'completed' ? 'The file is not there any more' : d.state === 'paused' ? 'Paused' : 'Did not finish' + (why ? ': ' + why : '')));
     r.append(nm);
   }
   return r;

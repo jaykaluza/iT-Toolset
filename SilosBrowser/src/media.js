@@ -24,7 +24,14 @@ function buildFfmpegArgs(url, outFile, opts) {
   const u = safeHttpUrl(url);
   const pre = [];
   if (opts.userAgent) pre.push('-user_agent', String(opts.userAgent));
-  if (opts.spoofIp) pre.push('-headers', 'X-Forwarded-For: ' + opts.spoofIp + '\r\nX-Real-IP: ' + opts.spoofIp + '\r\n');
+  const hv = v => String(v).replace(/[\r\n]+/g, ' ').slice(0, 4000);
+  let hdr = '';
+  if (opts.spoofIp) hdr += 'X-Forwarded-For: ' + opts.spoofIp + '\r\nX-Real-IP: ' + opts.spoofIp + '\r\n';
+  if (opts.referer) hdr += 'Referer: ' + hv(opts.referer) + '\r\n';
+  if (opts.origin) hdr += 'Origin: ' + hv(opts.origin) + '\r\n';
+  if (opts.cookie) hdr += 'Cookie: ' + hv(opts.cookie) + '\r\n';
+  if (hdr) pre.push('-headers', hdr);
+  pre.push('-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5');
   const args = ['-hide_banner', '-nostdin', '-y', ...pre, '-protocol_whitelist', 'http,https,tcp,tls,crypto', '-i', u];
   if (opts.audioOnly) args.push('-vn', '-c:a', 'copy'); else args.push('-c', 'copy');
   args.push(outFile);
@@ -51,6 +58,7 @@ function buildYtDlpArgs(pageUrl, opts) {
   if (opts.proxy) args.push('--proxy', String(opts.proxy));          // route through the VPN/proxy so the site sees it, not you
   if (opts.userAgent) args.push('--user-agent', String(opts.userAgent));
   if (opts.spoofIp) args.push('--add-header', 'X-Forwarded-For:' + opts.spoofIp, '--add-header', 'X-Real-IP:' + opts.spoofIp);
+  args.push('--retries', '10', '--fragment-retries', '10', '--socket-timeout', '30');
   args.push('--', u);
   return args;
 }
