@@ -2155,14 +2155,83 @@ async function helperScan(tab) {
   await Promise.all(items.filter(m => m.kind === 'hls').slice(0, 6).map(async m => {
     try {
       const pl = hls.parse((await withTimeout(get(m.url, { max: 2e6 }), 8000)).toString('utf8'), m.url);
-      if (pl.master) { const seenH = new Set(); m.variants = pl.variants.filter(v => v.height).sort((a, b) => b.height - a.height).filter(v => !seenH.has(v.height) && seenH.add(v.height)).map(v => ({ height: v.height, mbps: Math.round((v.bandwidth || 0) / 1e5) / 10 })); }
+      if (pl.master) { const seenH = new Set(); m.variants = pl.variants.filter(v => v.height).sort((a, b) => b.height - a.height).filter(v => !seenH.has(v.height) && seenH.add(v.height)).map(v => ({ height: v.height, mbps: Math.round((v.bandwidth || 0) / 1e5) / 10, bw: v.bandwidth || 0 })); }
+      if (pl.master && pl.variants.length) { try { const p2 = hls.parse((await withTimeout(get(pl.variants[0].url, { max: 2e6 }), 6000)).toString('utf8'), pl.variants[0].url); m.seconds = Math.round(p2.seconds || 0); m.live = !p2.endlist; } catch (e) { /* length unknown */ } }
       else { m.live = !pl.endlist; m.seconds = Math.round(pl.seconds || 0); }
     } catch (e) { m.note = 'could not read'; }
   }));
+  await Promise.all(items.filter(m => !m.size && (m.kind === 'video' || m.kind === 'audio')).slice(0, 12).map(async m => {   // the size of a file the page only mentions
+    try { const res = await withTimeout(tab.ses.fetch(m.url, { method: 'GET', headers: { Range: 'bytes=0-0' }, credentials: 'include' }), 4000); const cr = String(res.headers.get('content-range') || '').match(/\/(\d+)$/), n = cr ? +cr[1] : +res.headers.get('content-length') || 0; try { res.body && res.body.cancel(); } catch (e) { /* ignore */ } if (res.ok && n) m.size = n; } catch (e) { if (TEST) console.log('HEADERR', e.message); }
+  }));
   return items.map(m => ({ url: m.url, kind: m.kind, size: m.size || 0, type: m.type || '', variants: m.variants || [], live: !!m.live, seconds: m.seconds || 0, note: m.note || '' }));
 }
+/* The small "pick a quality" window: every quality the page offers, highest first, with size, a Download button and a Cancel button while it runs. */
+let vhWin = null, vhClosedAt = 0, vhRows = [], vhStart = 0, vhSeen = 0;
+const vhOk = e => !!vhWin && !vhWin.isDestroyed() && e.sender === vhWin.webContents;
+async function vhBuild(tab, site) {
+  const rows = [], add = o => rows.push(Object.assign({ id: rows.length, h: 0, size: 0, est: false, audio: false, note: '' }, o));
+  const items = await helperScan(tab), nm = m => { try { return decodeURIComponent(new URL(m.url).pathname.split('/').filter(Boolean).pop() || new URL(m.url).hostname).slice(0, 70); } catch (e) { return m.url.slice(0, 70); } };
+  for (const m of items) {
+    if (m.live) continue;
+    if (m.kind === 'hls') {
+      if (m.variants && m.variants.length) for (const v of m.variants) add({ h: v.height, label: v.height + 'p', name: nm(m), size: m.seconds && v.bw ? Math.round(v.bw * m.seconds / 8) : 0, est: true, note: v.mbps ? v.mbps + ' Mbps' : '', act: { mode: 'hlsq', url: m.url, maxHeight: v.height } });
+      else add({ label: 'Stream', name: nm(m), act: { mode: 'hlsq', url: m.url } });
+    } else if (m.kind === 'dash') add({ label: 'Stream', name: nm(m), note: 'DASH', act: { mode: 'stream', url: m.url } });
+    else if (m.kind === 'video') add({ label: 'Video', name: nm(m), size: m.size, act: { mode: 'direct', url: m.url } });
+    else if (m.kind === 'audio') add({ label: 'Audio', name: nm(m), size: m.size, audio: true, act: { mode: 'direct', url: m.url } });
+  }
+  await Promise.all(rows.filter(r => r.label === 'Video').slice(0, 6).map(async r => { const p = await withTimeout(probeVideo(r.act.url), 12000).catch(() => null); if (p && p.h) { r.h = p.h; r.label = p.h + 'p'; } }));
+  const firstHls = items.find(m => m.kind === 'hls' && !m.live); if (firstHls) add({ label: 'Audio only', name: nm(firstHls), audio: true, act: { mode: 'hlsq', url: firstHls.url, audioOnly: true } });
+  let error = '';
+  if (site) {
+    const f = await ytFormats();
+    if (f && f.ok) { for (const x of f.heights) add({ h: x.height, label: x.height + 'p', name: f.title || 'The site\u2019s own list', size: x.size, est: true, note: 'site list' + (x.fps > 30 ? ', ' + Math.round(x.fps) + ' fps' : ''), act: { mode: 'page', url: tab.url, maxHeight: x.height } });
+      add({ label: 'Audio only', name: f.title || 'The site\u2019s own list', audio: true, note: 'mp3', act: { mode: 'page', url: tab.url, audioOnly: true } }); if (!f.heights.length) error = 'The site gives one version only.'; }
+    else error = (f && f.error) || 'The site\u2019s own list did not answer.';
+  }
+  rows.sort((a, b) => (a.audio - b.audio) || (b.h - a.h) || (b.size - a.size)); rows.forEach((r, i) => { r.id = i; });
+  return { rows, error };
+}
+ipcMain.handle('vh:list', async (e, site) => {
+  if (!vhOk(e)) return null; const t = act(); if (!t || t.special || !/^https?:/i.test(t.url || '')) return { rows: [], error: 'Open a web page with a video first.' };
+  const r = await vhBuild(t, !!site); vhRows = r.rows; return { rows: r.rows.map(x => ({ id: x.id, h: x.h, label: x.label, name: x.name, size: x.size, est: x.est, audio: x.audio, note: x.note })), error: r.error };
+});
+ipcMain.handle('vh:get', (e, id) => {
+  if (!vhOk(e) || !Number.isInteger(id)) return { ok: false }; const row = vhRows[id], t = act(); if (!row || !t) return { ok: false, msg: 'Scan again.' };
+  vhStart = dlSeq; const a = row.act; const ok = startMedia(t.id, { maxHeight: +a.maxHeight || 0, mode: a.mode, url: String(a.url || ''), videoUrl: '', audioUrl: '', audioOnly: !!a.audioOnly }); return { ok };
+});
+ipcMain.handle('vh:status', e => { if (!vhOk(e)) return []; return downloads.filter(d => d.id > vhStart && (d.kind === 'file' || d.kind === 'media')).slice(0, 1).map(d => ({ id: d.id, name: d.name, state: d.state, error: String(d.error || '').slice(0, 200), pct: d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0 })); });
+ipcMain.handle('vh:cancel', (e, id) => { if (vhOk(e) && Number.isInteger(id)) cancelRecord(downloads.find(x => x.id === id)); });
+ipcMain.on('vh:close', e => { if (vhOk(e)) vhWin.close(); });
+ipcMain.on('vh:size', (e, h) => { if (!vhOk(e)) return; h = Number(h); if (!isFinite(h)) return; const [w] = vhWin.getSize(); vhWin.setSize(w, Math.max(110, Math.min(390, Math.round(h)))); });
+handle('vh:pop', (r, b) => {
+  if (!win) return; r = Number(r); b = Number(b); if (!isFinite(r) || !isFinite(b)) return;
+  if (vhWin && !vhWin.isDestroyed()) { vhWin.close(); return; } if (Date.now() - vhClosedAt < 350) return;
+  const cb = win.getContentBounds(), W = 390;
+  vhWin = new BrowserWindow({ parent: win, x: Math.round(cb.x + Math.min(Math.max(0, r - W), Math.max(0, cb.width - W))), y: Math.round(cb.y + b + 2), width: W, height: 160, frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, show: false, backgroundColor: '#ffffff',
+    webPreferences: { preload: path.join(__dirname, 'ui', 'vhpop-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  const z = vhWin; z.setMenuBarVisibility(false); z.webContents.on('will-navigate', ev => ev.preventDefault()); z.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  z.once('ready-to-show', () => { if (z.isDestroyed()) return; if (TEST && process.env.MTL_SHOW !== '1') return; z.show(); });
+  z.on('blur', () => { if (!TEST && !z.isDestroyed()) z.close(); });
+  z.on('closed', () => { vhClosedAt = Date.now(); if (vhWin === z) vhWin = null; });
+  z.loadFile(path.join(__dirname, 'ui', 'vhpop.html'));
+});
 handle('helper:scan', async () => { const t = act(); if (!t || t.special || !/^https?:/i.test(t.url || '')) return { title: '', url: '', items: [] }; return { title: t.title || '', url: t.url, items: await helperScan(t) }; });
-handle('helper:formats', async () => {   // the qualities yt-dlp can get for the page address
+const probeCache = new Map();
+async function probeVideo(url) {   // the picture size of a video file the page loads (read by ffmpeg from the first bytes)
+  const t = act(); if (!t || !/^https?:/i.test(t.url || '')) return null; let u; try { u = media.safeHttpUrl(String(url || '')); } catch (e) { return null; }
+  if (probeCache.has(u)) return probeCache.get(u); if (proxiedFor(t)) return null;   // ffmpeg cannot be sent through the proxy, so it is not used while the proxy is on
+  const ff = tools.resolve('ffmpeg', S().ffmpegPath, path.join(app.getPath('userData'), 'tools')); if (!ff.ok) return null;
+  let ua = ''; try { ua = t.ses.getUserAgent(); } catch (e) { /* default */ }
+  const res = await new Promise(resolve => {
+    let err = '', child; try { child = spawn(ff.path, ['-hide_banner', '-nostdin', '-user_agent', ua || 'Mozilla/5.0', '-headers', 'Referer: ' + t.url + '\r\n', '-i', u], { shell: false, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] }); } catch (e) { return resolve(null); }
+    const timer = setTimeout(() => killTree(child), 10000); child.stderr.on('data', b => { if (err.length < 60000) err += b; }); child.on('error', () => { clearTimeout(timer); resolve(null); });
+    child.on('close', () => { clearTimeout(timer); const m = err.match(/Video:[^\n]*?[ ,](\d{2,5})x(\d{2,5})[ ,\[]/); const d = err.match(/Duration: (\d+):(\d+):(\d+)/); resolve(m ? { w: +m[1], h: +m[2], secs: d ? (+d[1]) * 3600 + (+d[2]) * 60 + (+d[3]) : 0 } : null); });
+  });
+  if (probeCache.size > 200) probeCache.clear(); probeCache.set(u, res); return res;
+}
+handle('helper:probe', url => probeVideo(url));
+async function ytFormats() {   // the qualities yt-dlp can get for the page address
   const t = act(); if (!t || !/^https?:/i.test(t.url || '')) return { ok: false, error: 'Open a web page first.' };
   const toolDir = path.join(app.getPath('userData'), 'tools'), yt = tools.resolve('yt-dlp', S().ytdlpPath, toolDir);
   if (!yt.ok) return { ok: false, error: 'yt-dlp is not installed. Use “Install video tools” in Audio and video.' };
@@ -2179,7 +2248,8 @@ handle('helper:formats', async () => {   // the qualities yt-dlp can get for the
       resolve({ ok: true, title: String(j.title || '').slice(0, 120), duration: j.duration || 0, heights: [...hs.values()].sort((a, b) => b.height - a.height) });
     } catch (e) { resolve({ ok: false, error: (err.split(/\r?\n/).filter(l => /ERROR/.test(l)).pop() || 'This page has no video the tool can read.').replace(/^ERROR:\s*(\[[^\]]+\]\s*)?/, '').slice(0, 160) }); } });
   });
-});
+}
+handle('helper:formats', () => ytFormats());
 handle('threat:get', () => { const t = tabs.get(activeId); if (t) t.threatPending = false; const pg = t && t.threat ? Object.assign({}, t.threat, { frames: (t.threat.frames || []).map(f => Object.assign({ rule: hostRuleOf(f.host) }, f)) }) : null; return { page: pg, results: scanResults.slice(0, 60), feeds: feeds ? feeds.status() : { updated: 0, lists: [] } }; });
 handle('check:run', text => { text = String(text || '').trim().slice(0, 4000); if (!text) return null; const em = /^(mailto:)?([^\s@<>]{1,64}@[^\s@<>]{3,253})$/i.exec(text); if (em) return emailCheck(em[2], '', 'typed or pasted'); const r = analyzeText(text, 'typed or pasted'); autoFollow(r); return r; });
 handle('threat:check', text => { text = String(text || '').trim().slice(0, 4000); if (!text) return null; return analyzeText(text, 'typed or pasted'); });
@@ -2295,6 +2365,7 @@ function tabMenuTemplate(id) {
   return [
     { label: 'Move to container', submenu: [mk('Isolated (own sealed silo)', 'iso'), { type: 'separator' }, ...store.data.containers.map(c => mk(c.name, c.name))] },
     { type: 'separator' },
+    { label: 'Go to current tab', click: () => toUi('reveal-tab') },
     { label: 'Reload', click: () => t.wc.reload() },
     { label: t.wc.audioMuted ? 'Unmute tab' : 'Mute tab', click: () => setMuted(id, !t.wc.audioMuted) },
     { type: 'separator' },
@@ -2481,11 +2552,16 @@ const RECW_PREFS = file => ({ preload: path.join(__dirname, 'ui', file), sandbox
 function chooseArea(bounds) {
   return new Promise(resolve => {
     let w, fin = false; const done = v => { if (fin) return; fin = true; ipcMain.removeListener('recarea:done', on); try { if (w && !w.isDestroyed()) w.destroy(); } catch (e) { /* gone */ } resolve(v); };
-    const on = (e, r) => { if (!w || w.isDestroyed() || e.sender !== w.webContents) return; const ok = r && [r.x, r.y, r.w, r.h].every(Number.isFinite) && r.w >= 64 && r.h >= 64 && r.x >= 0 && r.y >= 0 && r.x + r.w <= bounds.width + 1 && r.y + r.h <= bounds.height + 1; done(ok ? { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) } : null); };
+    const on = (e, r) => { if (!w || w.isDestroyed() || e.sender !== w.webContents) return; const ok = r && [r.x, r.y, r.w, r.h].every(Number.isFinite) && r.w >= 64 && r.h >= 64 && r.x >= 0 && r.y >= 0 && r.x + r.w <= (r.vw || bounds.width) + 1 && r.y + r.h <= (r.vh || bounds.height) + 1;
+      if (!ok) { done(null); return; }
+      /* the box was drawn in the overlay's own pixels; turn it into a box in the area that is recorded (the overlay may be a little larger, smaller or shifted) */
+      const wb = w.getBounds(), sx = r.vw ? wb.width / r.vw : 1, sy = r.vh ? wb.height / r.vh : 1, ox = TEST ? 0 : wb.x - bounds.x, oy = TEST ? 0 : wb.y - bounds.y;
+      const x = Math.max(0, Math.round(r.x * sx + ox)), y = Math.max(0, Math.round(r.y * sy + oy));
+      done({ x, y, w: Math.min(bounds.width - x, Math.round(r.w * sx)), h: Math.min(bounds.height - y, Math.round(r.h * sy)) }); };
     ipcMain.on('recarea:done', on);
     w = new BrowserWindow({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, skipTaskbar: true, hasShadow: false, show: false, alwaysOnTop: true, webPreferences: RECW_PREFS('recarea-preload.js') });
     w.setAlwaysOnTop(true, 'screen-saver'); w.webContents.on('will-navigate', e => e.preventDefault()); w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    w.once('ready-to-show', () => { if (!w.isDestroyed()) { w.show(); w.focus(); } }); w.on('closed', () => done(null)); w.on('blur', () => { /* stays until Esc or a choice */ });
+    w.once('ready-to-show', () => { if (!w.isDestroyed()) { w.show(); w.setBounds(bounds); w.focus(); } }); w.on('closed', () => done(null)); w.on('blur', () => { /* stays until Esc or a choice */ });
     w.loadFile(path.join(__dirname, 'ui', 'recarea.html'));
     if (TEST && process.env.SILO_REC_AREA) setTimeout(() => done(JSON.parse(process.env.SILO_REC_AREA)), 1500);   // test only: pretend the user dragged this box
   });
@@ -2516,6 +2592,12 @@ const recSender = e => !!recWin && !recWin.isDestroyed() && e.sender === recWin.
 ipcMain.handle('recw:chunk', (e, id, buf) => { if (!recSender(e)) throw new Error('forbidden'); return recChunk(id, buf); });
 ipcMain.handle('recw:end', (e, id, ok, msg) => { if (!recSender(e)) throw new Error('forbidden'); const r = recs.get(id); if (r && msg && !ok) r.rec.error = String(msg).slice(0, 200); return finishRecording(id, ok !== false); });
 ipcMain.on('recpill:stop', e => { if (pillWin && !pillWin.isDestroyed() && e.sender === pillWin.webContents) { for (const [id, r] of recs) if (r.rec.external) { r.rec.kill && r.rec.kill(); } } });
+/* Recordings ask where to save: a standard Save As window, starting in Downloads with a ready name. Returns { dir, base } or null when cancelled. */
+function askRecPath(base, format) {
+  if (TEST && !process.env.SILO_REC_SAVEAS) return { dir: app.getPath('downloads'), base };
+  const f = TEST ? process.env.SILO_REC_SAVEAS : dialog.showSaveDialogSync(win, { title: 'Save the recording as', defaultPath: path.join(app.getPath('downloads'), base + '.' + format), filters: [{ name: String(format).toUpperCase(), extensions: [format] }] });
+  if (!f) return null; const p = path.parse(f); return { dir: p.dir, base: media.safeName(p.name) || base };
+}
 handle('rec:begin', (tabId, audioOnly, format, mode) => {
   mode = ['tab-area', 'screen', 'screen-area'].includes(mode) && !audioOnly ? mode : 'tab';
   if (mode !== 'tab') return beginExternal(tabId, format, mode);
@@ -2525,7 +2607,8 @@ handle('rec:begin', (tabId, audioOnly, format, mode) => {
   format = media.recFormat(audioOnly ? 'audio' : 'video', format);
   if (format !== 'webm' && !tools.resolve('ffmpeg', S().ffmpegPath, path.join(app.getPath('userData'), 'tools')).ok) { toUi('open-panel', 'media'); throw new Error('Saving as ' + format.toUpperCase() + ' needs ffmpeg. Press \u201cInstall video tools\u201d in this panel (or pick WebM), then record again.'); }
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-  const out = media.uniquePath(app.getPath('downloads'), (audioOnly ? 'sound-' : 'video-') + media.safeName(policy.hostOf(t.url) || 'page') + '-' + stamp, '.webm', fs.existsSync);
+  const where = askRecPath((audioOnly ? 'sound-' : 'video-') + media.safeName(policy.hostOf(t.url) || 'page') + '-' + stamp, format); if (!where) return { ok: false, cancelled: true };
+  const out = media.uniquePath(where.dir, where.base, '.webm', fs.existsSync);
   const fd = fs.openSync(out, 'w');
   const rec = { id: ++dlSeq, name: path.basename(out), kind: 'record', state: 'progressing', received: 0, total: 0, path: out, error: '', started: Date.now(), format, audioOnly: !!audioOnly };
   rec.kill = () => toUi('rec:stop', rec.id);      // ask the toolbar to stop its recorder cleanly so the file is finished
@@ -2552,14 +2635,15 @@ function beginExternal(tabId, format, mode) {
     if (r !== 1) return { ok: false, cancelled: true };
   }
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-  const out = media.uniquePath(app.getPath('downloads'), (mode === 'screen' ? 'screen-' : mode === 'screen-area' ? 'screen-area-' : 'area-') + stamp, '.webm', fs.existsSync);
+  const where = askRecPath((mode === 'screen' ? 'screen-' : mode === 'screen-area' ? 'screen-area-' : 'area-') + stamp, format); if (!where) return { ok: false, cancelled: true };
+  const out = media.uniquePath(where.dir, where.base, '.webm', fs.existsSync);
   const fd = fs.openSync(out, 'w');
   const rec = { id: ++dlSeq, name: path.basename(out), kind: 'record', state: 'progressing', received: 0, total: 0, path: out, error: '', started: Date.now(), format, audioOnly: false, external: true };
   rec.kill = () => { if (recWin && !recWin.isDestroyed()) recWin.webContents.send('recw:stop'); else finishRecording(rec.id, true); };
   rec.cleanup = () => removeAll(out);
   downloads.unshift(rec); recs.set(rec.id, { rec, fd, bytes: 0 });
   pendingCapture = { mode, tabId: mode === 'tab-area' ? tabId : 0, displayId: mode === 'tab-area' ? 0 : (mode === 'screen-area' ? area.displayId : disp.id), at: Date.now() };
-  openRecorder(rec, { id: rec.id, crop: area ? area.rect : null, srcW: area ? area.srcW : 0, srcH: area ? area.srcH : 0 }, disp);
+  openRecorder(rec, { forceScale: !!(TEST && process.env.SILO_REC_FORCESCALE), id: rec.id, crop: area ? area.rect : null, srcW: area ? area.srcW : 0, srcH: area ? area.srcH : 0 }, disp);
   pushState(); return { id: rec.id, external: true };
 }
 handle('rec:end', (id, ok) => finishRecording(id, ok !== false));

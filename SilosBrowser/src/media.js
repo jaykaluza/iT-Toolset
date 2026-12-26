@@ -7,7 +7,12 @@ function safeHttpUrl(u) {
   if (!/^https?:$/.test(x.protocol)) throw new Error('Only http and https addresses can be downloaded');
   return x.toString();
 }
-function safeName(s) { return String(s || 'media').replace(/[^\w.\- ]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'media'; }
+/* A file name made from a page title or address. The original wording is kept (letters of any language, spaces, brackets, dashes); only what Windows and other systems refuse in a file name is dropped. */
+function safeName(s) {
+  let n = String(s || 'media').replace(/[\u0000-\u001f<>:"\/\\|?*]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[. ]+/, '').replace(/[. ]+$/, '').slice(0, 80).trim().replace(/[. ]+$/, '');
+  if (/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i.test(n)) n = '_' + n;
+  return n || 'media';
+}
 
 /* A random, routable-looking IPv4 that avoids private and reserved ranges, for a
    decoy X-Forwarded-For. Note: this only changes what a site logs as the forwarded
@@ -43,7 +48,7 @@ const dlFormat = v => DL_FORMATS.includes(v) ? v : 'auto';
 function buildYtDlpArgs(pageUrl, opts) {
   opts = opts || {};
   const u = safeHttpUrl(pageUrl);
-  const args = ['--newline', '--no-playlist', '--no-exec', '--restrict-filenames', '-P', opts.outDir, '-o', '%(title).80s [%(id)s].%(ext)s'];
+  const args = ['--newline', '--no-playlist', '--no-exec', '--windows-filenames', '-P', opts.outDir, '-o', '%(title).80s [%(id)s].%(ext)s'];
   if (opts.tempDir) args.push('-P', 'temp:' + opts.tempDir);
   if (opts.ffmpegDir) args.push('--ffmpeg-location', opts.ffmpegDir);
   if (opts.pathFile) args.push('--print-to-file', 'after_move:filepath', opts.pathFile);

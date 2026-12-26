@@ -508,3 +508,14 @@ test('yt-dlp quality cap picks the chosen height with a fallback', () => {
   assert.ok(media.buildYtDlpArgs('https://example.com/v', { outDir: 'x' }).includes('bv*+ba/b'));
   assert.ok(media.buildYtDlpArgs('https://example.com/v', { outDir: 'x', maxHeight: 'x; rm' }).includes('bv*+ba/b'));
 });
+
+test('file names keep their original wording', () => {
+  assert.strictEqual(M.safeName('My Holiday (2024) - Part 1'), 'My Holiday (2024) - Part 1');
+  assert.strictEqual(M.safeName('Zażółć gęślą jaźń \u65e5\u672c\u8a9e'), 'Zażółć gęślą jaźń \u65e5\u672c\u8a9e');
+  assert.strictEqual(M.safeName('a/b\\c:d*e?f"g<h>i|j'), 'a b c d e f g h i j');
+  assert.strictEqual(M.safeName('../../etc/passwd'), 'etc passwd');
+  assert.strictEqual(M.safeName('NUL'), '_NUL');
+  assert.strictEqual(M.safeName('   ...  '), 'media');
+  const a = M.buildYtDlpArgs('https://example.com/v', { outDir: '/d' });
+  assert.ok(!a.includes('--restrict-filenames') && a.includes('--windows-filenames'));
+});

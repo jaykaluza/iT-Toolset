@@ -72,7 +72,7 @@ addEventListener('resize', () => { if (typeof S !== 'undefined' && S) fitBm(); }
 function render() {
   if (!S) return;
   applyTheme();
-  const strip = $('#tabs'); strip.textContent = '';
+  const strip = $('#tabs'), keepScroll = strip.scrollLeft; strip.textContent = '';
   for (const t of S.tabs) {
     const shaken = shakeAt.get(t.id), shk = shaken && Date.now() - shaken < 650;   // keep the shake going across re-draws
     const pend = pendingNote.get(t.id);
@@ -81,6 +81,7 @@ function render() {
       h('span', { class: 'lock ' + (t.secure === 'secure' ? 'secure' : t.secure === 'insecure' ? 'insecure' : ''), title: t.secure === 'secure' ? 'Encrypted connection' : t.secure === 'insecure' ? 'Not encrypted' : 'Built-in page' }), t.m365 ? h('span', { class: 'chip m', title: 'Microsoft 365 session' + (t.tokenCount ? ': ' + t.tokenCount + ' token' + (t.tokenCount > 1 ? 's' : '') + ' protected' : ''), text: '365' }) : null, t.sens ? h('span', { class: 'chip s ' + t.sens, title: 'Label: ' + t.sens, text: t.sens === 'restricted' ? 'R' : t.sens === 'confidential' ? 'C' : t.sens === 'public' ? 'P' : 'I' }) : null, t.loading ? h('span', { class: 'spin' }) : null,
       h('span', { class: 't', text: t.title }), t.audible || t.muted ? h('button', { class: 'snd' + (t.muted ? ' off' : ''), type: 'button', title: t.muted ? 'Sound is off. Click to unmute' : 'Playing sound. Click to mute', 'aria-label': t.muted ? 'Unmute tab' : 'Mute tab', text: t.muted ? '\u{1F507}' : '\u{1F50A}', onclick: e => { e.stopPropagation(); call('tab:mute', t.id); } }) : null, h('button', { class: 'x', 'aria-label': 'Close tab', text: '×', onclick: e => { e.stopPropagation(); call('tab:close', t.id); } })));
   }
+  strip.scrollLeft = keepScroll; tabsFit(S.activeId !== lastActiveTab); lastActiveTab = S.activeId;
   const t = active(); if (!t) return;
   $('#back').disabled = !t.canBack; $('#fwd').disabled = !t.canForward;
   $('#reload').innerHTML = t.loading ? RELOAD_STOP : RELOAD_ICON; $('#reload').title = t.loading ? 'Stop' : 'Reload';
@@ -494,7 +495,7 @@ async function startRecording(audioOnly) {
     return;
   }
   let id;
-  try { id = (await window.silo.invoke('rec:begin', S.activeId, !!audioOnly, audioOnly ? S.settings.recSoundFormat : S.settings.recVideoFormat)).id; } catch (err) { toast(String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '')); return; }
+  try { const r0 = await window.silo.invoke('rec:begin', S.activeId, !!audioOnly, audioOnly ? S.settings.recSoundFormat : S.settings.recVideoFormat); if (r0 && r0.cancelled) return; id = r0.id; } catch (err) { toast(String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '')); return; }
   let stream;
   try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { max: 30 } }, audio: true }); } catch (err) { call('rec:end', id, false); toast('Could not capture this tab (' + (err && err.name || 'error') + ').'); return; }
   const out = audioOnly ? new MediaStream(stream.getAudioTracks()) : stream;
@@ -515,6 +516,17 @@ let helperData = null, helperFmt = null, helperBusy = false;
 function loadHelper() { helperBusy = true; call('helper:scan').then(d => { helperData = d; helperBusy = false; if (panel === 'helper') drawPanel(); }).catch(() => { helperData = { items: [] }; helperBusy = false; if (panel === 'helper') drawPanel(); }); }
 function helperName(m) { try { const p = decodeURIComponent(new URL(m.url).pathname.split('/').filter(Boolean).pop() || ''); return (p || new URL(m.url).hostname).slice(0, 60); } catch (e) { return m.url.slice(0, 60); } }
 const fmtDur = s => s >= 3600 ? Math.floor(s / 3600) + ':' + String(Math.floor(s % 3600 / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0') : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+const probeRes = new Map(), probeTried = new Set();
+function foundRow(m) {
+  const stream = m.kind === 'hls', top = stream && m.variants && m.variants[0];
+  const pr = probeRes.get(m.url), res = top ? top.height + 'p' : pr ? pr.h + 'p (' + pr.w + '\u00d7' + pr.h + ')' : (m.kind === 'video' && !probeTried.has(m.url) ? '\u2026' : (m.kind === 'audio' ? 'audio' : ''));
+  if (m.kind === 'video' && !pr && !probeTried.has(m.url) && probeTried.size < 12) { probeTried.add(m.url); call('helper:probe', m.url).then(x => { if (x) probeRes.set(m.url, x); if (panel === 'media') drawPanel(); }); }
+  const sel = stream && m.variants && m.variants.length > 1 ? h('select', { class: 'f fq', 'aria-label': 'Quality', title: 'Quality' }, h('option', { value: '', text: 'Best' }), m.variants.map(v => h('option', { value: String(v.height), text: v.height + 'p' }))) : null;
+  const go = () => call('media:download', stream ? { mode: 'hlsq', url: m.url, maxHeight: sel && sel.value ? +sel.value : 0 } : m.kind === 'dash' ? { mode: 'stream', url: m.url } : { mode: 'direct', url: m.url }).then(started);
+  return h('div', { class: 'frow', role: 'listitem' },
+    h('div', { class: 'fn' }, h('div', { class: 'fname', text: helperName(m), title: m.url }), h('div', { class: 'fmeta', text: [m.kind === 'hls' ? 'stream' : m.kind, m.size ? fmt(m.size) : (m.seconds ? fmtDur(m.seconds) : ''), res].filter(Boolean).join(' \u00b7 ') + (m.live ? ' \u00b7 live' : '') })),
+    sel, m.live ? h('span', { class: 'hint', text: 'live' }) : h('button', { class: 'btn pri', type: 'button', text: 'Download', onclick: go }));
+}
 function started(r) { if (r && r.ok) toast('Download started. Progress is shown here and on the download button.'); }   // only when it really started: a refusal shows its own message
 /* ---- mix audio and video ---- */
 const mix = { video: null, audio: null, mode: 'replace', volume: 100, extra: { video: [], audio: [] } };
@@ -578,7 +590,7 @@ function loadHistory() { call('history:get', histQuery).then(r => { if (r && pan
 let reportScope = 'tab', reportData = null, reportTimer = null;
 function loadReport() { if (reportScope === 'days') call('report:days').then(r => { if (r && panel === 'privacy') { repDays = r; drawPanel(); } }); else call('report:get', reportScope).then(r => { if (r && panel === 'privacy') { reportData = r; drawPanel(); } }); }
 
-function openPanel(name) { if (S.panelOpen && panel === name) { closePanel(); return; } clearInterval(reportTimer); if (name === 'circles') { cirData = null; vaultData = null; loadCircles(true); reportTimer = setInterval(loadCircles, 2000); } if (name === 'm365') { tokData = null; loadTok(true); reportTimer = setInterval(loadTok, 2000); } if (name === 'threat' || name === 'check') { thrData = null; loadThreat(true); reportTimer = setInterval(loadThreat, 2000); } if (name === 'inspect') { inspData = null; reportTimer = setInterval(loadInspect, 1200); loadInspect(true); } if (name === 'media') loadTools(); if (name === 'helper') { helperData = null; helperFmt = null; loadHelper(); } if (name === 'history') { histData = null; histQuery = ''; } if (name === 'privacy') { reportData = null; repDays = null; reportTimer = setInterval(loadReport, 2500); } panel = name; call('panel', true); S.panelOpen = true; drawPanel(); $('#panel').hidden = false; }
+function openPanel(name) { if (S.panelOpen && panel === name) { closePanel(); return; } clearInterval(reportTimer); if (name === 'circles') { cirData = null; vaultData = null; loadCircles(true); reportTimer = setInterval(loadCircles, 2000); } if (name === 'm365') { tokData = null; loadTok(true); reportTimer = setInterval(loadTok, 2000); } if (name === 'threat' || name === 'check') { thrData = null; loadThreat(true); reportTimer = setInterval(loadThreat, 2000); } if (name === 'inspect') { inspData = null; reportTimer = setInterval(loadInspect, 1200); loadInspect(true); } if (name === 'media') { loadTools(); helperData = null; loadHelper(); } if (name === 'helper') { helperData = null; helperFmt = null; loadHelper(); } if (name === 'history') { histData = null; histQuery = ''; } if (name === 'privacy') { reportData = null; repDays = null; reportTimer = setInterval(loadReport, 2500); } panel = name; call('panel', true); S.panelOpen = true; drawPanel(); $('#panel').hidden = false; }
 function closePanel() { clearInterval(reportTimer); panel = null; call('panel', false); if (S) S.panelOpen = false; $('#panel').hidden = true; }
 function seg(options, current, onPick) { return h('div', { class: 'seg', role: 'group' }, options.map(([v, l]) => h('button', { type: 'button', 'aria-pressed': String(v === current), text: l, onclick: () => onPick(v) }))); }
 function sw(label, hint, checked, onChange) { return h('label', { class: 'sw' }, h('input', { type: 'checkbox', checked, onchange: e => onChange(e.target.checked) }), h('span', null, h('b', { text: label }), hint ? h('div', { class: 'hint', text: hint }) : null)); }
@@ -629,7 +641,7 @@ function drawPanel() {
   } else if (panel === 'media') {
     title.textContent = 'Audio and video';
     const wrap = h('div', { class: 'mp' }); body.append(wrap);
-    wrap.append(h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Video Helper: pick a quality and download', onclick: () => openPanel('helper') })));
+    wrap.append(h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Video Helper: pick a quality and download', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); call('vh:pop', r.right, r.bottom); } })));
     wrap.append(h('div', { class: 'mphead' }, h('span', { class: 'hint', text: 'Download copies a file. Record films the tab.' }), h('button', { class: 'linkbtn', type: 'button', text: 'How it works', onclick: () => { panel = 'mediahelp'; drawPanel(); body.scrollTop = 0; } })));
     const rc = recording();
     const biggest = k => S.media.filter(m => m.kind === k).sort((x, y) => (y.size || 0) - (x.size || 0))[0];
@@ -641,14 +653,13 @@ function drawPanel() {
       h('div', { class: 'hint', text: web ? 'The simplest way. Gets the best picture and sound and joins them into one file.' : 'Open a web page with a video first. This works on the page you are viewing.' }),
       h('div', { class: 'field' }, h('label', { for: 'dvf', text: 'Save video as' }), h('select', { id: 'dvf', class: 'f', onchange: e => call('settings:set', { dlVideoFormat: e.target.value }) }, [['auto', 'Best (as the site has it)'], ['mp4', 'MP4'], ['mov', 'MOV'], ['mkv', 'MKV']].map(([v, l]) => h('option', { value: v, text: l, selected: (S.settings.dlVideoFormat || 'auto') === v })))),
       h('div', { class: 'row stack' }, h('button', { class: 'btn pri', disabled: !web, title: noWeb, text: 'Video with sound', onclick: () => call('media:page', false).then(started) }), h('button', { class: 'btn', disabled: !web, title: noWeb, text: 'Sound only (mp3)', onclick: () => call('media:page', true).then(started) }))));
-    // 2. what the page itself loads
-    wrap.append(h('div', { class: 'sec' }, h('h3', null, '2. ' + 'Found on this page (' + S.media.length + ')'),
+    // 2. what the page itself loads: a scrollable list with name, size, picture size and a download button
+    const found = helperData && helperData.items ? helperData.items : S.media.map(m => ({ url: m.url, kind: m.kind, size: m.size || 0, variants: [], live: false, seconds: 0 }));
+    wrap.append(h('div', { class: 'sec' }, h('h3', null, '2. ' + 'Found on this page (' + found.length + ')'),
       bv && ba ? [h('div', { class: 'hint', text: 'This page keeps picture and sound in separate files. One button downloads both and joins them.' }),
         h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Download video with sound', onclick: () => call('media:download', { mode: 'together', videoUrl: bv.url, audioUrl: ba.url }).then(started) }))] : null,
-      S.media.length ? S.media.map(m => h('div', { class: 'item' }, h('div', null, h('span', { class: 'pill', text: m.kind.toUpperCase() }), m.size ? fmt(m.size) : ''), h('div', { class: 'u', text: m.url.length > 140 ? m.url.slice(0, 140) + '…' : m.url }),
-        h('div', { class: 'row' }, h('button', { class: 'btn pri', text: m.kind === 'hls' || m.kind === 'dash' ? 'Download stream' : m.kind === 'audio' ? 'Download audio' : 'Download video', onclick: () => call('media:download', { mode: m.kind === 'hls' || m.kind === 'dash' ? 'stream' : 'direct', url: m.url }).then(started) }),
-          m.kind === 'hls' || m.kind === 'dash' ? h('button', { class: 'btn', text: 'Download audio only', onclick: () => call('media:download', { mode: 'stream', url: m.url, audioOnly: true }).then(started) }) : null)))
-        : h('div', { class: 'hint', text: 'Nothing found yet. Press play on the page, then open this panel again.' }),
+      found.length ? h('div', { class: 'foundbox', role: 'list' }, found.map(foundRow)) : h('div', { class: 'hint', text: 'Nothing found yet. Press play on the page, then open this panel again.' }),
+      h('div', { class: 'row' }, h('button', { class: 'linkbtn', type: 'button', text: 'Scan again', onclick: () => { helperData = null; loadHelper(); drawPanel(); } }), h('button', { class: 'linkbtn', type: 'button', text: 'More options (Video Helper)', onclick: () => openPanel('helper') })),
       bv && !ba ? h('div', { class: 'hint', text: 'Only a picture file was found. If the downloaded video has no sound, use option 1.' }) : null));
     // 3. record the tab
     wrap.append(h('div', { class: 'sec' }, h('h3', null, '3. ' + 'Record this tab'),
@@ -947,6 +958,7 @@ $('#bmlabel').addEventListener('click', () => openBmMenu($('#bmlabel'), 'all', 0
 $('#updpill').addEventListener('click', () => { if (!S.panelOpen || panel !== 'settings') openPanel('settings'); });
 window.silo.on('focus-address', () => $('#addr').focus());
 window.silo.on('hold-result', d => { thrHeld = d && Array.isArray(d.ids) ? d.ids.filter(Number.isInteger) : []; if (!S.panelOpen || panel !== 'check') openPanel('check'); loadThreat(true); setTimeout(() => { const b = $('#pbody'); if (b) b.scrollTop = 0; }, 250); });
+window.silo.on('reveal-tab', () => tabsFit(true));
 window.silo.on('open-panel', n => { if (!S.panelOpen || panel !== n) openPanel(n); });
 window.silo.invoke('state').then(s => { S = s; render(); });
 
@@ -970,3 +982,17 @@ window.silo.invoke('state').then(s => { S = s; render(); });
     call('bookmark:add', +e.dataTransfer.getData('application/x-silo-tab') || 0).then(r => { if (r && r.msg) toast(r.msg); });
   });
 })();
+
+/* Many tabs: they keep a readable width and the row scrolls left and right (mouse wheel, the arrows, or a touchpad). The active tab is brought into view when it changes. */
+let lastActiveTab = 0;
+function tabsFit(reveal) {
+  const strip = $('#tabs'), L = $('#tabL'), R = $('#tabR'); if (!strip) return;
+  if (reveal) { const el = strip.querySelector('.tab[aria-selected="true"]'); if (el) { const a = el.offsetLeft - strip.offsetLeft, b = a + el.offsetWidth; if (a < strip.scrollLeft) strip.scrollLeft = a - 4; else if (b > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = b - strip.clientWidth + 4; } }
+  const over = strip.scrollWidth > strip.clientWidth + 1; L.hidden = R.hidden = !over;
+  if (over) { L.disabled = strip.scrollLeft <= 0; R.disabled = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1; }
+}
+$('#tabs').addEventListener('wheel', e => { const s = $('#tabs'); if (s.scrollWidth <= s.clientWidth) return; e.preventDefault(); s.scrollLeft += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY; }, { passive: false });
+$('#tabs').addEventListener('scroll', () => tabsFit(false));
+$('#tabL').onclick = () => $('#tabs').scrollBy({ left: -260, behavior: 'smooth' });
+$('#tabR').onclick = () => $('#tabs').scrollBy({ left: 260, behavior: 'smooth' });
+addEventListener('resize', () => tabsFit(false));

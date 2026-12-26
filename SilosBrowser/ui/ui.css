@@ -16,7 +16,7 @@ button,input,select{font:inherit;color:inherit}
 .mnu{border:0;background:none;color:inherit;font:12px system-ui,sans-serif;padding:4px 9px;border-radius:5px;cursor:default}
 .mnu:hover,.mnu:focus-visible{background:var(--barhi)}
 #tabstrip{height:29px;margin-top:0;display:flex;align-items:flex-end;gap:2px;padding:2px 8px 0;background:var(--bar);color:var(--bar-ink)}
-#tabs{display:flex;gap:2px;min-width:0;flex:0 1 auto;overflow:hidden}
+#tabs{display:flex;gap:2px;min-width:0;flex:0 1 auto;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}#tabs::-webkit-scrollbar{display:none}
 .tab{display:flex;align-items:center;gap:5px;height:24px;min-width:48px;max-width:170px;flex:1 1 140px;padding:0 4px 0 8px;font-size:12px;background:var(--tabbg);color:var(--bar-ink);border-radius:8px 8px 0 0;cursor:default;border:1px solid transparent;border-bottom:0;position:relative}
 .tab[aria-selected=true]{background:var(--chrome);color:var(--ink);border-color:transparent;height:27px;font-weight:600;flex-basis:170px;max-width:210px}
 #tabstrip .ibtn{color:var(--bar-ink)}#tabstrip .ibtn:hover:not(:disabled){background:var(--barhi)}
@@ -216,3 +216,9 @@ body.dnd #bm{-webkit-app-region:no-drag;background:color-mix(in srgb,var(--barhi
 #bm .bmseg:first-child{border-left:0}
 #bm .bmseg:hover{background:var(--barhi)}
 #bm .bmseg.empty{opacity:.6}
+.foundbox{max-height:260px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;margin:6px 0}
+.frow{display:flex;align-items:center;gap:6px;padding:5px 8px;border-bottom:1px solid var(--line)}.frow:last-child{border-bottom:0}
+.frow .fn{flex:1;min-width:0}.frow .fname{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.frow .fmeta{font-size:11px;color:var(--muted)}
+.frow .btn{flex:none;padding:3px 10px}.frow .fq{flex:none;width:auto;padding:2px 4px}
+.tab{min-width:110px}
+#tabstrip .tabscr{flex:none;min-width:20px;padding:0 3px;font-size:16px;line-height:1;align-self:center}

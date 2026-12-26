@@ -6,3 +6,4 @@ html,body{margin:0;height:100%;overflow:hidden;background:rgba(0,0,0,.001);curso
 #bar button{border:0;border-radius:999px;padding:9px 16px;font:inherit;cursor:pointer;background:#fff;color:#161617;box-shadow:0 2px 8px rgba(0,0,0,.4)}
 #bar #go{background:#8c1515;color:#fff;font-weight:600}
 [hidden]{display:none!important}
+#bar{z-index:4}
