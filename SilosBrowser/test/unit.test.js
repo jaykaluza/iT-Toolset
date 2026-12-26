@@ -519,3 +519,15 @@ test('file names keep their original wording', () => {
   const a = M.buildYtDlpArgs('https://example.com/v', { outDir: '/d' });
   assert.ok(!a.includes('--restrict-filenames') && a.includes('--windows-filenames'));
 });
+
+test('history clears the last N minutes only', () => {
+  const { History } = require('../src/history'); const fs = require('fs'), os = require('os'), path = require('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hist-')); const base = new Date(2026, 11, 8, 12, 0).getTime(); let now = base - 3 * 24 * 3600e3 - 1000; const H = new History(dir, () => now);
+  const at = (ms, u) => { now = base - ms; H.addPage({ url: 'https://' + u + '.example/', title: u }); };
+  at(4 * 24 * 3600e3, 'old'); at(2 * 3600e3, 'two-hours'); at(50 * 60e3, 'fifty-min'); at(20 * 60e3, 'twenty-min'); at(5 * 60e3, 'five-min'); now = base;
+  assert.equal(H.clearPagesSince(10 * 60e3), 1); assert.deepEqual(H.pages.map(p => p.title), ['old', 'two-hours', 'fifty-min', 'twenty-min']);
+  assert.equal(H.clearPagesSince(30 * 60e3), 1); assert.equal(H.clearPagesSince(60 * 60e3), 1); assert.deepEqual(H.pages.map(p => p.title), ['old', 'two-hours']);
+  assert.equal(H.clearPagesSince(24 * 3600e3), 1); assert.deepEqual(H.pages.map(p => p.title), ['old']);
+  assert.equal(H.clearPagesSince(3 * 24 * 3600e3), 0); assert.equal(H.pages.length, 1);   // 4 days old: outside 3 days
+  assert.equal(H.clearPagesSince(30 * 24 * 3600e3), 1); assert.equal(H.pages.length, 0);
+});

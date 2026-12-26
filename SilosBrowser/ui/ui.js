@@ -96,14 +96,20 @@ function render() {
   $('#mediabtn').classList.toggle('on', !!recording()); $('#mediabtn').title = recording() ? 'Recording this tab. Open to stop.' : 'Download audio or video';
   $('#vpn').classList.toggle('on', t.proxied); $('#pdfbtn').classList.toggle('on', !!t.isPdf);
   const bm = $('#bm'); bm.textContent = '';
-  [1, 2, 3].forEach(n => {   // the bar is three columns: each shows its newest bookmarks and opens its list when clicked
+  [1, 2].forEach(n => {   // the bar is two columns: each shows its newest bookmarks and opens its list when clicked
     const prev = (S.bmPrev || [])[n - 1] || [], cnt = (S.bmCounts || [])[n - 1] || 0;
-    bm.append(h('button', { type: 'button', class: 'bmseg' + (cnt ? '' : ' empty'), title: cnt + ' bookmarks. Click to open the list.', 'aria-label': 'Bookmarks list, ' + cnt + ' bookmarks', 'aria-haspopup': 'true',
-      onclick: e => { const r = e.currentTarget.getBoundingClientRect(); call('bmpop:pop', n, r.left + 300, r.bottom); } },
-      cnt ? prev[0] : 'Empty'));
+    const url = (S.bmPrevUrl || [])[n - 1] || '';   // left half opens the bookmark, right half opens the list
+    const pop = el => { const r = el.getBoundingClientRect(); call('bmpop:pop', n, r.left + 300, r.bottom); };
+    const seg = h('div', { class: 'bmseg' + (cnt ? '' : ' empty') });
+    const openBtn = h('button', { type: 'button', class: 'bmopen', title: url ? prev[0] + '\n' + url + '\nClick: open here. Ctrl-click or middle-click: new tab.' : 'No bookmarks yet', 'aria-label': url ? 'Open bookmark ' + prev[0] : 'No bookmarks yet', text: cnt ? prev[0] : 'Empty',
+      onclick: e => { if (!url) return pop(seg); if (e.ctrlKey || e.metaKey) call('tab:new', { url }); else call('nav:go', S.activeId, url); },
+      onauxclick: e => { if (e.button === 1 && url) call('tab:new', { url }); } });
+    const moreBtn = h('button', { type: 'button', class: 'bmmore', title: cnt + ' bookmarks. Click to open the list.', 'aria-label': 'Bookmarks list, ' + cnt + ' bookmarks', 'aria-haspopup': 'true', onclick: () => pop(seg) });
+    moreBtn.innerHTML = '<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5l3 3 3-3"/></svg>';
+    seg.append(openBtn, moreBtn); bm.append(seg);
   });
   fitBm();
-  const bc = $('#bmcols'); if (bc) { bc.textContent = ''; bc.append(h('button', { type: 'button', class: 'bmc bms', title: 'Search all bookmarks', 'aria-label': 'Search bookmarks', 'aria-haspopup': 'true', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); call('bmpop:pop', 0, r.right, r.bottom); } }, (() => { const s = h('span'); s.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="6.7" cy="6.7" r="4.6"/><path d="M10.2 10.2L14 14"/></svg>'; return s; })())); }
+  { bm.append(h('button', { type: 'button', class: 'bmc bms', title: 'Search all bookmarks', 'aria-label': 'Search bookmarks', 'aria-haspopup': 'true', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); call('bmpop:pop', 0, r.right, r.bottom); } }, (() => { const s = h('span'); s.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="6.7" cy="6.7" r="4.6"/><path d="M10.2 10.2L14 14"/></svg>'; return s; })())); }
   const up = $('#updpill'); up.hidden = !S.update; if (S.update) { up.textContent = 'Update ' + S.update.latest; Object.assign(upd, { latest: S.update.latest, newer: true, canDownload: !!S.update.canDownload }); }
   const act = S.downloads.filter(d => d.state === 'progressing'), btn = $('#dlbtn');
   for (const d of act) if (!dlSeenBusy.has(d.id)) { dlSeenBusy.add(d.id); if (typeof dlPop === 'function') setTimeout(() => dlPop(true), 0); }   // a save has started: its progress shows in the small popup under the download arrow
@@ -586,6 +592,7 @@ function hostRow(x) {
     h('div', { class: 'hline' }, h('b', { class: 'hn', text: x.host }), h('span', { class: 'pill', text: x.party === 'first' ? 'this site' : 'third-party' }), x.tracker ? h('span', { class: 'pill', style: 'background:#fde2e2;color:#9b1c1c', text: 'tracker' }) : null, x.local ? h('span', { class: 'pill', text: 'local' }) : null, i && i.risk !== 'low' && x.party !== 'first' ? h('span', { class: 'pill rk ' + i.risk, text: i.pill || (i.risk === 'high' ? 'higher risk' : 'check') }) : null),
     h('div', { class: 'hint', text: x.requests + ' sent (' + fmt(x.sent) + ')' + (x.cookies ? ', ' + x.cookies + ' with cookies' : '') + (x.referer ? ', ' + x.referer + ' told it the previous site' : '') + (x.blocked ? ', ' + x.blocked + ' blocked' : '') + (x.insecure ? ', NOT encrypted' : '') }), acts, tip);
 }
+let histRange = '10';
 function loadHistory() { call('history:get', histQuery).then(r => { if (r && panel === 'history') { histData = r; drawPanel(); } }); }
 let reportScope = 'tab', reportData = null, reportTimer = null;
 function loadReport() { if (reportScope === 'days') call('report:days').then(r => { if (r && panel === 'privacy') { repDays = r; drawPanel(); } }); else call('report:get', reportScope).then(r => { if (r && panel === 'privacy') { reportData = r; drawPanel(); } }); }
@@ -805,7 +812,12 @@ function drawPanel() {
       histData.days.forEach((d, i) => body.append(dayGroup('his:' + d.day, dayLabel(d.day), d.entries.length + (d.entries.length === 1 ? ' page' : ' pages'), histQuery ? true : i === 0,
         [d.entries.map(e => h('div', { class: 'hrow' }, h('a', { title: e.url, onclick: () => call('nav:go', S.activeId, e.url) }, h('span', { class: 'ht', text: new Date(e.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }), h('span', { class: 'hn', text: e.title || hostOfUrl(e.url) }), h('span', { class: 'hu', text: hostOfUrl(e.url) })), h('button', { class: 'x', 'aria-label': 'Remove from history', title: 'Remove', text: '×', onclick: () => call('history:remove', e.id).then(loadHistory) }))),
           confirmBtn('Clear this day', 'hd:' + d.day, () => call('history:clearDay', d.day).then(loadHistory))])));
-      if (histData.days.length) body.append(h('div', { class: 'row', style: 'margin-top:10px' }, confirmBtn('Clear all history', 'hall', () => call('history:clearAll').then(loadHistory), 'btn dng')));
+      if (histData.days.length) {
+        const rng = [[10, 'Last 10 minutes'], [30, 'Last 30 minutes'], [60, 'Last 60 minutes'], [90, 'Last 90 minutes'], [1440, 'Last 24 hours'], [4320, 'Last 3 days'], [43200, 'Last month'], ['all', 'Everything']];
+        body.append(h('div', { class: 'hint', style: 'margin-top:10px', text: 'Clear history for' }),
+          h('div', { class: 'row' }, h('select', { class: 'f', id: 'hrange', 'aria-label': 'Time range to clear', onchange: e => { histRange = e.target.value; } }, rng.map(([v, l]) => h('option', { value: String(v), text: l, selected: String(v) === histRange }))),
+            confirmBtn('Clear', 'hrng', () => call('history:clearSince', histRange === 'all' ? 'all' : +histRange).then(loadHistory), 'btn dng')));
+      }
     }
   } else if (panel === 'downloads') {
     title.textContent = 'Downloads';
@@ -965,21 +977,23 @@ window.silo.invoke('state').then(s => { S = s; render(); });
 /* Drag a tab (or the padlock) onto the bookmarks to bookmark that page. It always goes into column 1. */
 (function () {
   const targets = '#bm, #bmcols, #bmlabel';
-  let dragTid = 0;
+  let dragTid = 0, osDrag = false, osTid = 0;   /* a tab or the padlock is dragged as a real shortcut file, so it can also be dropped on the desktop or in a folder */
   document.addEventListener('dragstart', e => {
     const tab = e.target.closest && e.target.closest('.tab'), lock = e.target.id === 'lock';
     if (!tab && !lock) return; dragTid = tab ? +tab.dataset.tid : 0;
     const t = S && S.tabs.find(x => x.id === (dragTid || S.activeId)); if (!t || !/^https?:/i.test(t.url || '')) { e.preventDefault(); toast('Only web pages can be bookmarked.'); return; }
-    e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('text/plain', t.url); e.dataTransfer.setData('application/x-silo-tab', String(t.id));
-    document.body.classList.add('dnd');
+    e.preventDefault(); osDrag = true; osTid = t.id; document.body.classList.add('dnd');
+    call('tab:dragout', t.id).then(r => { if (!r) { osDrag = false; document.body.classList.remove('dnd'); toast('Could not make a shortcut for this page.'); } });
   });
   document.addEventListener('dragend', () => { document.body.classList.remove('dnd'); document.querySelectorAll('.dropok').forEach(x => x.classList.remove('dropok')); });
-  const ok = e => e.dataTransfer && [...e.dataTransfer.types].includes('application/x-silo-tab');
+  document.addEventListener('mousemove', e => { if (osDrag && e.buttons === 0) { osDrag = false; document.body.classList.remove('dnd'); document.querySelectorAll('.dropok').forEach(x => x.classList.remove('dropok')); } });
+  const ok = e => e.dataTransfer && (osDrag && [...e.dataTransfer.types].includes('Files') || [...e.dataTransfer.types].includes('application/x-silo-tab'));
+  document.addEventListener('drop', e => { if (osDrag) e.preventDefault(); }, true);   // a dropped shortcut file must never be opened by the toolbar page
   document.addEventListener('dragover', e => { if (!ok(e) || !e.target.closest(targets)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; document.querySelectorAll('.dropok').forEach(x => x.classList.remove('dropok')); (e.target.closest('.bmc') || e.target.closest('#bm') || e.target.closest(targets)).classList.add('dropok'); });
   document.addEventListener('dragleave', e => { if (e.target.closest && e.target.closest(targets) && !e.relatedTarget) document.querySelectorAll('.dropok').forEach(x => x.classList.remove('dropok')); });
   document.addEventListener('drop', e => {
     if (!ok(e) || !e.target.closest(targets)) return; e.preventDefault(); document.body.classList.remove('dnd'); document.querySelectorAll('.dropok').forEach(x => x.classList.remove('dropok'));
-    call('bookmark:add', +e.dataTransfer.getData('application/x-silo-tab') || 0).then(r => { if (r && r.msg) toast(r.msg); });
+    call('bookmark:add', osDrag ? osTid : +e.dataTransfer.getData('application/x-silo-tab') || 0).then(r => { if (r && r.msg) toast(r.msg); });
   });
 })();
 

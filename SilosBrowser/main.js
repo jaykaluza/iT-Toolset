@@ -29,6 +29,9 @@ app.setName(APP_NAME);
    nothing is shared with this window, and its folder is erased when it closes). The address to open first, if any, is the last argument. */
 const WINDOW_MODE = process.argv.includes('--silo-window');
 const WINDOW_URL = WINDOW_MODE ? (process.argv.slice(1).reverse().find(a => /^https?:\/\//i.test(a)) || '') : '';
+/* A shortcut made by dragging a tab out of Silos starts this exe with --silo-open=<address>. Only an http(s) address is accepted, and it is opened in a new tab here, never in another browser. */
+const shortcutUrl = argv => { const a = (argv || []).slice(1).find(x => /^--silo-open=/i.test(x)); if (!a) return ''; const v = a.slice(12); try { const u = new URL(v); return /^https?:$/.test(u.protocol) && !u.username && !u.password && u.hostname && v.length <= 2000 ? u.href : ''; } catch (e) { return ''; } };
+const OPEN_URL = WINDOW_MODE ? '' : shortcutUrl(process.argv);
 const WINDOW_DIR = WINDOW_MODE ? ((process.argv.find(a => a.startsWith('--user-data-dir=')) || '').slice(16)) : '';
 /* The folder name stays as before so existing settings, bookmarks and history are kept after the rename. */
 if (!app.commandLine.hasSwitch('user-data-dir')) { try { app.setPath('userData', path.join(app.getPath('appData'), DRM ? 'Silo Browser DRM' : 'Silo Browser')); } catch (e) { /* ignore */ } }
@@ -1213,7 +1216,7 @@ function eraseWindowDir() {
 }
 function sweepWindowDirs() { try { const base = require('os').tmpdir(); for (const n of fs.readdirSync(base)) { if (!/^silos-win-/.test(n)) continue; const p = path.join(base, n); try { if (Date.now() - fs.statSync(p).mtimeMs > 2 * 86400e3 && p !== WINDOW_DIR) { try { fs.rmSync(path.join(p, 'lockfile'), { force: true }); } catch (e) { continue; } fs.rmSync(p, { recursive: true, force: true }); } } catch (e) { /* in use */ } } } catch (e) { /* ignore */ } }
 function sweepShotTmp() { try { const base = path.dirname(SHOT_TMP); for (const n of fs.readdirSync(base)) if (n.startsWith('silos-shot-')) fs.rmSync(path.join(base, n), { recursive: true, force: true }); } catch (e) { /* ignore */ } }
-app.on('will-quit', () => { rmShotDir(); eraseWindowDir(); });
+app.on('will-quit', () => { rmShotDir(); eraseWindowDir(); try { fs.rmSync(SHORTCUT_DIR(), { recursive: true, force: true }); } catch (err) { /* ignore */ } });
 /* Stack full-width PNG slices (top to bottom) into one PNG. */
 function stitchPngs(bufs) {
   if (bufs.length === 1) return bufs[0];
@@ -1800,7 +1803,7 @@ function stateForUi() {
     version: app.getVersion(), update: updNotice, edition: DRM ? 'drm' : 'standard', drm: DRM ? widevineInfo() : null, drmSites: store.data.drmSites || [], drmAllowed: !!(active && drmAllowedFor(active.topHost)),
     media: active ? [...active.media.values()] : [],
     settings: Object.assign({}, S(), { proxy: Object.assign({}, S().proxy, { pass: S().proxy.pass ? '••••' : '' }) }),
-    bookmarks: store.data.bookmarks, bmCounts: bmColumns().map(c => c.length), bmPrev: bmColumns().map(c => c.slice(0, 1).map(b => String(b.title || b.url).slice(0, 80))), blockedSites: store.data.blockedSites, containers: store.data.containers, downloads: downloads.slice(0, 30).map(d => ({ id: d.id, name: d.name, state: d.state, received: d.received, total: d.total, path: d.path, error: d.error, kind: d.kind }))
+    bookmarks: store.data.bookmarks, bmCounts: bmColumns().map(c => c.length), bmPrev: bmColumns().map(c => c.slice(0, 1).map(b => String(b.title || b.url).slice(0, 80))), bmPrevUrl: bmColumns().map(c => (c[0] && c[0].url) || ''), blockedSites: store.data.blockedSites, containers: store.data.containers, downloads: downloads.slice(0, 30).map(d => ({ id: d.id, name: d.name, state: d.state, received: d.received, total: d.total, path: d.path, error: d.error, kind: d.kind }))
   };
 }
 function pushState() { if (pushTimer) return; pushTimer = setTimeout(() => { pushTimer = null; toUi('state', stateForUi()); }, 40); }
@@ -2051,7 +2054,7 @@ handle('bm:menu', (mode, cut, x, y) => {
   for (const b of list) tpl.push({ label: String(b.title || b.url).slice(0, 60).replace(/&/g, '&&'), toolTip: b.url, click: () => { const t = tabs.get(activeId); if (t) openUrl(t, b.url); } });
   Menu.buildFromTemplate(tpl).popup({ window: win, x: Math.round(+x) || 0, y: Math.round(+y) || 0 });
 });
-/* Bookmarks sit in three columns by age: the newest 100 in column 1, the next 100 in column 2, the rest in column 3. Adding a 101st moves the oldest of column 1 over, and so on.
+/* Bookmarks sit in two columns by age: the newest 100 in column 1, all the older ones in column 2 (no limit). Adding a 101st moves the oldest of column 1 over.
    A bookmark inside a folder is kept in that folder and does not count toward the 100. Folders belong to the column they were added in and always show first. */
 const BM_CAP = 100;
 function bmMigrate() { let i = 0; for (const b of store.data.bookmarks) { i++; if (!Number.isFinite(b.added)) b.added = i; } }
@@ -2059,13 +2062,13 @@ function bmStamp() { bmMigrate(); return Math.max(Date.now(), store.data.bookmar
 function bmColumns() {
   bmMigrate(); const ids = new Set((store.data.bmFolders || []).map(f => f.id));
   const free = store.data.bookmarks.filter(b => !(b.folder && ids.has(b.folder))).sort((a, b) => b.added - a.added);
-  return [free.slice(0, BM_CAP), free.slice(BM_CAP, 2 * BM_CAP), free.slice(2 * BM_CAP)];
+  return [free.slice(0, BM_CAP), free.slice(BM_CAP)];
 }
 function bmPopData(col) {
-  const cols = bmColumns(), sort = (store.data.bmSort || {})[col] === 'az' ? 'az' : 'date', title = b => String(b.title || b.url);
-  const ord = l => l.slice().sort(sort === 'az' ? (a, b) => title(a).localeCompare(title(b)) : (a, b) => b.added - a.added), view = b => ({ title: title(b), url: b.url });
+  const cols = bmColumns(), bs = store.data.bmSort || {}, sort = (v => v === 'az' || v === 'za' ? v : 'date')(bs[col] || (col === 2 ? bs[3] : '')), title = b => String(b.title || b.url);
+  const cmp = sort === 'az' ? (a, b) => title(a).localeCompare(title(b)) : sort === 'za' ? (a, b) => title(b).localeCompare(title(a)) : (a, b) => b.added - a.added, ord = l => l.slice().sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || cmp(a, b)), view = b => ({ title: title(b), url: b.url, pinned: !!b.pinned });
   const all = store.data.bmFolders || [];
-  const folders = all.filter(f => f.col === col).sort(sort === 'az' ? (a, b) => a.name.localeCompare(b.name) : (a, b) => b.added - a.added)
+  const folders = all.filter(f => Math.min(f.col || 1, 2) === col).sort(sort === 'az' ? (a, b) => a.name.localeCompare(b.name) : sort === 'za' ? (a, b) => b.name.localeCompare(a.name) : (a, b) => b.added - a.added)
     .map(f => ({ id: f.id, name: f.name, items: ord(store.data.bookmarks.filter(b => b.folder === f.id)).map(view) }));
   return { col, sort, total: cols[col - 1].length, folders, items: ord(cols[col - 1]).map(view), allFolders: all.map(f => ({ id: f.id, name: f.name })) };
 }
@@ -2073,33 +2076,67 @@ let bmWin = null, bmCol = 0, bmClosedAt = 0;
 const bmOk = e => !!bmWin && !bmWin.isDestroyed() && e.sender === bmWin.webContents;
 const bmChanged = () => { store.save(); pushState(); };
 ipcMain.handle('bmpop:data', e => bmOk(e) ? (bmCol === 0 ? { col: 0, allFolders: (store.data.bmFolders || []).map(f => ({ id: f.id, name: f.name })) } : bmPopData(bmCol)) : null);
-ipcMain.handle('bmpop:search', (e, q) => {   // looks in all three columns and in the folders
+ipcMain.handle('bmpop:search', (e, q) => {   // looks in both columns and in the folders
   if (!bmOk(e)) return []; q = String(q || '').trim().toLowerCase().slice(0, 100); if (!q) return [];
   const cols = bmColumns(), where = new Map();  const fn = new Map((store.data.bmFolders || []).map(f => [f.id, f.name]));
   const words = q.split(/\s+/);
   return store.data.bookmarks.filter(b => { const hay = (String(b.title || '') + ' ' + b.url).toLowerCase(); return words.every(w => hay.includes(w)); })
-    .sort((a, b) => b.added - a.added).slice(0, 200).map(b => ({ title: String(b.title || b.url), url: b.url, where: fn.has(b.folder) ? 'Folder ' + fn.get(b.folder) : '' }));
+    .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.added - a.added).slice(0, 200).map(b => ({ title: String(b.title || b.url), url: b.url, pinned: !!b.pinned, where: fn.has(b.folder) ? 'Folder ' + fn.get(b.folder) : '' }));
 });
 ipcMain.handle('bmpop:open', (e, url, where) => { if (!bmOk(e) || typeof url !== 'string') return; const t = tabs.get(activeId); if (!t) return; if (where === 'tab') createTab({ url, container: t.container, proxied: t.proxied, background: true }); else openUrl(t, url); });
 ipcMain.handle('bmpop:remove', (e, url) => { if (!bmOk(e) || typeof url !== 'string') return; store.data.bookmarks = store.data.bookmarks.filter(b => b.url !== url); bmChanged(); });
-ipcMain.handle('bmpop:sort', (e, s) => { if (!bmOk(e) || !bmCol) return; store.data.bmSort = Object.assign({}, store.data.bmSort, { [bmCol]: s === 'az' ? 'az' : 'date' }); bmChanged(); });
+ipcMain.handle('bmpop:rename', (e, url, name) => { if (!bmOk(e) || typeof url !== 'string' || typeof name !== 'string') return; name = name.trim().slice(0, 80); const b = store.data.bookmarks.find(x => x.url === url); if (!b || !name) return; b.title = name; bmChanged(); });
+ipcMain.handle('bmpop:pin', (e, url, on) => { if (!bmOk(e) || typeof url !== 'string') return; const b = store.data.bookmarks.find(x => x.url === url); if (!b) return; if (on) b.pinned = true; else delete b.pinned; bmChanged(); });
+ipcMain.handle('bmpop:sort', (e, s) => { if (!bmOk(e) || !bmCol) return; store.data.bmSort = Object.assign({}, store.data.bmSort, { [bmCol]: s === 'az' || s === 'za' ? s : 'date' }); bmChanged(); });
 ipcMain.handle('bmpop:folder-add', (e, name) => { if (!bmOk(e) || !bmCol) return; name = String(name || '').trim().slice(0, 40); if (!name || (store.data.bmFolders || []).length >= 200) return; store.data.bmFolders.push({ id: 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, added: Date.now(), col: bmCol }); bmChanged(); });
-ipcMain.handle('bmpop:folder-del', (e, id) => { if (!bmOk(e)) return; store.data.bmFolders = (store.data.bmFolders || []).filter(f => f.id !== id); bmChanged(); });
+/* Deleting a folder puts its bookmarks at the top of the open column (right under the pinned ones; folders always stay above). The column follows the age order, so they get a date to match. */
+function bmUnfolder(id) {
+  const moved = store.data.bookmarks.filter(b => b.folder === id).sort((a, b) => (a.added || 0) - (b.added || 0));
+  for (const b of moved) delete b.folder;
+  if (!moved.length) return;
+  const ids = new Set(moved), ok = new Set((store.data.bmFolders || []).map(f => f.id));
+  const free = store.data.bookmarks.filter(b => !ids.has(b) && !(b.folder && ok.has(b.folder))).sort((a, b) => b.added - a.added);
+  if (bmCol === 2 && free.length >= BM_CAP) {   // top of column 2: just older than the last bookmark of column 1
+    const hi = free[BM_CAP - 1].added, lo = free[BM_CAP] ? free[BM_CAP].added : hi - 1000;
+    moved.forEach((b, j) => { b.added = lo + (hi - lo) * (j + 1) / (moved.length + 1); });
+  } else moved.forEach(b => { b.added = bmStamp(); });   // top of column 1
+}
+ipcMain.handle('bmpop:folder-del', (e, id) => { if (!bmOk(e)) return; store.data.bmFolders = (store.data.bmFolders || []).filter(f => f.id !== id); bmUnfolder(id); bmChanged(); });
 ipcMain.handle('bmpop:move', (e, url, id) => { if (!bmOk(e) || typeof url !== 'string') return; const b = store.data.bookmarks.find(x => x.url === url); if (!b) return; if (id && (store.data.bmFolders || []).some(f => f.id === id)) b.folder = id; else delete b.folder; bmChanged(); });
 ipcMain.on('bmpop:close', e => { if (bmOk(e)) bmWin.close(); });
 ipcMain.on('bmpop:size', (e, h) => { if (!bmOk(e)) return; h = Number(h); if (!isFinite(h)) return; const [w] = bmWin.getSize(); bmWin.setSize(w, Math.max(60, Math.min(470, Math.round(h)))); });
 handle('bmpop:pop', (col, r, b) => {
-  if (!win) return; col = Math.round(+col); r = Number(r); b = Number(b); if (![0, 1, 2, 3].includes(col) || !isFinite(r) || !isFinite(b)) return;
+  if (!win) return; col = Math.round(+col); r = Number(r); b = Number(b); if (![0, 1, 2].includes(col) || !isFinite(r) || !isFinite(b)) return;
   if (bmWin && !bmWin.isDestroyed()) { const same = bmCol === col; bmWin.close(); if (same) return; }
   else if (Date.now() - bmClosedAt < 350) return;
   const cb = win.getContentBounds(), W = 300;
-  bmCol = col; bmWin = new BrowserWindow({ parent: win, x: Math.round(cb.x + Math.min(Math.max(0, r - W), Math.max(0, cb.width - W))), y: Math.round(cb.y + b + 2), width: W, height: 140, frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, show: false, backgroundColor: '#ffffff',
+  bmCol = col; bmWin = new BrowserWindow({ parent: win, x: Math.round(cb.x + Math.min(Math.max(0, r - W), Math.max(0, cb.width - W))), y: Math.round(cb.y + b + 2), width: W, height: 140, frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, show: false, transparent: true, backgroundColor: '#00000000',
     webPreferences: { preload: path.join(__dirname, 'ui', 'bmpop-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   const z = bmWin; z.setMenuBarVisibility(false); z.webContents.on('will-navigate', ev => ev.preventDefault()); z.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   z.once('ready-to-show', () => { if (z.isDestroyed()) return; if (TEST && process.env.MTL_SHOW !== '1') return; z.show(); });
   z.on('blur', () => { if (!TEST && !z.isDestroyed()) z.close(); });
   z.on('closed', () => { bmClosedAt = Date.now(); if (bmWin === z) bmWin = null; });
   z.loadFile(path.join(__dirname, 'ui', 'bmpop.html'));
+});
+/* Dragging a tab or the padlock out of the window onto the desktop or a folder drops a shortcut (.lnk). Opening it starts Silos itself with that address, so it never opens in the default browser. */
+const SHORTCUT_DIR = () => path.join(app.getPath('temp'), 'silos-shortcuts');
+function makeShortcut(t) {
+  if (!t || t.special || !/^https?:/i.test(t.url || '') || t.url.length > 1000) return '';
+  const dir = SHORTCUT_DIR(); fs.mkdirSync(dir, { recursive: true });
+  let host = ''; try { host = new URL(t.url).hostname; } catch (e) { /* none */ }
+  const file = path.join(dir, (media.safeName(String(t.title || '').trim()) || host || 'Silos page').slice(0, 80) + '.lnk');
+  const exe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+  const args = (app.isPackaged ? '' : '"' + app.getAppPath() + '" ') + '"--silo-open=' + t.url + '"';
+  return shell.writeShortcutLink(file, 'create', { target: exe, args, icon: exe, iconIndex: 0, description: t.url.slice(0, 250) }) ? file : '';
+}
+handle('tab:dragout', async tabId => {
+  if (!win) return false; const t = (Number.isInteger(tabId) && tabId > 0 && tabs.get(tabId)) || act(); let file = '';
+  try { file = makeShortcut(t); } catch (e) { startupLog('shortcut: ' + e.message); }
+  if (!file) return false;
+  let icon; try { icon = await app.getFileIcon(process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, { size: 'normal' }); } catch (e) { /* use plain icon */ }
+  if (!icon || icon.isEmpty()) icon = nativeImage.createFromDataURL('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAEUlEQVR42mNk+M9Qz0AEYBxVSF+FAP5FDvcfRYWgAAAAAElFTkSuQmCC');
+  if (TEST) { global.__lastShortcut = file; return true; }
+  win.webContents.startDrag({ file, icon }); return true;
 });
 handle('bookmark:add', tabId => {   // a tab or the padlock was dropped on the bookmarks
   const t = (Number.isInteger(tabId) && tabId > 0 && tabs.get(tabId)) || act(); if (!t || t.special || !/^https?:/i.test(t.url || '')) return { ok: false, msg: 'Only web pages can be bookmarked.' };
@@ -2418,6 +2455,8 @@ handle('history:get', q => ({ days: hist ? hist.listDays(String(q || '').slice(0
 handle('history:remove', id => { if (hist) hist.removePage(+id); });
 handle('history:clearDay', day => { if (hist && /^\d{4}-\d{2}-\d{2}$/.test(day)) hist.clearPagesDay(day); });
 handle('history:clearAll', () => { if (hist) hist.clearPages(); });
+const HISTORY_RANGES = [10, 30, 60, 90, 60 * 24, 60 * 24 * 3, 60 * 24 * 30];   // minutes: 10, 30, 60, 90 minutes, 24 hours, 3 days, a month
+handle('history:clearSince', min => { if (!hist) return 0; if (min === 'all') { const n = hist.pages.length; hist.clearPages(); return n; } return HISTORY_RANGES.includes(min) ? hist.clearPagesSince(min * 60000) : 0; });
 handle('report:days', () => ({ days: hist ? hist.reportDays().map(d => Object.assign(d, { rows: d.rows.map(r => Object.assign({ info: siteinfo.describeHost(r), rule: hostRuleOf(r.host) }, r)) })) : [], keep: S().keepHistory }));
 handle('report:clear', req => {
   const scope = req && req.scope;
@@ -2728,7 +2767,7 @@ function createWindow() {
   win.on('resize', layout);
   win.on('enter-full-screen', () => { layout(); pushState(); }); win.on('leave-full-screen', () => { layout(); pushState(); });
   win.on('closed', () => { win = null; });
-  win.webContents.once('did-finish-load', () => { createTab(WINDOW_URL ? { url: WINDOW_URL, container: 'iso' } : {}); });
+  win.webContents.once('did-finish-load', () => { createTab(WINDOW_URL ? { url: WINDOW_URL, container: 'iso' } : OPEN_URL ? { url: OPEN_URL } : {}); });
   if (WINDOW_MODE) { win.setTitle(APP_NAME + ' \u2013 separate window'); win.on('page-title-updated', ev => ev.preventDefault()); }
 }
 
@@ -2757,7 +2796,7 @@ app.whenReady().then(widevineGate).then(() => {
   if (TEST) global.__silo = { bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
-app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('second-instance', (e, argv) => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); const u = shortcutUrl(argv); if (u) createTab({ url: u }); } });
 app.on('before-quit', () => { if (hist) hist.flush(); });
 app.on('window-all-closed', () => { app.quit(); });
 /* Containers keep their storage between runs; isolated tabs never do. */

@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld('bmApi', {
   search: q => ipcRenderer.invoke('bmpop:search', q),
   open: (url, where) => ipcRenderer.invoke('bmpop:open', url, where),
   remove: url => ipcRenderer.invoke('bmpop:remove', url),
+  rename: (url, name) => ipcRenderer.invoke('bmpop:rename', url, name),
+  pin: (url, on) => ipcRenderer.invoke('bmpop:pin', url, on),
   sort: s => ipcRenderer.invoke('bmpop:sort', s),
   addFolder: name => ipcRenderer.invoke('bmpop:folder-add', name),
   delFolder: id => ipcRenderer.invoke('bmpop:folder-del', id),

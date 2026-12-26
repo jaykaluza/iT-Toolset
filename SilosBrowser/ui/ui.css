@@ -44,9 +44,9 @@ button,input,select{font:inherit;color:inherit}
 #chip:empty{display:none}
 #bm{flex:1;min-width:0;height:28px;display:flex;align-items:center;gap:2px;overflow:hidden;-webkit-app-region:drag}
 #bm>*{-webkit-app-region:no-drag}
-#bm a{flex:0 0 auto;max-width:150px;padding:2px 8px;border-radius:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;color:inherit;font-size:12px}
+#bm a{flex:0 0 auto;max-width:150px;padding:2px 8px;border-radius:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;color:inherit;font-size:10.8px}
 #bm a:hover{background:var(--barhi)}
-#bm .none{opacity:.75;font-size:12px;white-space:nowrap}
+#bm .none{opacity:.75;font-size:10.8px;white-space:nowrap}
 #panel{position:fixed;top:105px;right:0;bottom:0;width:380px;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;user-select:text}
 #panel[hidden]{display:none}
 #phead{background:var(--chrome);display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--line)}
@@ -205,16 +205,19 @@ select.field{width:100%;margin:4px 0;padding:8px;border:1px solid var(--line);bo
 #lock:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 #bmlabel{font-size:12px;font-weight:700;letter-spacing:.02em;color:inherit}
-#bm a,#bm .none{font-size:12px}
+#bm a,#bm .none{font-size:10.8px}
 #bmcols{flex:0 0 auto;display:flex;align-self:stretch;margin-left:4px;-webkit-app-region:no-drag}
 #bmcols .bmc{border:0;border-left:1px solid var(--line);background:none;color:inherit;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:26px;padding:0 6px;font:700 11px/1.1 system-ui,sans-serif}
 #bmcols .bmc i{font-style:normal;font-weight:400;opacity:.7;font-size:9px}
 #bmcols .bmc:hover{background:var(--barhi)}
 body.dnd #bm{-webkit-app-region:no-drag;background:color-mix(in srgb,var(--barhi) 60%,transparent);outline:1px dashed currentColor;outline-offset:-2px;border-radius:5px}
 .dropok{background:var(--barhi)!important;outline:2px solid currentColor;outline-offset:-2px}
-#bm .bmseg{flex:1 1 0;min-width:0;height:22px;border:0;border-left:1px solid color-mix(in srgb,currentColor 25%,transparent);background:none;color:inherit;cursor:pointer;font:12px system-ui,sans-serif;text-align:left;padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:0}
+#bm .bmseg{flex:0 1 193px;min-width:0;height:22px;position:relative;border-left:1px solid color-mix(in srgb,currentColor 25%,transparent);overflow:hidden}
+#bm .bmopen{display:block;width:100%;height:100%;border:0;background:none;color:inherit;cursor:pointer;font:10.8px system-ui,sans-serif;text-align:left;padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:0}
+#bm .bmmore{position:absolute;top:0;right:0;width:50%;height:100%;border:0;background:transparent;color:inherit;cursor:pointer;display:flex;align-items:center;justify-content:flex-end;padding:0 6px;border-radius:0;opacity:0;transition:opacity .12s,background .12s}
+#bm .bmmore:hover,#bm .bmmore:focus-visible{opacity:1;background:color-mix(in srgb,currentColor 18%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 35%,transparent);border-radius:5px}
 #bm .bmseg:first-child{border-left:0}
-#bm .bmseg:hover{background:var(--barhi)}
+#bm .bmseg:hover{background:var(--barhi)}#bm .bmopen:hover{text-decoration:underline}
 #bm .bmseg.empty{opacity:.6}
 .foundbox{max-height:260px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;margin:6px 0}
 .frow{display:flex;align-items:center;gap:6px;padding:5px 8px;border-bottom:1px solid var(--line)}.frow:last-child{border-bottom:0}
@@ -222,3 +225,7 @@ body.dnd #bm{-webkit-app-region:no-drag;background:color-mix(in srgb,var(--barhi
 .frow .btn{flex:none;padding:3px 10px}.frow .fq{flex:none;width:auto;padding:2px 4px}
 .tab{min-width:110px}
 #tabstrip .tabscr{flex:none;min-width:20px;padding:0 3px;font-size:16px;line-height:1;align-self:center}
+
+#bm .bmc{flex:0 0 auto;height:22px;width:26px;border:0;border-left:1px solid color-mix(in srgb,currentColor 25%,transparent);background:none;color:inherit;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;border-radius:0}
+#bm .bmc:hover{background:var(--barhi)}
+#bmcols:empty{display:none}

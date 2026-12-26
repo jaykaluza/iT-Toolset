@@ -56,6 +56,7 @@ class History {
   removePage(id) { const n = this.pages.length; this.pages = this.pages.filter(p => p.id !== id); if (this.pages.length !== n) this.save(); }
   clearPagesDay(day) { this.pages = this.pages.filter(p => dayKey(p.t) !== day); this.save(); }
   clearPages() { this.pages = []; this.save(); }
+  clearPagesSince(ms) { const cutoff = this.now() - ms; const n = this.pages.length; this.pages = this.pages.filter(p => p.t < cutoff); if (this.pages.length !== n) this.save(); return n - this.pages.length; }
 
   trafficToday() { const k = dayKey(this.now()); let t = this.days.get(k); if (!t) { t = new Traffic(); this.days.set(k, t); } return t; }
   record(e) { this.trafficToday().record(e); this.save(); }
