@@ -531,3 +531,13 @@ test('history clears the last N minutes only', () => {
   assert.equal(H.clearPagesSince(3 * 24 * 3600e3), 0); assert.equal(H.pages.length, 1);   // 4 days old: outside 3 days
   assert.equal(H.clearPagesSince(30 * 24 * 3600e3), 1); assert.equal(H.pages.length, 0);
 });
+
+test('a page that only mentions a brand in its title is not an impersonation', () => {
+  const P = require('../src/phish');
+  const page = o => P.assessPage(Object.assign({ url: 'https://www.youtube.com/watch?v=x', title: 'How to delete your Facebook account - YouTube', siteName: 'YouTube', text: 'Subscribe. Comments.', hasPassword: false, inputs: [], resHosts: [], formActions: [], hiddenIframes: 1, hiddenFrames: [] }, o));
+  const r = page({}); assert.equal(r.verdict, 'ok'); assert.deepEqual(r.claimed, []);
+  assert.equal(page({ url: 'https://news.example.com/a', title: 'Facebook changes its rules' }).verdict, 'ok');
+  // the real attack still stands: a sign-in page that wears the brand
+  assert.notEqual(page({ url: 'https://docs-view.pages.dev/', title: 'Sign in to Facebook', hasPassword: true, inputs: ['email', 'password'], text: 'Log in to Facebook' }).verdict, 'ok');
+  assert.notEqual(page({ url: 'https://fb-help.example.top/', title: 'Facebook', text: 'Log in to your Facebook account to continue', loginWords: true }).verdict, 'ok');
+});

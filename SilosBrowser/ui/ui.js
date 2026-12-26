@@ -615,6 +615,14 @@ function drawPanel() {
   if (panel === 'site') {
     title.textContent = 'Site protections';
     const dom = t.host || 'this page';
+    /* What the lock / amber triangle in the address bar means, in full (the hover text there is only the short version). */
+    const tl = t.tls || { level: 'none', title: 'Built-in page', text: 'This is a page of the browser itself.' }, bad = tl.level === 'bad', warnLvl = tl.level === 'warn';
+    body.append(h('div', { class: 'sec' }, h('h3', { text: 'Connection' }),
+      h('div', { class: bad ? 'warn high' : warnLvl ? 'warn warn' : 'item', role: bad || warnLvl ? 'alert' : null },
+        h('div', null, h('b', { text: (bad ? '\u26d4 ' : warnLvl ? '\u26a0\ufe0f ' : tl.level === 'none' ? '' : '\u2705 ') + tl.title })),
+        h('div', { class: 'hint', text: tl.text || 'Nothing to report.' }),
+        bad || warnLvl ? h('div', { class: 'hint', text: 'Do not enter passwords or payment details here unless you are sure this is the right site.' }) : null),
+      bad || warnLvl ? h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'See the page check', onclick: () => openPanel('threat') })) : null));
     body.append(h('div', { class: 'sec' }, h('h3', { text: 'This tab' }),
       h('div', { class: 'item' }, h('div', null, h('span', { class: 'pill', style: 'background:' + t.color + ';color:#fff;border:0', text: t.containerLabel }), t.secure === 'secure' ? 'Encrypted (https)' : t.secure === 'insecure' ? 'Not encrypted' : 'Built-in page'),
         h('div', { class: 'hint', text: t.container === 'iso' ? 'Sealed silo. Its cookies, storage and cache exist only in this tab and are erased when it closes. No other tab can read them.' : 'Shares storage only with other tabs in the “' + t.containerLabel + '” container. Isolated tabs and other containers cannot see it.' }),

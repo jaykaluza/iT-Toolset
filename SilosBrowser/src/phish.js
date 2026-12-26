@@ -90,7 +90,8 @@ function assessPage(info, ctx) {
   const claimed = [];
   for (const b of BRANDS) {
     let strength = 0; const why = [];
-    if (b.label.test(hay)) { strength += 2; why.push('page title / metadata'); }
+    /* A brand name in the title alone is weak: a video, a news story or a blog post about Facebook is not Facebook. It counts fully only on a page that asks for a password or talks about signing in. */
+    if (b.label.test(hay)) { strength += (info.hasPassword || info.loginWords) ? 2 : 1; why.push('page title / metadata'); }
     if ((info.resHosts || []).some(h => b.cdn.test(h)) || b.cdn.test(info.favicon || '')) { strength += 2; why.push('its logo or sign-in files are loaded from ' + b.name + ' servers'); }
     if (new RegExp('(sign\\s*in|log\\s*in|login|continue|verify|account).{0,40}(' + b.names.map(n => n.replace(/ /g, '\\s*')).join('|') + ')|(' + b.names.map(n => n.replace(/ /g, '\\s*')).join('|') + ').{0,30}(account|password|sign\\s*in|login|document|sign)', 'i').test(body.slice(0, 4000))) { strength += 1; why.push('page text'); }
     if (info.imgAlts && info.imgAlts.some(a => b.label.test(a))) { strength += 1; why.push('image labels'); }
