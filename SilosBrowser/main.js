@@ -1800,7 +1800,7 @@ function stateForUi() {
     version: app.getVersion(), update: updNotice, edition: DRM ? 'drm' : 'standard', drm: DRM ? widevineInfo() : null, drmSites: store.data.drmSites || [], drmAllowed: !!(active && drmAllowedFor(active.topHost)),
     media: active ? [...active.media.values()] : [],
     settings: Object.assign({}, S(), { proxy: Object.assign({}, S().proxy, { pass: S().proxy.pass ? '••••' : '' }) }),
-    bookmarks: store.data.bookmarks, bmCounts: bmColumns().map(c => c.length), blockedSites: store.data.blockedSites, containers: store.data.containers, downloads: downloads.slice(0, 30).map(d => ({ id: d.id, name: d.name, state: d.state, received: d.received, total: d.total, path: d.path, error: d.error, kind: d.kind }))
+    bookmarks: store.data.bookmarks, bmCounts: bmColumns().map(c => c.length), bmPrev: bmColumns().map(c => c.slice(0, 1).map(b => String(b.title || b.url).slice(0, 80))), blockedSites: store.data.blockedSites, containers: store.data.containers, downloads: downloads.slice(0, 30).map(d => ({ id: d.id, name: d.name, state: d.state, received: d.received, total: d.total, path: d.path, error: d.error, kind: d.kind }))
   };
 }
 function pushState() { if (pushTimer) return; pushTimer = setTimeout(() => { pushTimer = null; toUi('state', stateForUi()); }, 40); }
@@ -2075,10 +2075,10 @@ const bmChanged = () => { store.save(); pushState(); };
 ipcMain.handle('bmpop:data', e => bmOk(e) ? (bmCol === 0 ? { col: 0, allFolders: (store.data.bmFolders || []).map(f => ({ id: f.id, name: f.name })) } : bmPopData(bmCol)) : null);
 ipcMain.handle('bmpop:search', (e, q) => {   // looks in all three columns and in the folders
   if (!bmOk(e)) return []; q = String(q || '').trim().toLowerCase().slice(0, 100); if (!q) return [];
-  const cols = bmColumns(), where = new Map(); cols.forEach((c, i) => c.forEach(b => where.set(b, 'Column ' + (i + 1)))); const fn = new Map((store.data.bmFolders || []).map(f => [f.id, f.name]));
+  const cols = bmColumns(), where = new Map();  const fn = new Map((store.data.bmFolders || []).map(f => [f.id, f.name]));
   const words = q.split(/\s+/);
   return store.data.bookmarks.filter(b => { const hay = (String(b.title || '') + ' ' + b.url).toLowerCase(); return words.every(w => hay.includes(w)); })
-    .sort((a, b) => b.added - a.added).slice(0, 200).map(b => ({ title: String(b.title || b.url), url: b.url, where: where.get(b) || (fn.has(b.folder) ? 'Folder ' + fn.get(b.folder) : '') }));
+    .sort((a, b) => b.added - a.added).slice(0, 200).map(b => ({ title: String(b.title || b.url), url: b.url, where: fn.has(b.folder) ? 'Folder ' + fn.get(b.folder) : '' }));
 });
 ipcMain.handle('bmpop:open', (e, url, where) => { if (!bmOk(e) || typeof url !== 'string') return; const t = tabs.get(activeId); if (!t) return; if (where === 'tab') createTab({ url, container: t.container, proxied: t.proxied, background: true }); else openUrl(t, url); });
 ipcMain.handle('bmpop:remove', (e, url) => { if (!bmOk(e) || typeof url !== 'string') return; store.data.bookmarks = store.data.bookmarks.filter(b => b.url !== url); bmChanged(); });
@@ -2093,7 +2093,7 @@ handle('bmpop:pop', (col, r, b) => {
   if (bmWin && !bmWin.isDestroyed()) { const same = bmCol === col; bmWin.close(); if (same) return; }
   else if (Date.now() - bmClosedAt < 350) return;
   const cb = win.getContentBounds(), W = 300;
-  bmCol = col; bmWin = new BrowserWindow({ parent: win, x: Math.round(cb.x + Math.max(0, r - W)), y: Math.round(cb.y + b + 2), width: W, height: 140, frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, show: false, backgroundColor: '#ffffff',
+  bmCol = col; bmWin = new BrowserWindow({ parent: win, x: Math.round(cb.x + Math.min(Math.max(0, r - W), Math.max(0, cb.width - W))), y: Math.round(cb.y + b + 2), width: W, height: 140, frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, show: false, backgroundColor: '#ffffff',
     webPreferences: { preload: path.join(__dirname, 'ui', 'bmpop-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   const z = bmWin; z.setMenuBarVisibility(false); z.webContents.on('will-navigate', ev => ev.preventDefault()); z.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   z.once('ready-to-show', () => { if (z.isDestroyed()) return; if (TEST && process.env.MTL_SHOW !== '1') return; z.show(); });
@@ -2104,7 +2104,7 @@ handle('bmpop:pop', (col, r, b) => {
 handle('bookmark:add', tabId => {   // a tab or the padlock was dropped on the bookmarks
   const t = (Number.isInteger(tabId) && tabId > 0 && tabs.get(tabId)) || act(); if (!t || t.special || !/^https?:/i.test(t.url || '')) return { ok: false, msg: 'Only web pages can be bookmarked.' };
   if (store.data.bookmarks.some(b => b.url === t.url)) return { ok: false, msg: 'Already in your bookmarks.' };
-  store.data.bookmarks.push({ title: (t.title || t.url).slice(0, 80), url: t.url, added: bmStamp() }); bmChanged(); return { ok: true, msg: 'Bookmarked in column 1.' };
+  store.data.bookmarks.push({ title: (t.title || t.url).slice(0, 80), url: t.url, added: bmStamp() }); bmChanged(); return { ok: true, msg: 'Bookmarked.' };
 });
 handle('bookmark:remove', url => { store.data.bookmarks = store.data.bookmarks.filter(b => b.url !== url); store.save(); pushState(); });
 handle('settings:set', patch => {
@@ -2297,6 +2297,10 @@ function tabMenuTemplate(id) {
     { type: 'separator' },
     { label: 'Reload', click: () => t.wc.reload() },
     { label: t.wc.audioMuted ? 'Unmute tab' : 'Mute tab', click: () => setMuted(id, !t.wc.audioMuted) },
+    { type: 'separator' },
+    { label: 'Save open tabs as a group\u2026', enabled: [...tabs.values()].some(x => !x.special && /^https?:/i.test(x.url || '')), click: () => toUi('open-panel', 'groups') },
+    { label: 'Saved tab groups\u2026', click: () => toUi('open-panel', 'groups') },
+    { type: 'separator' },
     { label: 'Close tab', click: () => closeTab(id) },
     { label: 'Close other tabs', enabled: tabs.size > 1, click: () => { for (const x of [...tabs.keys()]) if (x !== id) closeTab(x); } }
   ];

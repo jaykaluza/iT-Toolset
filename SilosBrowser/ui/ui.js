@@ -95,10 +95,14 @@ function render() {
   $('#mediabtn').classList.toggle('on', !!recording()); $('#mediabtn').title = recording() ? 'Recording this tab. Open to stop.' : 'Download audio or video';
   $('#vpn').classList.toggle('on', t.proxied); $('#pdfbtn').classList.toggle('on', !!t.isPdf);
   const bm = $('#bm'); bm.textContent = '';
-  if (!S.bookmarks.length) bm.append(h('span', { class: 'none', text: 'Bookmarks you add with ☆ appear here' }));
-  for (const b of S.bookmarks.filter(x => !x.folder).sort((x, y) => (y.added || 0) - (x.added || 0))) bm.append(h('a', { title: b.url, text: b.title || b.url, onclick: () => call('nav:go', S.activeId, b.url) }));
+  [1, 2, 3].forEach(n => {   // the bar is three columns: each shows its newest bookmarks and opens its list when clicked
+    const prev = (S.bmPrev || [])[n - 1] || [], cnt = (S.bmCounts || [])[n - 1] || 0;
+    bm.append(h('button', { type: 'button', class: 'bmseg' + (cnt ? '' : ' empty'), title: cnt + ' bookmarks. Click to open the list.', 'aria-label': 'Bookmarks list, ' + cnt + ' bookmarks', 'aria-haspopup': 'true',
+      onclick: e => { const r = e.currentTarget.getBoundingClientRect(); call('bmpop:pop', n, r.left + 300, r.bottom); } },
+      cnt ? prev[0] : 'Empty'));
+  });
   fitBm();
-  const bc = $('#bmcols'); if (bc) { bc.textContent = ''; bc.append(h('button', { type: 'button', class: 'bmc bms', title: 'Search all bookmarks', 'aria-label': 'Search bookmarks', 'aria-haspopup': 'true', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); call('bmpop:pop', 0, r.right, r.bottom); } }, (() => { const s = h('span'); s.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="6.7" cy="6.7" r="4.6"/><path d="M10.2 10.2L14 14"/></svg>'; return s; })())); [1, 2, 3].forEach(n => bc.append(h('button', { type: 'button', class: 'bmc', title: 'Bookmarks, column ' + n + ' (' + ((S.bmCounts || [])[n - 1] || 0) + ')', 'aria-label': 'Bookmarks column ' + n, 'aria-haspopup': 'true', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); call('bmpop:pop', n, r.right, r.bottom); } }, h('span', { text: String(n) }), h('i', { text: String((S.bmCounts || [])[n - 1] || 0) })))); }
+  const bc = $('#bmcols'); if (bc) { bc.textContent = ''; bc.append(h('button', { type: 'button', class: 'bmc bms', title: 'Search all bookmarks', 'aria-label': 'Search bookmarks', 'aria-haspopup': 'true', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); call('bmpop:pop', 0, r.right, r.bottom); } }, (() => { const s = h('span'); s.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="6.7" cy="6.7" r="4.6"/><path d="M10.2 10.2L14 14"/></svg>'; return s; })())); }
   const up = $('#updpill'); up.hidden = !S.update; if (S.update) { up.textContent = 'Update ' + S.update.latest; Object.assign(upd, { latest: S.update.latest, newer: true, canDownload: !!S.update.canDownload }); }
   const act = S.downloads.filter(d => d.state === 'progressing'), btn = $('#dlbtn');
   for (const d of act) if (!dlSeenBusy.has(d.id)) { dlSeenBusy.add(d.id); if (typeof dlPop === 'function') setTimeout(() => dlPop(true), 0); }   // a save has started: its progress shows in the small popup under the download arrow

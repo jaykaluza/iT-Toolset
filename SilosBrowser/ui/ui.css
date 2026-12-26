@@ -212,3 +212,7 @@ select.field{width:100%;margin:4px 0;padding:8px;border:1px solid var(--line);bo
 #bmcols .bmc:hover{background:var(--barhi)}
 body.dnd #bm{-webkit-app-region:no-drag;background:color-mix(in srgb,var(--barhi) 60%,transparent);outline:1px dashed currentColor;outline-offset:-2px;border-radius:5px}
 .dropok{background:var(--barhi)!important;outline:2px solid currentColor;outline-offset:-2px}
+#bm .bmseg{flex:1 1 0;min-width:0;height:22px;border:0;border-left:1px solid color-mix(in srgb,currentColor 25%,transparent);background:none;color:inherit;cursor:pointer;font:12px system-ui,sans-serif;text-align:left;padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:0}
+#bm .bmseg:first-child{border-left:0}
+#bm .bmseg:hover{background:var(--barhi)}
+#bm .bmseg.empty{opacity:.6}
