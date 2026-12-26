@@ -31,3 +31,4 @@ input:focus,select:focus-visible,button:focus-visible{border-color:var(--accent)
 .ctx{position:fixed;z-index:10;min-width:120px;padding:4px;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.28);display:flex;flex-direction:column}
 .ci{border:0;background:none;text-align:left;padding:6px 10px;border-radius:7px}.ci:hover,.ci:focus-visible{background:var(--hover)}.ci.del{color:var(--danger)}.ci.del:hover{background:rgba(220,38,38,.12)}
 .ren{flex:1;min-width:0;margin:2px 4px}
+.row.ins-b{box-shadow:0 -2px 0 0 var(--accent)}.row.ins-a{box-shadow:0 2px 0 0 var(--accent)}

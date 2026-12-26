@@ -33,11 +33,17 @@ function mvSelect(b) {
 function rowFor(b) {
   const r = mk('div', 'row'); r.setAttribute('role', 'listitem'); r.draggable = true;
   r.ondragstart = e => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-silo-bm', b.url); e.dataTransfer.setData('text/plain', b.url); r.classList.add('drag'); };
-  r.ondragend = () => { r.classList.remove('drag'); document.querySelectorAll('.dropok').forEach(x => x.classList.remove('dropok')); };
+  r.ondragend = () => { r.classList.remove('drag'); document.querySelectorAll('.dropok,.ins-a,.ins-b').forEach(x => x.classList.remove('dropok', 'ins-a', 'ins-b')); };
   const n = mk('button', 'name', (b.pinned ? '\u{1F4CC} ' : '') + b.title); n.type = 'button'; r.oncontextmenu = e => ctxMenu(e, b, r, n); n.title = b.url + '\nClick: this tab. Ctrl-click: new tab.';
   n.onclick = e => { window.bmApi.open(b.url, e.ctrlKey || e.metaKey ? 'tab' : 'here'); if (!(e.ctrlKey || e.metaKey)) window.bmApi.close(); };
   n.onauxclick = e => { if (e.button === 1) window.bmApi.open(b.url, 'tab'); };
   const x = mk('button', 'x', '\u00d7'); x.type = 'button'; x.title = 'Remove this bookmark'; x.setAttribute('aria-label', 'Remove ' + b.title); x.onclick = async () => { await window.bmApi.remove(b.url); draw(); };
+  if (D && D.col !== 0) {   // drag a row above or below another to reorder
+    const side = e => { const q = r.getBoundingClientRect(); return e.clientY < q.top + q.height / 2 ? 'before' : 'after'; };
+    r.addEventListener('dragover', e => { if (!isBm(e) || r.classList.contains('drag')) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'; r.classList.toggle('ins-b', side(e) === 'before'); r.classList.toggle('ins-a', side(e) === 'after'); });
+    r.addEventListener('dragleave', () => r.classList.remove('ins-b', 'ins-a'));
+    r.addEventListener('drop', async e => { if (!isBm(e)) return; e.preventDefault(); e.stopPropagation(); const p = side(e); r.classList.remove('ins-b', 'ins-a'); const u = e.dataTransfer.getData('application/x-silo-bm'); if (u && u !== b.url) await window.bmApi.reorder(u, b.url, p); draw(); });
+  }
   r.append(n); if (b.where) r.append(mk('span', 'wh', b.where)); r.append(mvSelect(b), x); return r;
 }
 const sq = document.getElementById('sq');

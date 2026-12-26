@@ -2087,6 +2087,21 @@ ipcMain.handle('bmpop:search', (e, q) => {   // looks in both columns and in the
 });
 ipcMain.handle('bmpop:open', (e, url, where) => { if (!bmOk(e) || typeof url !== 'string') return; const t = tabs.get(activeId); if (!t) return; if (where === 'tab') createTab({ url, container: t.container, proxied: t.proxied, background: true }); else openUrl(t, url); });
 ipcMain.handle('bmpop:remove', (e, url) => { if (!bmOk(e) || typeof url !== 'string') return; store.data.bookmarks = store.data.bookmarks.filter(b => b.url !== url); bmChanged(); });
+/* Drag to reorder: the list is in date order, so a bookmark dropped before or after another one gets a date between that one and its neighbour. Dropping on a row inside a folder puts it in that folder. */
+ipcMain.handle('bmpop:reorder', (e, url, target, place) => {
+  if (!bmOk(e) || typeof url !== 'string' || typeof target !== 'string' || url === target || (place !== 'before' && place !== 'after')) return false;
+  const all = store.data.bookmarks, x = all.find(b => b.url === url), t = all.find(b => b.url === target); if (!x || !t) return false;
+  const ids = new Set((store.data.bmFolders || []).map(f => f.id)), fid = t.folder && ids.has(t.folder) ? t.folder : '';
+  if (!!x.pinned !== !!t.pinned) return false;   // pinned ones stay above the others
+  bmMigrate(); if (fid) x.folder = fid; else delete x.folder;
+  const scope = () => all.filter(b => b !== x && (fid ? b.folder === fid : !(b.folder && ids.has(b.folder)))).sort((a, b) => b.added - a.added);
+  let list = scope(), i = list.indexOf(t);
+  const gap = () => { const k = list.indexOf(t), hi = place === 'before' ? (list[k - 1] ? list[k - 1].added : null) : t.added, lo = place === 'before' ? t.added : (list[k + 1] ? list[k + 1].added : null); return { hi, lo }; };
+  let g = gap(); if (g.hi !== null && g.lo !== null && g.hi - g.lo < 0.01) { list.forEach((b, n) => { b.added = 1e12 + (list.length - n) * 1000; }); g = gap(); }   // too many halvings: spread the dates out again
+  x.added = g.hi === null ? Math.max(bmStamp(), t.added + 1) : g.lo === null ? g.hi - 1000 : (g.hi + g.lo) / 2;
+  if (bmCol && (store.data.bmSort || {})[bmCol] && store.data.bmSort[bmCol] !== 'date') store.data.bmSort = Object.assign({}, store.data.bmSort, { [bmCol]: 'date' });   // a hand-made order only shows in date order
+  bmChanged(); return true;
+});
 ipcMain.handle('bmpop:rename', (e, url, name) => { if (!bmOk(e) || typeof url !== 'string' || typeof name !== 'string') return; name = name.trim().slice(0, 80); const b = store.data.bookmarks.find(x => x.url === url); if (!b || !name) return; b.title = name; bmChanged(); });
 ipcMain.handle('bmpop:pin', (e, url, on) => { if (!bmOk(e) || typeof url !== 'string') return; const b = store.data.bookmarks.find(x => x.url === url); if (!b) return; if (on) b.pinned = true; else delete b.pinned; bmChanged(); });
 ipcMain.handle('bmpop:sort', (e, s) => { if (!bmOk(e) || !bmCol) return; store.data.bmSort = Object.assign({}, store.data.bmSort, { [bmCol]: s === 'az' || s === 'za' ? s : 'date' }); bmChanged(); });
