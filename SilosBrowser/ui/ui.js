@@ -648,28 +648,31 @@ function drawPanel() {
   } else if (panel === 'media') {
     title.textContent = 'Audio and video';
     const wrap = h('div', { class: 'mp' }); body.append(wrap);
-    wrap.append(h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Video Helper: pick a quality and download', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); call('vh:pop', r.right, r.bottom); } })));
     wrap.append(h('div', { class: 'mphead' }, h('span', { class: 'hint', text: 'Download copies a file. Record films the tab.' }), h('button', { class: 'linkbtn', type: 'button', text: 'How it works', onclick: () => { panel = 'mediahelp'; drawPanel(); body.scrollTop = 0; } })));
     const rc = recording();
     const biggest = k => S.media.filter(m => m.kind === k).sort((x, y) => (y.size || 0) - (x.size || 0))[0];
     const bv = biggest('video'), ba = biggest('audio');
     const ts = toolsInfo;
     const web = !!t && /^https?:/i.test(t.url || ''), noWeb = web ? null : 'Open a web page first';
-    // 1. the easy way
-    wrap.append(h('div', { class: 'sec' }, h('h3', null, '1. ' + 'Download this page\u2019s video'),
+    // 1. Video Helper: pick a quality from a list
+    wrap.append(h('div', { class: 'sec' }, h('h3', null, '1. Download this page\u2019s video using Video Helper'),
+      h('div', { class: 'hint', text: web ? 'Shows the qualities this page offers, highest first, with their sizes. Pick one and press Download.' : 'Open a web page with a video first. This works on the page you are viewing.' }),
+      h('div', { class: 'row' }, h('button', { class: 'btn pri', disabled: !web, title: noWeb, text: 'Video Helper: pick a quality', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); call('vh:pop', r.right, r.bottom); } }))));
+    // 2. the easy way
+    wrap.append(h('div', { class: 'sec' }, h('h3', null, '2. Download this page\u2019s video (one click)'),
       h('div', { class: 'hint', text: web ? 'The simplest way. Gets the best picture and sound and joins them into one file.' : 'Open a web page with a video first. This works on the page you are viewing.' }),
       h('div', { class: 'field' }, h('label', { for: 'dvf', text: 'Save video as' }), h('select', { id: 'dvf', class: 'f', onchange: e => call('settings:set', { dlVideoFormat: e.target.value }) }, [['auto', 'Best (as the site has it)'], ['mp4', 'MP4'], ['mov', 'MOV'], ['mkv', 'MKV']].map(([v, l]) => h('option', { value: v, text: l, selected: (S.settings.dlVideoFormat || 'auto') === v })))),
       h('div', { class: 'row stack' }, h('button', { class: 'btn pri', disabled: !web, title: noWeb, text: 'Video with sound', onclick: () => call('media:page', false).then(started) }), h('button', { class: 'btn', disabled: !web, title: noWeb, text: 'Sound only (mp3)', onclick: () => call('media:page', true).then(started) }))));
     // 2. what the page itself loads: a scrollable list with name, size, picture size and a download button
     const found = helperData && helperData.items ? helperData.items : S.media.map(m => ({ url: m.url, kind: m.kind, size: m.size || 0, variants: [], live: false, seconds: 0 }));
-    wrap.append(h('div', { class: 'sec' }, h('h3', null, '2. ' + 'Found on this page (' + found.length + ')'),
+    wrap.append(h('div', { class: 'sec' }, h('h3', null, '3. Found on this page (' + found.length + ')'),
       bv && ba ? [h('div', { class: 'hint', text: 'This page keeps picture and sound in separate files. One button downloads both and joins them.' }),
         h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Download video with sound', onclick: () => call('media:download', { mode: 'together', videoUrl: bv.url, audioUrl: ba.url }).then(started) }))] : null,
       found.length ? h('div', { class: 'foundbox', role: 'list' }, found.map(foundRow)) : h('div', { class: 'hint', text: 'Nothing found yet. Press play on the page, then open this panel again.' }),
       h('div', { class: 'row' }, h('button', { class: 'linkbtn', type: 'button', text: 'Scan again', onclick: () => { helperData = null; loadHelper(); drawPanel(); } }), h('button', { class: 'linkbtn', type: 'button', text: 'More options (Video Helper)', onclick: () => openPanel('helper') })),
-      bv && !ba ? h('div', { class: 'hint', text: 'Only a picture file was found. If the downloaded video has no sound, use option 1.' }) : null));
-    // 3. record the tab
-    wrap.append(h('div', { class: 'sec' }, h('h3', null, '3. ' + 'Record this tab'),
+      bv && !ba ? h('div', { class: 'hint', text: 'Only a picture file was found. If the downloaded video has no sound, use option 2.' }) : null));
+    // 4. record the tab
+    wrap.append(h('div', { class: 'sec' }, h('h3', null, '4. ' + 'Record this tab'),
       rc ? [h('div', { class: 'hint', text: 'Recording ' + rc.name + ' \u00b7 ' + fmt(rc.received) + '. Keep this tab in front.' }), h('div', { class: 'row' }, h('button', { class: 'btn dng', text: 'Stop and save', onclick: () => call('rec:stop', rc.id) }))]
         : [h('div', { class: 'hint', text: 'For pages the other options cannot download. Records what you see and hear.' }),
           h('div', { class: 'row2' },
@@ -680,8 +683,8 @@ function drawPanel() {
           h('div', { class: 'row' }, h('button', { class: 'btn pri', disabled: !web && recMode !== 'screen' && recMode !== 'screen-area', title: noWeb, text: recMode === 'tab' ? 'Record video and sound' : recMode === 'screen' ? 'Record the screen with sound' : 'Choose the area and record', onclick: () => startRecording(false) }), h('button', { class: 'btn', disabled: !web, title: noWeb, text: 'Record sound only', onclick: () => startRecording(true) })),
           web ? null : h('div', { class: 'hint', text: 'Open the page you want to record first.' }),
           ts && !ts.ffmpeg.ok ? h('div', { class: 'hint', text: 'Formats other than WebM need the video tools (below).' }) : null]));
-    // 4. tools
-    wrap.append(h('div', { class: 'sec' }, h('h3', null, '4. ' + 'Video tools'),
+    // 5. tools
+    wrap.append(h('div', { class: 'sec' }, h('h3', null, '5. ' + 'Video tools'),
       h('div', { class: 'hint', text: !ts ? 'Checking\u2026' : (ts.ytdlp.ok ? 'yt-dlp ready' : 'yt-dlp not installed') + ' \u00b7 ' + (ts.ffmpeg.ok ? 'ffmpeg ready' : ts.ffmpegInstallable ? 'ffmpeg not installed' : 'ffmpeg not installed (Mac: brew install ffmpeg)') }),
       ts && (!ts.ytdlp.ok || (!ts.ffmpeg.ok && ts.ffmpegInstallable)) ? h('div', { class: 'row' }, h('button', { class: 'btn pri', disabled: ts.installing, text: ts.installing ? 'Installing\u2026 see Downloads' : 'Install video tools', onclick: () => { call('tools:install').then(s => { toolsInfo = s; if (panel === 'media') drawPanel(); }); toolsInfo = Object.assign({}, ts, { installing: true }); drawPanel(); toast('Downloading from github.com and checking checksums'); } })) : null,
       h('div', { class: 'row' }, h('button', { class: 'linkbtn', type: 'button', text: mediaAdv ? 'Hide tool paths' : 'Tool paths\u2026', onclick: () => { mediaAdv = !mediaAdv; drawPanel(); } })),
@@ -729,17 +732,19 @@ function drawPanel() {
     const wrap = h('div', { class: 'mp' }); body.append(wrap);
     const P = (t) => h('div', { class: 'hint', text: t });
     wrap.append(h('div', { class: 'mphead' }, h('button', { class: 'linkbtn', type: 'button', text: '\u2190 Back to Audio and video', onclick: () => { panel = 'media'; drawPanel(); body.scrollTop = 0; } })),
-      h('div', { class: 'sec' }, h('h3', { text: '1. Download this page\u2019s video' }),
+      h('div', { class: 'sec' }, h('h3', { text: '1. Download this page\u2019s video using Video Helper' }),
+        P('Opens a small window listing the qualities the page offers, highest first, with their sizes. Type in the filter to narrow the list, pick one and press Download. When the page keeps picture and sound in separate files, they are joined into one.')),
+      h('div', { class: 'sec' }, h('h3', { text: '2. Download this page\u2019s video (one click)' }),
         P('Uses the yt-dlp tool to find the best picture and the best sound for the page, then ffmpeg joins them into one file. It works on most video sites. The file goes to Downloads and its progress shows under the download arrow.'),
         P('\u201cDownload sound only (mp3)\u201d does the same but keeps just the sound.')),
-      h('div', { class: 'sec' }, h('h3', { text: '2. Found on this page' }),
+      h('div', { class: 'sec' }, h('h3', { text: '3. Found on this page' }),
         P('These are the media files the page itself loaded while you watched. A plain video or audio file is downloaded exactly as it is. A stream (HLS or DASH) is put together from its pieces, which needs ffmpeg.'),
         P('Many sites send the picture and the sound as two files. When both are found you get one button that downloads both and joins them.')),
-      h('div', { class: 'sec' }, h('h3', { text: '3. Record this tab' }),
+      h('div', { class: 'sec' }, h('h3', { text: '4. Record this tab' }),
         P('Unlike a download, nothing is copied from the site. It works like a screen recording of this one tab, with its sound, so you get what you see and hear. Use it when the other options cannot download the page. Keep the tab in front while it records, then press Stop and save.'),
         P('WebM is saved right away. MKV keeps the recording as it is, with no loss of quality. MP4 and MOV are converted to H.264 video with AAC sound, which plays almost everywhere; this takes a moment after you stop. MP3 and M4A keep only the sound. All formats except WebM need ffmpeg.'),
         P('Recordings stay on your computer. If a conversion fails, the original WebM file is kept.')),
-      h('div', { class: 'sec' }, h('h3', { text: '4. Video tools' }),
+      h('div', { class: 'sec' }, h('h3', { text: '5. Video tools' }),
         P('yt-dlp and ffmpeg are downloaded from their official GitHub releases into this app\u2019s own folder, and their checksums are verified. Nothing is installed system-wide. If you already have them, enter their paths under \u201cTool paths\u201d.')),
       h('div', { class: 'sec' }, h('h3', { text: 'Protected (DRM) video' }),
         P(S.edition === 'drm' ? 'Protected video such as Netflix records as a black picture or with no sound, and cannot be saved. Allow protected video per site in the shield panel to play it.' : 'Protected video such as Netflix records as a black picture or with no sound, and cannot be saved. To play it, use \u201cSilos with DRM Enabled\u201d from nesiam.com/browser. This standard build does not include it.')),
