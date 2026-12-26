@@ -2170,14 +2170,17 @@ let vhWin = null, vhClosedAt = 0, vhRows = [], vhStart = 0, vhSeen = 0;
 const vhOk = e => !!vhWin && !vhWin.isDestroyed() && e.sender === vhWin.webContents;
 async function vhBuild(tab, site) {
   const rows = [], add = o => rows.push(Object.assign({ id: rows.length, h: 0, size: 0, est: false, audio: false, note: '' }, o));
-  const items = await helperScan(tab), nm = m => { try { return decodeURIComponent(new URL(m.url).pathname.split('/').filter(Boolean).pop() || new URL(m.url).hostname).slice(0, 70); } catch (e) { return m.url.slice(0, 70); } };
+  const ffOk = tools.resolve('ffmpeg', S().ffmpegPath, path.join(app.getPath('userData'), 'tools')).ok, items = await helperScan(tab), nm = m => { try { return decodeURIComponent(new URL(m.url).pathname.split('/').filter(Boolean).pop() || new URL(m.url).hostname).slice(0, 70); } catch (e) { return m.url.slice(0, 70); } };
   for (const m of items) {
     if (m.live) continue;
     if (m.kind === 'hls') {
       if (m.variants && m.variants.length) for (const v of m.variants) add({ h: v.height, label: v.height + 'p', name: nm(m), size: m.seconds && v.bw ? Math.round(v.bw * m.seconds / 8) : 0, est: true, note: v.mbps ? v.mbps + ' Mbps' : '', act: { mode: 'hlsq', url: m.url, maxHeight: v.height } });
       else add({ label: 'Stream', name: nm(m), act: { mode: 'hlsq', url: m.url } });
     } else if (m.kind === 'dash') add({ label: 'Stream', name: nm(m), note: 'DASH', act: { mode: 'stream', url: m.url } });
-    else if (m.kind === 'video') add({ label: 'Video', name: nm(m), size: m.size, act: { mode: 'direct', url: m.url } });
+    else if (m.kind === 'video') {   // when the page keeps the sound in a separate file, one download fetches both and joins them
+      const snd = !ffOk ? null : items.filter(x => x.kind === 'audio' && !x.live).sort((x, y) => (y.size || 0) - (x.size || 0))[0];
+      add(snd ? { label: 'Video', name: nm(m), size: (m.size || 0) + (snd.size || 0), note: 'picture + sound joined', act: { mode: 'together', url: m.url, videoUrl: m.url, audioUrl: snd.url } } : { label: 'Video', name: nm(m), size: m.size, act: { mode: 'direct', url: m.url } });
+    }
     else if (m.kind === 'audio') add({ label: 'Audio', name: nm(m), size: m.size, audio: true, act: { mode: 'direct', url: m.url } });
   }
   await Promise.all(rows.filter(r => r.label === 'Video').slice(0, 6).map(async r => { const p = await withTimeout(probeVideo(r.act.url), 12000).catch(() => null); if (p && p.h) { r.h = p.h; r.label = p.h + 'p'; } }));
@@ -2198,7 +2201,7 @@ ipcMain.handle('vh:list', async (e, site) => {
 });
 ipcMain.handle('vh:get', (e, id) => {
   if (!vhOk(e) || !Number.isInteger(id)) return { ok: false }; const row = vhRows[id], t = act(); if (!row || !t) return { ok: false, msg: 'Scan again.' };
-  vhStart = dlSeq; const a = row.act; const ok = startMedia(t.id, { maxHeight: +a.maxHeight || 0, mode: a.mode, url: String(a.url || ''), videoUrl: '', audioUrl: '', audioOnly: !!a.audioOnly }); return { ok };
+  vhStart = dlSeq; const a = row.act; const ok = startMedia(t.id, { maxHeight: +a.maxHeight || 0, mode: a.mode, url: String(a.url || ''), videoUrl: String(a.videoUrl || ''), audioUrl: String(a.audioUrl || ''), audioOnly: !!a.audioOnly }); return { ok };
 });
 ipcMain.handle('vh:status', e => { if (!vhOk(e)) return []; return downloads.filter(d => d.id > vhStart && (d.kind === 'file' || d.kind === 'media')).slice(0, 1).map(d => ({ id: d.id, name: d.name, state: d.state, error: String(d.error || '').slice(0, 200), pct: d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0 })); });
 ipcMain.handle('vh:cancel', (e, id) => { if (vhOk(e) && Number.isInteger(id)) cancelRecord(downloads.find(x => x.id === id)); });
