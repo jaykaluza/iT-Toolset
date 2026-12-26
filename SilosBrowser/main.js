@@ -2399,6 +2399,11 @@ handle('groups:open', id => {
   if (n) toUi('toast', 'Opened ' + n + ' tab' + (n === 1 ? '' : 's') + ' from "' + g.name + '".'); return { ok: n > 0, n };
 });
 function setMuted(id, on) { const t = tabs.get(id); if (!t || t.wc.isDestroyed()) return false; t.wc.setAudioMuted(!!on); pushState(); return !!on; }
+/* Clone tab: a second tab on the same page, in the same container (and through the same proxy). An isolated tab is its own sealed silo, so its copy starts with fresh cookies; a named container shares its sign-ins. */
+function cloneTab(id) {
+  const t = tabs.get(id); if (!t || t.special || !/^https?:/i.test(t.url || '')) return null;
+  return createTab({ url: t.url, container: t.container, proxied: t.proxied, force: true });
+}
 function tabMenuTemplate(id) {
   const t = tabs.get(id); if (!t) return [];
   const mk = (label, c) => ({ label, type: 'radio', checked: t.container === c, click: () => moveTabTo(id, c) });
@@ -2407,6 +2412,7 @@ function tabMenuTemplate(id) {
     { type: 'separator' },
     { label: 'Go to current tab', click: () => toUi('reveal-tab') },
     { label: 'Reload', click: () => t.wc.reload() },
+    { label: 'Clone tab', enabled: !t.special && /^https?:/i.test(t.url || ''), click: () => cloneTab(id) },
     { label: t.wc.audioMuted ? 'Unmute tab' : 'Mute tab', click: () => setMuted(id, !t.wc.audioMuted) },
     { type: 'separator' },
     { label: 'Save open tabs as a group\u2026', enabled: [...tabs.values()].some(x => !x.special && /^https?:/i.test(x.url || '')), click: () => toUi('open-panel', 'groups') },
@@ -2793,7 +2799,7 @@ app.whenReady().then(widevineGate).then(() => {
   if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (TEST) global.__silo = { cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', (e, argv) => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); const u = shortcutUrl(argv); if (u) createTab({ url: u }); } });
