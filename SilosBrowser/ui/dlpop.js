@@ -18,6 +18,11 @@ function rowFor(d) {
     const why = d.error ? d.error.replace(/^Could not save it\.\s*/, '') : ''; nm.title = d.name + (why ? '\n' + why : '');
     nm.append(mk('span', 'sub', d.state === 'progressing' ? 'Downloading' + (d.pct ? ' ' + d.pct + '%' : '\u2026') : d.state === 'completed' ? 'The file is not there any more' : d.state === 'paused' ? 'Paused' : 'Did not finish' + (why ? ': ' + why : '')));
     r.append(nm);
+    if ((d.state === 'progressing' || d.state === 'paused') && (d.kind === 'file' || d.kind === 'media')) {
+      const c = mk('button', 'fold cancel', '\u2715'); c.type = 'button'; c.title = 'Cancel this download'; c.setAttribute('aria-label', 'Cancel downloading ' + d.name);
+      c.onclick = async () => { c.disabled = true; await window.dlApi.cancel(d.id); sig = ''; draw(); };
+      r.append(c);
+    }
   }
   return r;
 }

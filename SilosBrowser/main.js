@@ -1580,7 +1580,7 @@ function killTree(child) {
 }
 function removeAll(p) { try { fs.rmSync(p, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }); } catch (e) { /* will be removed on next start */ } }
 function cancelRecord(rec) {
-  if (!rec || rec.state !== 'progressing') return;
+  if (!rec || (rec.state !== 'progressing' && rec.state !== 'paused')) return;   // a paused download can be cancelled too
   rec.cancelled = true; rec.state = 'cancelled'; rec.error = ''; pushState();      // show it at once
   try { rec.kill && rec.kill(); } catch (e) { /* ignore */ }
   setTimeout(() => { try { rec.cleanup && rec.cleanup(); } catch (e) { /* ignore */ } }, 400);   // after the process has let go of its files
@@ -1935,7 +1935,7 @@ handle('download:verify', async id => { const d = dlFile(id); if (!d) return { v
    A small popup window, like the zoom one (the page view is layered above the toolbar, so an HTML dropdown would be hidden behind it). */
 let dlWin = null, dlTimer = null, dlClosedAt = 0; const DLW = 260;
 const dlSenderOk = e => !!dlWin && !dlWin.isDestroyed() && e.sender === dlWin.webContents;
-const dlRows = () => downloads.filter(d => d.kind === 'file' || d.kind === 'media' || d.kind === 'record').slice(0, 6).map(d => ({ id: d.id, name: d.name, state: d.state, error: String(d.error || '').slice(0, 300), pct: d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0, exists: d.state === 'completed' && !!d.path && fs.existsSync(d.path) }));
+const dlRows = () => downloads.filter(d => d.kind === 'file' || d.kind === 'media' || d.kind === 'record').slice(0, 6).map(d => ({ id: d.id, kind: d.kind, name: d.name, state: d.state, error: String(d.error || '').slice(0, 300), pct: d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0, exists: d.state === 'completed' && !!d.path && fs.existsSync(d.path) }));
 let dlFade = null;
 function dlFadeOut(z) { let n = 0; clearInterval(dlFade); dlFade = setInterval(() => { if (z.isDestroyed()) { clearInterval(dlFade); return; } n++; try { z.setOpacity(Math.max(0, 1 - n / 28)); } catch (e) { /* not supported */ } if (n >= 28) { clearInterval(dlFade); z.close(); } }, 100); }   // about 2.8 seconds from solid to gone
 const dlKeep = () => { clearTimeout(dlTimer); clearInterval(dlFade); try { if (dlWin && !dlWin.isDestroyed()) dlWin.setOpacity(1); } catch (e) { /* ignore */ } };
@@ -1944,6 +1944,7 @@ ipcMain.handle('dlpop:list', e => dlSenderOk(e) ? dlRows() : []);
 ipcMain.handle('dlpop:open', (e, id) => dlSenderOk(e) && Number.isInteger(id) ? openDownload(id) : { ok: false, msg: '' });
 ipcMain.handle('dlpop:show', (e, id) => { if (!dlSenderOk(e) || !Number.isInteger(id)) return false; const d = downloads.find(x => x.id === id); if (d && d.path && fs.existsSync(d.path)) { shell.showItemInFolder(d.path); return true; } return false; });
 ipcMain.on('dlpop:all', e => { if (dlSenderOk(e)) { dlClose(); toUi('open-panel', 'downloads'); } });
+ipcMain.handle('dlpop:cancel', (e, id) => { if (!dlSenderOk(e) || !Number.isInteger(id)) return false; const d = downloads.find(x => x.id === id); if (!d || (d.kind !== 'file' && d.kind !== 'media')) return false; cancelRecord(d); return true; });   // Cancel on the pop-up that appears when a download starts
 ipcMain.on('dlpop:keep', e => { if (dlSenderOk(e)) dlKeep(); });   // the mouse is on it: stop fading and stay
 ipcMain.on('dlpop:close', e => { if (dlSenderOk(e)) dlClose(); });
 ipcMain.on('dlpop:size', (e, h) => { if (!dlSenderOk(e)) return; h = Number(h); if (!isFinite(h)) return; const [w] = dlWin.getSize(); dlWin.setSize(w, Math.max(40, Math.min(420, Math.round(h)))); });

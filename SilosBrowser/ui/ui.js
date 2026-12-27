@@ -482,11 +482,11 @@ function dlItem(d) {
   return h('div', { class: 'item' }, done ? h('a', { href: '#', class: 'dlname', title: 'Open this file', style: 'font-weight:700;word-break:break-all', text: d.name, onclick: e => { e.preventDefault(); call('download:open', d.id).then(r => { if (r && r.msg) toast(r.msg); }); } }) : h('b', { text: d.name }),
     h('div', { class: 'hint', text: d.state === 'completed' ? 'Done' + (d.total > 100 ? ' · ' + fmt(d.total) : '') : d.state === 'cancelled' ? 'Cancelled. Partial data was removed.' : d.state === 'progressing' ? (d.kind === 'media' ? (d.total > 0 ? pct + '%' : 'Working…') : fmt(d.received) + (d.total > 0 ? ' of ' + fmt(d.total) + ' (' + pct + '%)' : '')) : d.state }),
     d.error ? h('div', { class: 'warn', text: d.error }) : null,
-    d.state === 'progressing' ? h('div', { class: 'bar' }, h('i', { style: 'width:' + pct + '%' })) : null,
+    d.state === 'progressing' || d.state === 'paused' ? h('div', { class: 'bar' }, h('i', { style: 'width:' + pct + '%' })) : null,
     vr === 'busy' ? h('div', { class: 'hint', text: 'Checking the fingerprint\u2026' }) : vr && vr.msg ? h('div', { class: 'warn ' + (vr.verdict === 'match' ? '' : vr.verdict === 'nomatch' ? 'high' : 'warn'), style: 'user-select:text', text: (vr.verdict === 'match' ? 'OK: ' : vr.verdict === 'nomatch' ? 'WARNING: ' : '') + vr.msg }) : null,
     vr && vr.sha ? h('div', { class: 'hint', style: 'user-select:text;word-break:break-all', text: 'SHA-256: ' + vr.sha }) : null,
     h('div', { class: 'row' }, done ? h('button', { class: 'btn pri', text: 'Open', title: 'Open or run this file', onclick: () => call('download:open', d.id).then(r => { if (r && r.msg) toast(r.msg); }) }) : null, done ? h('button', { class: 'btn', text: 'Verify', title: 'Compare its SHA-256 with the official one on GitHub (Silos downloads)', onclick: () => { dlVerify[d.id] = 'busy'; drawPanel(); call('download:verify', d.id).then(r => { dlVerify[d.id] = r; drawPanel(); }); } }) : null, d.state === 'completed' ? h('button', { class: 'btn', text: '\u{1F4C1} Show in folder', title: 'Show in folder', onclick: () => call('download:show', d.id).then(r => r === 'folder' && toast('Opened the Downloads folder')) }) : null,
-      d.state === 'progressing' ? h('button', { class: 'btn dng', text: 'Cancel', onclick: () => call('download:cancel', d.id) }) : null));
+      d.state === 'progressing' || d.state === 'paused' ? h('button', { class: 'btn dng', text: 'Cancel', onclick: () => call('download:cancel', d.id) }) : null));
 }
 /* ---- record what the tab in front shows and plays ---- */
 const recorders = new Map();
