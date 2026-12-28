@@ -628,3 +628,8 @@ test('coin miner signs: caught, without false alarms', () => {
   assert.equal(lv([e('mainFrame', 'github.com', '/xmrig/xmrig'), e('xhr', 'github.com', '/xmrig/xmrig/tree')]), '');
   assert.equal(lv([], { cpu: 0.99, workers: true, steady: true }), 'warn:cpu'); assert.equal(lv([], { cpu: 0.99, workers: true, steady: false }), ''); assert.equal(lv([], { cpu: 0.99, steady: true }), 'info:cpu'); assert.equal(lv([], { cpu: 0.99, workers: true, media: true }), 'info:cpu'); assert.equal(lv([], { cpu: 0.3, workers: true }), '');
 });
+test('site test asks only for addresses that opening could use up', () => {
+  const L = require('../src/linkscan');
+  for (const u of ['https://a.test/verify?token=9f8e7d6c5b4a', 'https://a.test/unsubscribe?u=1', 'https://a.test/newsletter-unsubscribe/7', 'https://a.test/magic-link/abc123def456', 'https://a.test/reset-password?code=aabbccdd', 'https://a.test/invite/Xy12ab34', 'https://a.test/confirm-email/abc', 'https://a.test/account/activate?x=1', 'https://a.test/cb?code=4%2F0AabcDEF', 'https://a.test/logout', 'https://a.test/auth/sso?ticket=ST-123456', 'https://a.test/login/9f8e7d6c5b4a3928', 'https://a.test/go?u=https%3A%2F%2Fb.test%2F%3Ftoken%3Dabcdef123', 'https://a.test/#access_token=abcdef123']) assert.ok(L.usesUp(u), u);
+  for (const u of ['https://github.com/login', 'https://a.test/signin?next=/home', 'https://a.test/accounts/login/', 'https://www.bbc.com/news', 'https://a.test/search?q=verify+email', 'https://a.test/blog/how-to-unsubscribe', 'https://a.test/product?id=1234', 'https://a.test/docs/tokens', 'https://a.test/checkout', 'https://a.test/verified-reviews-of-lamps']) assert.ok(!L.usesUp(u), u);
+});

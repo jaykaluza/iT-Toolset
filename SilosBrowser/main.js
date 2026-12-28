@@ -561,12 +561,12 @@ async function liveGet() {
   const ctx = liveCtx(t, { cpu: cpuShare(t), steady: !!t.cpuMark && t.cpuMark.hot >= 3, workers: t.pageWorkers.size > 0,   /* steady: busy for about 8 seconds, so a heavy page load is not reported */ media: t.wc.isCurrentlyAudible() || (t.off || []).some(x => x.kind === 'media') || t.media.size > 0 });
   const j = live.judge(T.list, ctx), hid = offscreen.judge(t.off || [], ctx), all = live.sum([...j.findings, ...hid]), by = new Map();
   for (const e of T.list) { let h = by.get(e.host); if (!h) by.set(e.host, h = { host: e.host, name: ctx.name(e.host), own: ctx.reg(e.host) === ctx.reg(ctx.pageHost), tracker: ctx.tracker(e.host), listed: ctx.listed('https://' + e.host + '/'), n: 0, open: 0, blocked: 0, up: 0, ip: '', last: 0, d: [], plain: false, rule: ruleHostOf(e.host) }); h.n++; h.d.push(e); if (e.state === 'open') h.open++; if (e.state === 'blocked') h.blocked++; h.up += e.up + e.bytesOut; if (e.ip) h.ip = e.ip; h.last = Math.max(h.last, e.t); if (/^(http|ws)$/.test(e.scheme) && !ctx.local(e.host)) h.plain = true; }
-  return { page: true, host: ctx.pageHost, verdict: all.verdict, findings: all.findings, doing: j.doing, cpu: ctx.cpu, open: T.list.filter(e => e.state === 'open').sort((a, b) => a.t - b.t).slice(-40).map(liveRow), hosts: [...by.values()].sort((a, b) => b.open - a.open || b.last - a.last).slice(0, 60).map(h => Object.assign(h, { d: h.d.slice(-30).reverse().map(liveDetail), ago: Math.round((Date.now() - h.last) / 1000), last: 0 })), hidden: (t.off || []).slice(0, 20).map(i => ({ kind: i.kind, how: offscreen.HOW[i.how] || '', src: policy.hostOf(i.src || ''), what: i.what || '' })), test: probeView() };
+  return { page: true, ask: !!probeAsk && probeAsk === t.url, host: ctx.pageHost, verdict: all.verdict, findings: all.findings, doing: j.doing, cpu: ctx.cpu, open: T.list.filter(e => e.state === 'open').sort((a, b) => a.t - b.t).slice(-40).map(liveRow), hosts: [...by.values()].sort((a, b) => b.open - a.open || b.last - a.last).slice(0, 60).map(h => Object.assign(h, { d: h.d.slice(-30).reverse().map(liveDetail), ago: Math.round((Date.now() - h.last) / 1000), last: 0 })), hidden: (t.off || []).slice(0, 20).map(i => ({ kind: i.kind, how: offscreen.HOW[i.how] || '', src: policy.hostOf(i.src || ''), what: i.what || '' })), test: probeView() };
 }
 setInterval(() => { for (const t of tabs.values()) if (t.liveAsk && Date.now() - t.liveAsk > 8000) { t.liveAsk = 0; if (!t.wc.isDestroyed() && t.wc.debugger.isAttached()) { t.wc.debugger.sendCommand('Network.disable').catch(() => {}); t.wc.debugger.sendCommand('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }).catch(() => {}); } t.autoAtt = false; t.inits = []; if (t.pageWorkers) t.pageWorkers.clear(); } }, 4000);
 
 /* ---- Site test: opens the address in a hidden page of its own (new, empty, signed out), types made-up details without pressing any button, and records what the page does. ---- */
-let probeRun = null; const rand = n => require('crypto').randomBytes(n).toString('hex');
+let probeRun = null, probeAsk = ''; const rand = n => require('crypto').randomBytes(n).toString('hex');
 const probeView = () => probeRun && { url: probeRun.url, step: probeRun.step, busy: probeRun.busy, secs: Math.round((Date.now() - probeRun.t0) / 1000), result: probeRun.result || null, error: probeRun.error || '' };
 /* Runs in the test page before its own scripts: notes the use of a few functions. In the test page only: clipboard writes and message boxes do nothing. */
 const PROBE_HOOKS = name => '(' + function (name) {
@@ -641,13 +641,17 @@ async function probeSite(url, from) {
   }
 }
 handle('live:get', () => liveGet());
-handle('live:test', sure => { const t = tabs.get(activeId); if (!t || t.special || !/^https?:/i.test(t.url || '') || (probeRun && probeRun.busy)) return { ok: false }; if (!sure && linkscan.looksOneTime(t.url)) return { ok: false, ask: true }; probeSite(t.url, t); return { ok: true }; });
+handle('live:test', sure => {
+  const t = tabs.get(activeId); if (!t || t.special || !/^https?:/i.test(t.url || '') || (probeRun && probeRun.busy)) return { ok: false };
+  if (linkscan.usesUp(t.url) && !(sure && probeAsk === t.url)) { probeAsk = t.url; return { ok: false }; }   // a yes counts only for the address it was asked about
+  probeAsk = ''; probeSite(t.url, t); return { ok: true };
+});
 handle('live:copy', () => { if (!probeRun || !probeRun.result) return false; clipboard.writeText(live.reportText(probeRun.result)); return true; });
 handle('live:copyurl', n => { const e = liveLog.of(activeId).list.find(x => x.seq === n); if (!e) return false; clipboard.writeText(liveStr(e)); return true; });
 handle('live:code', n => liveGetCode(n));
 handle('live:copycode', n => { const c = liveCode.get(n); if (!c || !c.src) return false; clipboard.writeText(c.src); return true; });
 handle('live:reload', () => { const t = tabs.get(activeId); if (t && !t.special) t.wc.reload(); return true; });
-handle('live:clear', () => { if (probeRun && !probeRun.busy) probeRun = null; return true; });
+handle('live:clear', () => { probeAsk = ''; if (probeRun && !probeRun.busy) probeRun = null; return true; });
 /* ---- Link popup: a small window that shows where a link really goes (every redirect) or lists the flagged links of the page ---- */
 let lnkWin = null, lnkState = null, lnkClosedAt = 0; const LNKW = 420;
 const lnkOk = e => !!lnkWin && !lnkWin.isDestroyed() && e.sender === lnkWin.webContents;

@@ -69,10 +69,16 @@ function looksOneTime(href) {
   for (let i = 0; i < 2; i++) { try { const d = decodeURIComponent(t); if (d === t) break; t = d; } catch (e) { break; } }   // also look inside an address carried by the link
   return ONE_TIME.test(t);
 }
+/* Narrower, for "Test this site", which the user starts by hand: an ordinary sign-in page, search or article must not raise the question. True when the address carries a one-time value, or its path starts an action. */
+const ONE_VALUE = /[?&#;](?:[a-z]+[_-])?(?:token|otp|auth|key|sig|signature|ticket|nonce|jwt|oobcode|code|hash)=[^&#;]{6,}/i, ACTION = /\/(?:(?:account|user|email|e-?mail|newsletter|password)[-_])?(?:unsub|opt-?_?out|confirm|verif|activat|magic|passwordless|one-?_?time|log-?_?out|sign-?_?out|reset|invit|accept|approve|decline|delete|remove|cancel)[a-z]*(?:[-_](?:e-?mail|account|user|link|password|subscription|address|login))?(?:[/?#.]|$)/i, LOGIN_CODE = /\/(?:sign-?_?in|log-?_?in|auth)[a-z-]*\/(?=[^/?#]*\d)[^/?#]{12,}/i;
+function usesUp(href) {
+  let t = ''; try { const u = new URL(href); t = u.pathname + u.search + u.hash; } catch (e) { return false; }
+  const hit = x => ONE_VALUE.test(x) || ACTION.test(x) || LOGIN_CODE.test(x); if (hit(t)) return true; try { return ONE_VALUE.test(decodeURIComponent(t)); } catch (e) { return false; }
+}
 /* Web mail: links there are personal (opening one can confirm to the sender that you read the message). */
 const MAIL_HOST = /^(mail\.google\.com|(www\.)?gmail\.com|outlook\.(live|office|office365)\.com|outlook\.cloud\.microsoft|mail\.yahoo\.[a-z.]+|mail\.aol\.com|mail\.(proton\.me|protonmail\.com)|app\.(fastmail\.com|tuta\.com)|mail\.tutanota\.com|www\.icloud\.com|mail\.zoho\.[a-z.]+|navigator[a-z-]*\.gmx\.[a-z.]+|((web)?mail|owa|roundcube|zimbra|exchange)\d*\..+)$/i;
 function isWebmail(url) { try { const u = new URL(url); return MAIL_HOST.test(u.hostname) || /^\/(owa|roundcube|webmail|zimbra|mail|squirrelmail|rainloop|snappymail)(\/|$)/i.test(u.pathname); } catch (e) { return false; } }
 
 const RANK = { ok: 0, suspicious: 1, danger: 2 };
 const worse = (a, b) => (RANK[b] || 0) > (RANK[a] || 0) ? b : a;
-module.exports = { COLLECT, collect, markCode, shownHost, analyze, worse, RANK, looksOneTime, isWebmail };
+module.exports = { usesUp, COLLECT, collect, markCode, shownHost, analyze, worse, RANK, looksOneTime, isWebmail };
