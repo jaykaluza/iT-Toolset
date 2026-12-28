@@ -71,14 +71,14 @@ function fitBm() {
 addEventListener('resize', () => { if (typeof S !== 'undefined' && S) fitBm(); });
 function render() {
   if (!S) return;
-  if (pressed && Date.now() - pressedAt < 2000) { renderLater = true; return; }   // see the pointerdown handler below
+  if (pressed && !document.body.classList.contains('reorder') && Date.now() - pressedAt < 2000) { renderLater = true; return; }   // see the pointerdown handler below
   renderLater = false;
   applyTheme();
   const strip = $('#tabs'), keepScroll = strip.scrollLeft; strip.textContent = '';
   for (const t of S.tabs) {
     const shaken = shakeAt.get(t.id), shk = shaken && Date.now() - shaken < 650;   // keep the shake going across re-draws
     const pend = pendingNote.get(t.id);
-    strip.append(h('div', { class: 'tab' + (shk ? ' shake' : ''), style: shk ? 'animation-delay:-' + (Date.now() - shaken) + 'ms' : false, 'data-tid': t.id, role: 'tab', draggable: 'true', 'aria-selected': String(t.id === S.activeId), title: t.title + ' · ' + t.containerLabel, onclick: () => call('tab:activate', t.id), onauxclick: e => { if (e.button === 1) call('tab:close', t.id); }, oncontextmenu: e => { e.preventDefault(); e.stopPropagation(); call('tab:menu', t.id); } },
+    strip.append(h('div', { class: 'tab' + (shk ? ' shake' : ''), style: shk ? 'animation-delay:-' + (Date.now() - shaken) + 'ms' : false, 'data-tid': t.id, role: 'tab', 'aria-selected': String(t.id === S.activeId), title: t.title + ' · ' + t.containerLabel, onclick: () => call('tab:activate', t.id), onauxclick: e => { if (e.button === 1) call('tab:close', t.id); }, oncontextmenu: e => { e.preventDefault(); e.stopPropagation(); call('tab:menu', t.id); } },
       pend ? h('button', { class: 'chip alert', type: 'button', title: 'This tab tried to reach other tabs. Click for details.', text: '!', onclick: e => { e.stopPropagation(); showGuard(pend.gid, false); } }) : null,
       h('span', { class: 'lock ' + (t.secure === 'secure' ? 'secure' : t.secure === 'insecure' ? 'insecure' : ''), title: t.secure === 'secure' ? 'Encrypted connection' : t.secure === 'insecure' ? 'Not encrypted' : 'Built-in page' }), t.m365 ? h('span', { class: 'chip m', title: 'Microsoft 365 session' + (t.tokenCount ? ': ' + t.tokenCount + ' token' + (t.tokenCount > 1 ? 's' : '') + ' protected' : ''), text: '365' }) : null, t.sens ? h('span', { class: 'chip s ' + t.sens, title: 'Label: ' + t.sens, text: t.sens === 'restricted' ? 'R' : t.sens === 'confidential' ? 'C' : t.sens === 'public' ? 'P' : 'I' }) : null, t.loading ? h('span', { class: 'spin' }) : null,
       h('span', { class: 't', text: t.title }), t.audible || t.muted ? h('button', { class: 'snd' + (t.muted ? ' off' : ''), type: 'button', title: t.muted ? 'Sound is off. Click to unmute' : 'Playing sound. Click to mute', 'aria-label': t.muted ? 'Unmute tab' : 'Mute tab', text: t.muted ? '\u{1F507}' : '\u{1F50A}', onclick: e => { e.stopPropagation(); call('tab:mute', t.id); } }) : null, h('button', { class: 'x', 'aria-label': 'Close tab', text: '×', onclick: e => { e.stopPropagation(); call('tab:close', t.id); } })));
@@ -1026,9 +1026,33 @@ window.silo.invoke('state').then(s => { S = s; render(); });
     const tab = e.target.closest && e.target.closest('.tab'), lock = e.target.id === 'lock';
     if (!tab && !lock) return; dragTid = tab ? +tab.dataset.tid : 0;
     const t = S && S.tabs.find(x => x.id === (dragTid || S.activeId)); if (!t || !/^https?:/i.test(t.url || '')) { e.preventDefault(); toast('Only web pages can be bookmarked.'); return; }
-    e.preventDefault(); osDrag = true; osTid = t.id; document.body.classList.add('dnd');
-    call('tab:dragout', t.id).then(r => { if (!r) { osDrag = false; document.body.classList.remove('dnd'); toast('Could not make a shortcut for this page.'); } });
+    e.preventDefault();
+    startOsDrag(t.id);
   });
+  function startOsDrag(id) {
+    osDrag = true; osTid = id; document.body.classList.add('dnd');
+    call('tab:dragout', id).then(r => { if (!r) { osDrag = false; document.body.classList.remove('dnd'); toast('Could not make a shortcut for this page.'); } });
+  }
+  let reorder = null;   /* {id, x, y, moved}: a tab is being dragged along the row (own mouse tracking: the browser's drag would swallow the mouse moves) */
+  document.addEventListener('mousedown', e => {
+    if (e.button !== 0 || e.target.closest('button')) return; const tab = e.target.closest && e.target.closest('.tab'); if (!tab) return;
+    reorder = { id: +tab.dataset.tid, x: e.clientX, y: e.clientY, moved: false };
+  }, true);
+  document.addEventListener('mousemove', e => {
+    if (!reorder) return;
+    if (e.buttons === 0) { reorder = null; document.body.classList.remove('reorder'); return; }
+    const bar = $('#tabstrip').getBoundingClientRect();
+    if (e.clientY < bar.top - 24 || e.clientY > bar.bottom + 18 || e.clientX < 0 || e.clientX > innerWidth) { const id = reorder.id; reorder = null; document.body.classList.remove('reorder'); const pg = S && S.tabs.find(x => x.id === id); if (pg && /^https?:/i.test(pg.url || '')) startOsDrag(id); else toast('Only web pages can be bookmarked.'); return; }   // pulled out of the row: drag the page as a shortcut file
+    if (!reorder.moved && Math.hypot(e.clientX - reorder.x, e.clientY - reorder.y) < 5) return;
+    const tt = S && S.tabs.find(x => x.id === reorder.id); if (!reorder.moved && !(e.clientY < bar.top - 24 || e.clientY > bar.bottom + 18) && !tt) { reorder = null; return; }
+    reorder.moved = true; document.body.classList.add('reorder');
+    const strip = $('#tabs'), els = [...strip.querySelectorAll('.tab')].filter(x => +x.dataset.tid !== reorder.id);
+    let idx = els.length; for (let i = 0; i < els.length; i++) { const r = els[i].getBoundingClientRect(); if (e.clientX < r.left + r.width / 2) { idx = i; break; } }
+    const cur = [...strip.querySelectorAll('.tab')].map(x => +x.dataset.tid).indexOf(reorder.id);
+    if (idx !== cur) call('tab:move', reorder.id, idx);
+    if (e.clientX < bar.left + 40) strip.scrollLeft -= 12; else if (e.clientX > $('#tabs').getBoundingClientRect().right - 40) strip.scrollLeft += 12;   // near an edge: the row follows
+  }, true);
+  document.addEventListener('mouseup', () => { if (reorder) { reorder = null; document.body.classList.remove('reorder'); } }, true);
   document.addEventListener('dragend', () => { document.body.classList.remove('dnd'); document.querySelectorAll('.dropok').forEach(x => x.classList.remove('dropok')); });
   document.addEventListener('mousemove', e => { if (osDrag && e.buttons === 0) { osDrag = false; document.body.classList.remove('dnd'); document.querySelectorAll('.dropok').forEach(x => x.classList.remove('dropok')); } });
   const ok = e => e.dataTransfer && (osDrag && [...e.dataTransfer.types].includes('Files') || [...e.dataTransfer.types].includes('application/x-silo-tab'));
@@ -1049,7 +1073,7 @@ function tabsFit(reveal) {
   const over = strip.scrollWidth > strip.clientWidth + 1; L.hidden = R.hidden = !over;
   if (over) { L.disabled = strip.scrollLeft <= 0; R.disabled = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1; }
 }
-$('#tabs').addEventListener('wheel', e => { const s = $('#tabs'); if (s.scrollWidth <= s.clientWidth) return; e.preventDefault(); s.scrollLeft += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY; }, { passive: false });
+$('#tabstrip').addEventListener('wheel', e => { const s = $('#tabs'); if (s.scrollWidth <= s.clientWidth) return; e.preventDefault(); s.scrollLeft += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY; }, { passive: false });   // anywhere on the tab row, arrows and free space included
 $('#tabs').addEventListener('scroll', () => tabsFit(false));
 $('#tabL').onclick = () => $('#tabs').scrollBy({ left: -260, behavior: 'smooth' });
 $('#tabR').onclick = () => $('#tabs').scrollBy({ left: 260, behavior: 'smooth' });
