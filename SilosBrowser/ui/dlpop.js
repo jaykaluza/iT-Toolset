@@ -43,5 +43,7 @@ allBtn.onclick = () => window.dlApi.all();
 hdr.onclick = () => { open = !open; sig = ''; draw(); };
 document.addEventListener('mouseenter', () => window.dlApi.keep());
 document.addEventListener('mousemove', () => window.dlApi.keep());
+document.addEventListener('mouseout', e => { if (!e.relatedTarget) window.dlApi.leave(); });   // the pointer left the pop-up: it may fade away again
+document.documentElement.addEventListener('mouseleave', () => window.dlApi.leave());
 window.addEventListener('keydown', e => { if (e.key === 'Escape') window.dlApi.close(); });
 draw(); setInterval(draw, 700);

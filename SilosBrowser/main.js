@@ -2016,7 +2016,7 @@ handle('download:open', openDownload);
 handle('download:verify', async id => { const d = dlFile(id); if (!d) return { verdict: 'unknown', file: '', msg: 'The file is not there any more.' }; return verifyAgainstGitHub(d.path); });
 /* Downloads dropdown under the toolbar download button: the finished files, a click on the name opens/installs it, the folder button shows it in its folder.
    A small popup window, like the zoom one (the page view is layered above the toolbar, so an HTML dropdown would be hidden behind it). */
-let dlWin = null, dlTimer = null, dlClosedAt = 0; const DLW = 260;
+let dlWin = null, dlTimer = null, dlClosedAt = 0, dlAuto = false; const DLW = 260;
 const dlSenderOk = e => !!dlWin && !dlWin.isDestroyed() && e.sender === dlWin.webContents;
 const dlRows = () => downloads.filter(d => d.kind === 'file' || d.kind === 'media' || d.kind === 'record').slice(0, 6).map(d => ({ id: d.id, kind: d.kind, name: d.name, state: d.state, error: String(d.error || '').slice(0, 300), pct: d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0, exists: d.state === 'completed' && !!d.path && fs.existsSync(d.path) }));
 let dlFade = null;
@@ -2029,6 +2029,7 @@ ipcMain.handle('dlpop:show', (e, id) => { if (!dlSenderOk(e) || !Number.isIntege
 ipcMain.on('dlpop:all', e => { if (dlSenderOk(e)) { dlClose(); toUi('open-panel', 'downloads'); } });
 ipcMain.handle('dlpop:cancel', (e, id) => { if (!dlSenderOk(e) || !Number.isInteger(id)) return false; const d = downloads.find(x => x.id === id); if (!d || (d.kind !== 'file' && d.kind !== 'media')) return false; cancelRecord(d); return true; });   // Cancel on the pop-up that appears when a download starts
 ipcMain.on('dlpop:keep', e => { if (dlSenderOk(e)) dlKeep(); });   // the mouse is on it: stop fading and stay
+ipcMain.on('dlpop:leave', e => { if (!dlSenderOk(e) || !dlAuto) return; const z = dlWin; clearTimeout(dlTimer); clearInterval(dlFade); dlTimer = setTimeout(() => { if (z && !z.isDestroyed()) dlFadeOut(z); }, Number(process.env.SILO_DL_FADE) || 3000); });   // the mouse left a pop-up that opened by itself: it fades away again
 ipcMain.on('dlpop:close', e => { if (dlSenderOk(e)) dlClose(); });
 ipcMain.on('dlpop:size', (e, h) => { if (!dlSenderOk(e)) return; h = Number(h); if (!isFinite(h)) return; const [w] = dlWin.getSize(); dlWin.setSize(w, Math.max(40, Math.min(420, Math.round(h)))); });
 handle('dlpop:pop', (r, b, auto) => {
@@ -2039,7 +2040,7 @@ handle('dlpop:pop', (r, b, auto) => {
   const cb = win.getContentBounds();
   dlWin = new BrowserWindow({ parent: win, x: Math.round(cb.x + Math.max(0, r - DLW)), y: Math.round(cb.y + b + 4), width: DLW, height: 130, frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, show: false, backgroundColor: '#ffffff',
     webPreferences: { preload: path.join(__dirname, 'ui', 'dlpop-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
-  const z = dlWin; z.setMenuBarVisibility(false);
+  const z = dlWin; z.setMenuBarVisibility(false); dlAuto = !!auto;
   z.webContents.on('will-navigate', ev => ev.preventDefault()); z.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   z.once('ready-to-show', () => { if (z.isDestroyed()) return; if (TEST && process.env.MTL_SHOW !== '1') return; if (auto) z.showInactive(); else z.show(); });   // shown without taking focus when a download has just finished
   z.on('blur', () => { if (!TEST && !z.isDestroyed()) z.close(); });
@@ -2514,6 +2515,8 @@ handle('groups:open', id => {
   for (const x of g.tabs) { if (!/^https?:/i.test(x.url)) continue; const c = x.container === 'iso' || store.data.containers.some(k => k.name === x.container) ? x.container : 'iso'; createTab({ url: x.url, container: c, background: n > 0 }); if (!n) first = activeId; n++; }
   if (n) toUi('toast', 'Opened ' + n + ' tab' + (n === 1 ? '' : 's') + ' from "' + g.name + '".'); return { ok: n > 0, n };
 });
+/* Mute (or unmute) every open tab at once. Tabs opened afterwards start with sound, as always. */
+function setAllMuted(on) { for (const t of tabs.values()) { try { if (!t.wc.isDestroyed()) t.wc.setAudioMuted(!!on); } catch (e) { /* tab is closing */ } } pushState(); }
 function setMuted(id, on) { const t = tabs.get(id); if (!t || t.wc.isDestroyed()) return false; t.wc.setAudioMuted(!!on); pushState(); return !!on; }
 /* Clone tab: a second tab on the same page, in the same container (and through the same proxy). An isolated tab is its own sealed silo, so its copy starts with fresh cookies; a named container shares its sign-ins. */
 function cloneTab(id) {
@@ -2530,6 +2533,7 @@ function tabMenuTemplate(id) {
     { label: 'Reload', click: () => t.wc.reload() },
     { label: 'Clone tab', enabled: !t.special && /^https?:/i.test(t.url || ''), click: () => cloneTab(id) },
     { label: t.wc.audioMuted ? 'Unmute tab' : 'Mute tab', click: () => setMuted(id, !t.wc.audioMuted) },
+    (anyLoud => ({ label: anyLoud ? 'Mute all tabs' : 'Unmute all tabs', enabled: tabs.size > 1 || anyLoud === false, click: () => setAllMuted(anyLoud) }))([...tabs.values()].some(x => !x.wc.isDestroyed() && !x.wc.audioMuted)),
     { type: 'separator' },
     { label: 'Save open tabs as a group\u2026', enabled: [...tabs.values()].some(x => !x.special && /^https?:/i.test(x.url || '')), click: () => toUi('open-panel', 'groups') },
     { label: 'Saved tab groups\u2026', click: () => toUi('open-panel', 'groups') },
@@ -2918,7 +2922,7 @@ app.whenReady().then(widevineGate).then(() => {
   if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { perfBundle, perfS, cleanUA, makeShortcut, shortcutUrl, cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (TEST) global.__silo = { setAllMuted, perfBundle, perfS, cleanUA, makeShortcut, shortcutUrl, cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', (e, argv) => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); const u = shortcutUrl(argv); if (u && shortcutAllowed()) createTab({ url: u }); } });

@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('dlApi', {
   cancel: id => ipcRenderer.invoke('dlpop:cancel', id),
   all: () => ipcRenderer.send('dlpop:all'),
   keep: () => ipcRenderer.send('dlpop:keep'),
+  leave: () => ipcRenderer.send('dlpop:leave'),
   size: h => ipcRenderer.send('dlpop:size', h),
   close: () => ipcRenderer.send('dlpop:close')
 });

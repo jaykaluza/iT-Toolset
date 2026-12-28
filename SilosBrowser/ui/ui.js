@@ -71,6 +71,8 @@ function fitBm() {
 addEventListener('resize', () => { if (typeof S !== 'undefined' && S) fitBm(); });
 function render() {
   if (!S) return;
+  if (pressed && Date.now() - pressedAt < 2000) { renderLater = true; return; }   // see the pointerdown handler below
+  renderLater = false;
   applyTheme();
   const strip = $('#tabs'), keepScroll = strip.scrollLeft; strip.textContent = '';
   for (const t of S.tabs) {
@@ -131,7 +133,11 @@ function render() {
 }
 let drawT = null, pressed = false;
 function schedulePanel() { if (drawT) return; drawT = setTimeout(function again() { if (pressed) { drawT = setTimeout(again, 120); return; } drawT = null; if (S && S.panelOpen && panel) drawPanel(); }, 250); }
-addEventListener('pointerdown', () => { pressed = true; }, true); addEventListener('pointerup', () => { pressed = false; }, true); addEventListener('pointercancel', () => { pressed = false; }, true);
+/* While a mouse button is held down the page is not redrawn: a redraw replaces the very button being pressed, so its click is lost (a tab's x then needs a second click). The redraw happens right after the button is released; after 2 seconds it goes ahead anyway. */
+let pressedAt = 0, renderLater = false;
+const released = () => { pressed = false; setTimeout(() => { if (renderLater && !pressed) { renderLater = false; render(); } }, 0); };
+addEventListener('pointerdown', () => { pressed = true; pressedAt = Date.now(); }, true); addEventListener('pointerup', released, true); addEventListener('pointercancel', released, true);
+addEventListener('blur', () => { if (pressed) released(); });
 
 /* ---------- side panels ---------- */
 /* ---- Inspector ("what am I sending?") ---- */
