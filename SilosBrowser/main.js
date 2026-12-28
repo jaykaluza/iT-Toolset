@@ -486,9 +486,10 @@ const liveEnd = (d, ses, ok) => { const t = ownerTab(d, ses); if (!t) return; if
 /* While the panel is open (or a test runs) the browser engine also reports when a WebSocket closes and how much goes through it. */
 function wireSockets(t) {
   const d = t.wc.debugger; if (t.wsMap) return; t.wsMap = new Map();
-  t.inits = [];
+  t.inits = []; t.pageWorkers = new Set();
   d.on('message', (e, m, p, sid) => {
-    if (m === 'Target.attachedToTarget') { d.sendCommand('Network.enable', {}, p.sessionId).catch(() => {}); return; }   // frames of other sites and page workers run in processes of their own
+    if (m === 'Target.detachedFromTarget') { t.pageWorkers.delete(p.sessionId); return; }
+    if (m === 'Target.attachedToTarget') { if (p.targetInfo && p.targetInfo.type === 'worker') t.pageWorkers.add(p.sessionId); d.sendCommand('Network.enable', {}, p.sessionId).catch(() => {}); return; }   // frames of other sites and page workers run in processes of their own
     if ((m === 'Network.requestWillBeSent' || m === 'Network.webSocketCreated') && !t.probe) { t.inits.push({ url: live.bare(m === 'Network.webSocketCreated' ? p.url : p.request.url), t: Date.now(), sid: sid || '', frameId: p.frameId || '', init: p.initiator || null }); if (t.inits.length > 1000) t.inits.shift(); }
     if (p && p.requestId && sid) p.requestId = sid + p.requestId;
     if (m === 'Network.webTransportCreated') { liveLog.open(t.id, 'wt' + p.transportId, { url: p.url, type: 'webTransport', bg: !t.probe && t.id !== activeId }); return; }
@@ -509,7 +510,7 @@ const liveCtx = (t, more) => Object.assign({ pageHost: t.topHost || policy.hostO
 function cpuShare(t) {
   let pid = 0; try { pid = t.wc.getOSProcessId(); } catch (e) { return null; } const m = app.getAppMetrics().find(x => x.pid === pid), c = m && m.cpu && m.cpu.cumulativeCPUUsage; if (typeof c !== 'number') return null;
   const now = Date.now(), o = t.cpuMark; if (!o || o.pid !== pid) { t.cpuMark = { pid, c, t: now, share: null }; return null; }
-  if (now - o.t < 2500) return o.share; const share = Math.max(0, (c - o.c) / ((now - o.t) / 1000)); t.cpuMark = { pid, c, t: now, share }; return share;
+  if (now - o.t < 2500) return o.share; const share = Math.max(0, (c - o.c) / ((now - o.t) / 1000)); t.cpuMark = { pid, c, t: now, share, hot: share > 0.7 ? (o.hot || 0) + 1 : 0 }; return share;
 }
 /* the full address as it was requested, for the Details part of the panel; a user name or password written into an address is not shown */
 const liveStr = e => { try { const u = new URL(e.url); if (u.password || u.username) { u.username = u.username && 'hidden'; u.password = u.password && 'hidden'; } return u.href; } catch (x) { return e.url; } };
@@ -557,12 +558,12 @@ async function liveGet() {
   for (const e of liveLog.of(t.id).list) if (!e.init) { const x = live.matchInit(t.inits, e); if (x) e.init = x; }
   if (Date.now() - (t.offAt || 0) > 3000) { t.offAt = Date.now(); try { const r = await t.wc.executeJavaScriptInIsolatedWorld(1005, [{ code: offscreen.SCAN }]); t.off = Array.isArray(r) ? r : []; } catch (e) { /* page is changing */ } }
   const T = liveLog.of(t.id), known = new Set((t.wsMap || new Map()).values()); for (const e of T.list) e.known = known.has(e);
-  const ctx = liveCtx(t, { cpu: cpuShare(t), media: t.wc.isCurrentlyAudible() || (t.off || []).some(x => x.kind === 'media') || t.media.size > 0 });
+  const ctx = liveCtx(t, { cpu: cpuShare(t), steady: !!t.cpuMark && t.cpuMark.hot >= 3, workers: t.pageWorkers.size > 0,   /* steady: busy for about 8 seconds, so a heavy page load is not reported */ media: t.wc.isCurrentlyAudible() || (t.off || []).some(x => x.kind === 'media') || t.media.size > 0 });
   const j = live.judge(T.list, ctx), hid = offscreen.judge(t.off || [], ctx), all = live.sum([...j.findings, ...hid]), by = new Map();
-  for (const e of T.list) { let h = by.get(e.host); if (!h) by.set(e.host, h = { host: e.host, name: ctx.name(e.host), own: ctx.reg(e.host) === ctx.reg(ctx.pageHost), tracker: ctx.tracker(e.host), listed: ctx.listed('https://' + e.host + '/'), n: 0, open: 0, blocked: 0, up: 0, ip: '', last: 0, d: [], plain: false, rule: hostRuleOf(e.host) }); h.n++; h.d.push(e); if (e.state === 'open') h.open++; if (e.state === 'blocked') h.blocked++; h.up += e.up + e.bytesOut; if (e.ip) h.ip = e.ip; h.last = Math.max(h.last, e.t); if (/^(http|ws)$/.test(e.scheme) && !ctx.local(e.host)) h.plain = true; }
+  for (const e of T.list) { let h = by.get(e.host); if (!h) by.set(e.host, h = { host: e.host, name: ctx.name(e.host), own: ctx.reg(e.host) === ctx.reg(ctx.pageHost), tracker: ctx.tracker(e.host), listed: ctx.listed('https://' + e.host + '/'), n: 0, open: 0, blocked: 0, up: 0, ip: '', last: 0, d: [], plain: false, rule: ruleHostOf(e.host) }); h.n++; h.d.push(e); if (e.state === 'open') h.open++; if (e.state === 'blocked') h.blocked++; h.up += e.up + e.bytesOut; if (e.ip) h.ip = e.ip; h.last = Math.max(h.last, e.t); if (/^(http|ws)$/.test(e.scheme) && !ctx.local(e.host)) h.plain = true; }
   return { page: true, host: ctx.pageHost, verdict: all.verdict, findings: all.findings, doing: j.doing, cpu: ctx.cpu, open: T.list.filter(e => e.state === 'open').sort((a, b) => a.t - b.t).slice(-40).map(liveRow), hosts: [...by.values()].sort((a, b) => b.open - a.open || b.last - a.last).slice(0, 60).map(h => Object.assign(h, { d: h.d.slice(-30).reverse().map(liveDetail), ago: Math.round((Date.now() - h.last) / 1000), last: 0 })), hidden: (t.off || []).slice(0, 20).map(i => ({ kind: i.kind, how: offscreen.HOW[i.how] || '', src: policy.hostOf(i.src || ''), what: i.what || '' })), test: probeView() };
 }
-setInterval(() => { for (const t of tabs.values()) if (t.liveAsk && Date.now() - t.liveAsk > 8000) { t.liveAsk = 0; if (!t.wc.isDestroyed() && t.wc.debugger.isAttached()) { t.wc.debugger.sendCommand('Network.disable').catch(() => {}); t.wc.debugger.sendCommand('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }).catch(() => {}); } t.autoAtt = false; t.inits = []; } }, 4000);
+setInterval(() => { for (const t of tabs.values()) if (t.liveAsk && Date.now() - t.liveAsk > 8000) { t.liveAsk = 0; if (!t.wc.isDestroyed() && t.wc.debugger.isAttached()) { t.wc.debugger.sendCommand('Network.disable').catch(() => {}); t.wc.debugger.sendCommand('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }).catch(() => {}); } t.autoAtt = false; t.inits = []; if (t.pageWorkers) t.pageWorkers.clear(); } }, 4000);
 
 /* ---- Site test: opens the address in a hidden page of its own (new, empty, signed out), types made-up details without pressing any button, and records what the page does. ---- */
 let probeRun = null; const rand = n => require('crypto').randomBytes(n).toString('hex');
@@ -975,6 +976,8 @@ function m365Protect(tab, url, e) {
 /* Per-host rules from the privacy report. Apply to everything a page loads, never to the page you navigate to yourself. */
 const NEUTRAL = { image: 'silo-empty://x/e.gif', script: 'silo-empty://x/e.js', stylesheet: 'silo-empty://x/e.css', subFrame: 'silo-empty://x/e.html', xhr: 'silo-empty://x/e.txt', ping: 'silo-empty://x/e.txt', other: 'silo-empty://x/e.txt' };
 const EMPTY = { gif: ['image/gif', Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')], js: ['application/javascript', ';'], css: ['text/css', '/* */'], html: ['text/html', '<body></body>'], txt: ['text/plain', ''] };
+/* the name the rule was made for: the host itself or a domain above it */
+function ruleHostOf(host) { const r = store.data.hostRules || {}; for (let h = String(host).toLowerCase(); h.includes('.'); h = h.slice(h.indexOf('.') + 1)) if (r[h]) return h; return ''; }
 function hostRuleOf(host) { const r = store.data.hostRules; if (!r) return ''; host = String(host).toLowerCase(); for (let h = host; h.includes('.'); h = h.slice(h.indexOf('.') + 1)) if (r[h]) return r[h]; return ''; }
 function inspectMeta(d) {
   let u; try { u = new URL(d.url); } catch (e) { return null; }

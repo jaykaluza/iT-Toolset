@@ -622,3 +622,9 @@ test('the code behind a connection: matching and excerpt', () => {
   const m = 'x;'.repeat(5000) + 'fetch("/z")' + ';y'.repeat(5000), r = L.excerpt(m, 0, 10000); assert.ok(r.hit.startsWith('fetch("/z")')); assert.ok((r.before + r.hit + r.after).length < 700); assert.equal(L.excerpt('a', 5, 0), null);
   assert.equal(L.frames({ stack: { callFrames: [], parent: { callFrames: [{ functionName: 'go', url: 'https://a.test/s.js', lineNumber: 3, columnNumber: 2, scriptId: '7' }] } } })[0].fn, 'go'); assert.equal(L.fileOf(''), 'code built from text');
 });
+test('coin miner signs: caught, without false alarms', () => {
+  const L = require('../src/live'), ctx = m => Object.assign({ pageHost: 'a.example', reg: h => h.split('.').slice(-2).join('.'), listed: () => false, tracker: () => false, local: () => false }, m), e = (type, host, path) => ({ type, host, path, port: '', scheme: 'https', state: 'done', t: 0, up: 0, bytesOut: 0 }), lv = (l, m) => { const f = L.judge(l, ctx(m)).findings.find(x => x.code === 'miner' || x.code === 'cpu'); return f ? f.level + ':' + f.code : ''; };
+  assert.equal(lv([e('script', 'cdn.test', '/lib/coinhive.min.js')]), 'high:miner'); assert.equal(lv([e('webSocket', 'ws.webminepool.com', '/')]), 'high:miner');
+  assert.equal(lv([e('mainFrame', 'github.com', '/xmrig/xmrig'), e('xhr', 'github.com', '/xmrig/xmrig/tree')]), '');
+  assert.equal(lv([], { cpu: 0.99, workers: true, steady: true }), 'warn:cpu'); assert.equal(lv([], { cpu: 0.99, workers: true, steady: false }), ''); assert.equal(lv([], { cpu: 0.99, steady: true }), 'info:cpu'); assert.equal(lv([], { cpu: 0.99, workers: true, media: true }), 'info:cpu'); assert.equal(lv([], { cpu: 0.3, workers: true }), '');
+});

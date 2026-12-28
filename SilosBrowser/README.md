@@ -59,6 +59,8 @@ Not covered: a brand-new fake page with no warning signs, pop-out windows (passw
 View menu > **Live connections**, or right-click a page. The panel lists what is open right now, every server the page used, and what the page hides: invisible layers over the page, hidden fields that ask for card or personal details, hidden players and frames.
 **Details** under a connection shows the full address and which script, line and function opened it; **Show the code** shows that piece of the site's own code. Silos can only tell this for connections made while the panel is open, so use **Reload and record from the start** for the earlier ones. Addresses can contain session keys: look before you share one.
 **Test this site** opens the address in a hidden, empty silo where you are not signed in, for about 15 seconds. It types a made-up name and password, presses nothing, and reports in plain words what the site did (sent the password early, put a command on the clipboard, started a download, and so on). The site sees one more visitor from your connection. A clean result is not proof that a site is safe.
+**Block** next to a server stops every new connection to it, in every tab, until you press Unblock. A live channel that was already open keeps running until you reload the page; the panel says so and offers **Reload**.
+Heavy processor use for about 8 seconds, done out of sight, is reported as a possible coin miner. Games and online editors can trigger it too, and a miner that uses little of the processor is not noticed.
 WebRTC (calls) is not listed. The lists are kept in memory only.
 
 ## Containers, labels, vault and guard (layers button)
