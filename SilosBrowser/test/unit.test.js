@@ -564,6 +564,8 @@ test('performance monitor: rolling stats, page data cleaning and plain-language 
   assert.equal(d.status, 'bad'); assert.ok(d.findings.some(x => /dropped/i.test(x.title) && /CPU/.test(x.text)));
   b = base(); b.video.stallsData = 4; b.video.ahead = 0.3; b.net.avg = 700; b.net.min = 650; d = P.diagnose(b);
   assert.ok(d.findings.some(x => /ran out of data/.test(x.title) && /internet link/.test(x.text))); assert.ok(d.findings.some(x => /slow \(700 ms\)/.test(x.title)));
+  b = base(); b.video.stallsData = 1; b.video.stallAhead = 0.4; b.video.ahead = 35; d = P.diagnose(b);
+  assert.ok(d.findings.some(x => /down to 0\.4 s/.test(x.text)) && !d.findings.some(x => /35\.0 s/.test(x.text)));   // reports the buffer at the stall, not the buffer now
   b = base(); b.video.stallsRender = 2; b.silos.lagMax = 600; d = P.diagnose(b);
   assert.ok(d.findings.some(x => /froze/.test(x.title) && /unresponsive/.test(x.text))); assert.ok(d.findings.some(x => /browser itself was busy/.test(x.title)));
   b = base(); b.silos.reqMax = 900; b.silos.reqP95 = 120; assert.ok(P.diagnose(b).findings.some(x => /checking page requests/.test(x.title)));

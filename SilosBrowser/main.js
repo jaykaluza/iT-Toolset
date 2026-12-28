@@ -583,7 +583,7 @@ const perfOs = require('os');
 const perfHook = { req: new perfLib.Ring(30000), hdr: new perfLib.Ring(30000), snd: new perfLib.Ring(30000), lag: new perfLib.Ring(30000) };
 const perfWrap = (kind, cb) => { const t0 = performance.now(); let done = false; return r => { if (!done) { done = true; try { perfHook[kind].add(performance.now() - t0); } catch (e) { /* never matters */ } } cb(r); }; };
 { let last = performance.now(); setInterval(() => { const n = performance.now(); perfHook.lag.add(Math.max(0, n - last - 250)); last = n; }, 250).unref(); }
-const perfS = { lastAsk: 0, record: false, timer: null, tick: 0, tabId: null, url: '', samples: [], probes: [], stalls: [], log: [], cur: null, cpuPrev: null, stallRun: 0, stallKind: '', lastLog: {}, top: [], sys: { cpu: 0, memFreePct: null, battery: false, gpuDecode: '', gpuComp: '' }, chunk: { med: 0, max: 0 }, conn: { et: '', rtt: 0, dl: 0 } };
+const perfS = { adv: 0, stallWarm: false, stallAhead: 0, lastAsk: 0, record: false, timer: null, tick: 0, tabId: null, url: '', samples: [], probes: [], stalls: [], log: [], cur: null, cpuPrev: null, stallRun: 0, stallKind: '', lastLog: {}, top: [], sys: { cpu: 0, memFreePct: null, battery: false, gpuDecode: '', gpuComp: '' }, chunk: { med: 0, max: 0 }, conn: { et: '', rtt: 0, dl: 0 } };
 const perfLog = (key, text) => { const now = Date.now(); if (perfS.lastLog[key] && now - perfS.lastLog[key] < 8000) return; perfS.lastLog[key] = now; const d = new Date(now); perfS.log.push({ time: [d.getHours(), d.getMinutes(), d.getSeconds()].map(x => String(x).padStart(2, '0')).join(':'), text }); if (perfS.log.length > 60) perfS.log.shift(); };
 function perfCpu() { const c = perfOs.cpus(); let idle = 0, tot = 0; for (const x of c) { for (const k in x.times) tot += x.times[k]; idle += x.times.idle; } const p = perfS.cpuPrev; perfS.cpuPrev = { idle, tot }; if (!p || tot === p.tot) return perfS.sys.cpu; return Math.max(0, Math.min(100, 100 * (1 - (idle - p.idle) / (tot - p.tot)))); }
 async function perfProbe(t) {
@@ -607,7 +607,7 @@ async function perfTick() {
     }).sort((a, b) => b.cpu - a.cpu).slice(0, 6);
   } catch (e) { perfS.top = []; }
   if (!t || t.special || !/^https?:/i.test(t.url || '')) { perfS.cur = null; perfS.samples = []; return; }
-  if (perfS.tabId !== t.id || perfS.url.split('#')[0] !== t.url.split('#')[0]) { perfS.tabId = t.id; perfS.url = t.url; perfS.samples = []; perfS.probes = []; perfS.stalls = []; perfS.stallRun = 0; }
+  if (perfS.tabId !== t.id || perfS.url.split('#')[0] !== t.url.split('#')[0]) { perfS.tabId = t.id; perfS.url = t.url; perfS.samples = []; perfS.probes = []; perfS.stalls = []; perfS.stallRun = 0; perfS.adv = 0; }
   let page = null;
   try { page = perfLib.cleanPage(await Promise.race([t.wc.executeJavaScript(perfLib.PAGE_EXPR, false), new Promise(r => setTimeout(() => r(null), 900))])); } catch (e) { page = null; }
   if (page) {
@@ -615,8 +615,13 @@ async function perfTick() {
     const vs = page.v.filter(v => v.w > 0 || v.rs > 0); const main = vs.slice().sort((a, b) => (b.vis - a.vis) || (b.w * b.h - a.w * a.h))[0] || null;
     const prev = perfS.samples.length ? perfS.samples[perfS.samples.length - 1] : null;
     const st = perfLib.stepVideo(prev && prev.v, main, prev ? (now - prev.ts) / 1000 : 1);
-    if (st.stalled) { perfS.stallRun++; perfS.stallKind = st.kind; } else { if (perfS.stallRun >= 1 && st.playing) { perfS.stalls.push({ ts: now, kind: perfS.stallKind }); perfLog('stall' + now, 'The video stopped for about ' + perfS.stallRun + ' s (' + (perfS.stallKind === 'data' ? 'waiting for data' : 'had data but did not play it') + ', buffer ' + (main ? main.ahead.toFixed(1) : '?') + ' s)'); } perfS.stallRun = 0; }
-    perfS.samples.push({ ts: now, v: main, hid: page.hid }); if (perfS.samples.length > 40) perfS.samples.shift();
+    /* The first seconds of a video, and the seconds after a jump, always load and drop a few frames: they are not counted. A video is "warm" after 6 seconds of playing normally. */
+    if (!main || !st.playing || st.seek || (prev && prev.v && main.t < prev.v.t - 1)) perfS.adv = 0;
+    else if (prev && prev.v && !st.stalled && main.t > prev.v.t) perfS.adv++;
+    const warm = perfS.adv >= 6;
+    if (st.stalled) { if (!perfS.stallRun) { perfS.stallWarm = warm; perfS.stallAhead = main.ahead; } perfS.stallRun++; perfS.stallKind = st.kind; perfS.stallAhead = Math.min(perfS.stallAhead, main.ahead); }
+    else { if (perfS.stallRun >= 1 && st.playing && perfS.stallWarm) { perfS.stalls.push({ ts: now, kind: perfS.stallKind, ahead: perfS.stallAhead }); perfLog('stall' + now, 'The video stopped for about ' + perfS.stallRun + ' s (' + (perfS.stallKind === 'data' ? 'waiting for data' : 'had data but did not play it') + ', buffer was ' + perfS.stallAhead.toFixed(1) + ' s)'); } perfS.stallRun = 0; }
+    perfS.samples.push({ ts: now, v: main, hid: page.hid, warm }); if (perfS.samples.length > 40) perfS.samples.shift();
     if (main && prev && prev.v) { const dt = main.total - prev.v.total, dd = main.dropped - prev.v.dropped; if (dt >= 15 && dd / dt >= 0.1) perfLog('drop', 'Dropped ' + dd + ' of ' + dt + ' frames in the last second'); }
     perfS.cur = { present: !!main, main, hid: page.hid };
   } else perfS.cur = null;
@@ -630,10 +635,10 @@ function perfBundle() {
   const now = Date.now(); const t = tabs.get(activeId); const cur = perfS.cur, main = cur && cur.main;
   let video = null;
   if (main) {
-    const old = perfS.samples.find(s => s.v && now - s.ts <= 12000), first = old && old.v;
+    const old = perfS.samples.find(s => s.v && s.warm && now - s.ts <= 12000), first = old && old.v;
     const dT = first ? main.total - first.total : 0, dD = first ? main.dropped - first.dropped : 0;
     video = { present: true, playing: !main.paused && !main.ended && main.rs > 0, w: main.w, h: main.h, ahead: main.ahead, rs: main.rs, hidden: !!cur.hid,
-      dropPct: dT >= 20 ? Math.max(0, perfLib.pct(dD, dT)) : 0, stallsData: perfS.stalls.filter(s => s.kind === 'data').length + (perfS.stallRun && perfS.stallKind === 'data' ? 1 : 0), stallsRender: perfS.stalls.filter(s => s.kind === 'render').length + (perfS.stallRun && perfS.stallKind === 'render' ? 1 : 0) };
+      dropPct: dT >= 20 ? Math.max(0, perfLib.pct(dD, dT)) : 0, stallsData: perfS.stalls.filter(s => s.kind === 'data').length + (perfS.stallRun && perfS.stallWarm && perfS.stallKind === 'data' ? 1 : 0), stallsRender: perfS.stalls.filter(s => s.kind === 'render').length + (perfS.stallRun && perfS.stallWarm && perfS.stallKind === 'render' ? 1 : 0), stallAhead: Math.min(...perfS.stalls.filter(s => s.kind === 'data').map(s => s.ahead), perfS.stallRun && perfS.stallWarm && perfS.stallKind === 'data' ? perfS.stallAhead : Infinity), warm: perfS.adv >= 6 };
   }
   const ok = perfS.probes.filter(p => now - p.ts < 60000), good = ok.filter(p => p.ok).map(p => p.ms);
   const avg = good.length ? good.reduce((a, b) => a + b, 0) / good.length : 0, sd = good.length > 1 ? Math.sqrt(good.reduce((s, x) => s + (x - avg) ** 2, 0) / good.length) : 0;
@@ -2258,6 +2263,7 @@ handle('settings:set', patch => {
   const s = S(); const p = patch || {};
   if (['all', 'third-party', 'none'].includes(p.cookieMode)) s.cookieMode = p.cookieMode;
   for (const k of ['keepHistory', 'httpsOnly', 'blockTrackers', 'warnRiskyLinks', 'threatCheck', 'threatFeeds', 'hideAds', 'protectM365', 'protectGoogle', 'speedDialVisited', 'updateNotify', 'freezeBackground', 'quic']) if (typeof p[k] === 'boolean') s[k] = p[k];
+  if (typeof p.quic === 'boolean') s.quicChosen = true;
   if (p.freezeBackground === false) for (const t of tabs.values()) thaw(t);
   if (policy.SEARCH[p.searchEngine]) s.searchEngine = p.searchEngine;
   if ([7, 30, 90, 365].includes(p.historyDays)) { s.historyDays = p.historyDays; if (hist) hist.prune(s.historyDays); }
@@ -2887,8 +2893,8 @@ function createWindow() {
   if (WINDOW_MODE) { win.setTitle(APP_NAME + ' \u2013 separate window'); win.on('page-title-updated', ev => ev.preventDefault()); }
 }
 
-/* QUIC (HTTP/3) is off unless you turn it on in the VPN panel. Switches must be set before the browser starts, so the saved choice is read from the state file here (a restart applies a change). */
-let quicOn = false; try { quicOn = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'silo-browser-state.json'), 'utf8')).settings.quic === true; } catch (e) { /* first start or unreadable: off */ }
+/* QUIC (HTTP/3) is on unless you turned it off in the VPN panel. Switches must be set before the browser starts, so the saved choice is read from the state file here (a restart applies a change). Only an explicit choice counts: 0.1.71 saved "off" as a default, which is not a choice. */
+let quicOn = true; try { const st = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'silo-browser-state.json'), 'utf8')).settings || {}; quicOn = st.quicChosen ? st.quic !== false : true; } catch (e) { /* first start or unreadable: on */ }
 for (const sw of ['disable-background-networking', ...(DRM ? [] : ['disable-component-update']), 'disable-sync', 'disable-domain-reliability', 'no-pings', 'disable-client-side-phishing-detection', ...(quicOn ? [] : ['disable-quic']), 'disable-default-apps', 'no-default-browser-check', 'no-first-run']) app.commandLine.appendSwitch(sw);
 app.commandLine.appendSwitch('disable-features', 'OptimizationHints,MediaRouter,Translate,InterestFeedContentSuggestions,CalculateNativeWinOcclusion');
 /* DRM edition: let castLabs' component updater install the Widevine module before the first window (waits at most 90 s, so an offline start still opens). */
@@ -2900,6 +2906,7 @@ app.whenReady().then(widevineGate).then(() => {
   startupLog('started ' + app.getVersion() + ' on ' + process.platform + ' ' + process.arch);
   store = new Store(app.getPath('userData'));
   store.noteVersion(app.getVersion());
+  if (!store.data.settings.quicChosen) store.data.settings.quic = true;   // never chosen: follow the default (see quicOn above)
   /* Containers are always available (the old "strict mode" switch is gone). Tabs are Isolated unless you pick a container; Microsoft 365 and Google sign-ins get theirs automatically. */
   if ('strictIsolation' in store.data.settings) { delete store.data.settings.strictIsolation; store.save(); }
   applyTheme(); setupCapture();

@@ -63,7 +63,7 @@ function diagnose(b) {
     if (vid.dropPct >= 10) add('bad', 'Many video frames are being dropped (' + vid.dropPct.toFixed(1) + '%)', 'The picture stutters because frames are skipped. ' + dropCause(b));
     else if (vid.dropPct >= 3) add('warn', 'Some video frames are being dropped (' + vid.dropPct.toFixed(1) + '%)', dropCause(b));
     if (vid.stallsData > 0) add(vid.stallsData >= 3 ? 'bad' : 'warn', 'The video ran out of data ' + vid.stallsData + (vid.stallsData === 1 ? ' time' : ' times') + ' in the last minute',
-      'It paused to wait for more data (buffer ' + vid.ahead.toFixed(1) + ' s). ' + netCause(b));
+      'It paused to wait for more data (the buffer was down to ' + (Number.isFinite(vid.stallAhead) ? vid.stallAhead : vid.ahead).toFixed(1) + ' s). ' + netCause(b));
     if (vid.stallsRender > 0) add(vid.stallsRender >= 3 ? 'bad' : 'warn', 'The picture froze ' + vid.stallsRender + (vid.stallsRender === 1 ? ' time' : ' times') + ' although data had arrived',
       'The video had data buffered but did not play it, so the delay is inside this PC or the browser, not the internet. ' + renderCause(b));
   }
