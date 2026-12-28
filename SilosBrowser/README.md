@@ -50,6 +50,17 @@ secrets in addresses/Referer, unencrypted sends, pages reaching your local netwo
 - "Hide empty ad boxes" (Settings) removes the blank Advertisement spaces left by blocked ads.
 Heuristics, not a guarantee. The threat lists could not be downloaded in the build sandbox, so that part is untested against live data.
 
+## Link scanner
+Silos looks at every link on the open page and outlines risky (amber) and dangerous (red) ones; dangerous ones are stopped when clicked. Resting on a link shows where it really goes. Right-click a link and choose **Where does this link go?** to see every redirect on the way, or right-click the page for **Links on this page**. The check opens links without your cookies. It never follows links by itself in webmail, or links that look like one-time or action links (sign in, confirm, unsubscribe), because opening those can use them up.
+Some sites show a clean page to checkers and a bad one to you. So Silos also compares where your real click lands with what the check saw, checks a flagged link again at the moment you click, and, when a page you reached that way asks for a password, holds what the page sends until you decide. Both switches are in Settings (scan links; follow links to see where they go).
+Not covered: a brand-new fake page with no warning signs, pop-out windows (password question), and live connections that were already open. Adverts and regional sites can cause a false alarm.
+
+## Live connections and site test
+View menu > **Live connections**, or right-click a page. The panel lists what is open right now, every server the page used, and what the page hides: invisible layers over the page, hidden fields that ask for card or personal details, hidden players and frames.
+**Details** under a connection shows the full address and which script, line and function opened it; **Show the code** shows that piece of the site's own code. Silos can only tell this for connections made while the panel is open, so use **Reload and record from the start** for the earlier ones. Addresses can contain session keys: look before you share one.
+**Test this site** opens the address in a hidden, empty silo where you are not signed in, for about 15 seconds. It types a made-up name and password, presses nothing, and reports in plain words what the site did (sent the password early, put a command on the clipboard, started a download, and so on). The site sees one more visitor from your connection. A clean result is not proof that a site is safe.
+WebRTC (calls) is not listed. The lists are kept in memory only.
+
 ## Containers, labels, vault and guard (layers button)
 - Sensitivity labels per container: Public, Internal, Confidential, Restricted. They set how long shared items live, whether they are wiped when the last tab closes, and (Restricted) force third-party cookies off and forbid page-opened tabs.
 - Encrypted vault per container (AES-256-GCM, memory only). Right-click: "Send selection to <container> vault" / "Paste from vault". Only tabs in the same container can read items; isolated silos and other containers cannot. It protects against other tabs and pages, not against malware already on your computer.

@@ -40,3 +40,11 @@ webFrame.executeJavaScript('(' + function () {
   addEventListener('mouseup', cancel, true); addEventListener('dragstart', cancel, true); addEventListener('wheel', cancel, true); addEventListener('blur', cancel);
   addEventListener('click', e => { if (held) { held = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 })();
+
+/* A password field is being used: tell the browser THAT it happens (never what is typed), so it can check the page again and hold what the page sends if the page looks risky. */
+(function () {
+  const isPw = e => { const t = e.composedPath ? e.composedPath()[0] : e.target; return e.isTrusted && t && t.tagName === 'INPUT' && t.type === 'password'; };
+  let last = 0;
+  addEventListener('focusin', e => { if (isPw(e)) ipcRenderer.send('pw:focus'); }, true);
+  addEventListener('beforeinput', e => { if (isPw(e) && Date.now() - last > 400) { last = Date.now(); ipcRenderer.send('pw:typing'); } }, true);
+})();

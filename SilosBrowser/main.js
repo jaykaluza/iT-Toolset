@@ -204,13 +204,13 @@ const feedFor = url => feeds ? feeds.check(url) : { hit: false };
 const trusted = host => (S().trustedSites || []).some(t => host === t || host.endsWith('.' + t));
 /* Press and hold / "Check something else": follow the redirects by itself (no cookies, only to public hosts), check every step, and keep the whole chain with the result.
    It lives in memory with the other results (never saved to disk) and is erased with "Clear" or when Silos closes. */
-async function autoFollow(r) {
+async function autoFollow(r, auto) {
   if (!r || !r.url || r.follow) return;
   r.follow = { busy: true };
   try {
-    const raw = await followChain(r.url);
+    const raw = await followChain(r.url, auto);
     const hops = raw.map(p => ({ url: p.url, status: p.status, note: p.note || '', assess: assessUrlFull(p.url) }));
-    const redirected = hops.some(p => p.status >= 300 && p.status < 400);
+    const redirected = hops.some(p => (p.status >= 300 && p.status < 400) || /sends you on by itself/.test(p.note));
     const rank = { ok: 0, suspicious: 1, danger: 2 }; let worst = 'ok'; for (const p of hops) if ((rank[p.assess.verdict] || 0) > rank[worst]) worst = p.assess.verdict;
     const tips = [], first = hops[0], last = hops[hops.length - 1];
     const reg = u => policy.registrable(policy.hostOf(u)) || policy.hostOf(u);
@@ -223,7 +223,7 @@ async function autoFollow(r) {
     if (hops.some(p => /^Could not reach/.test(p.note))) tips.push('A step could not be reached, so the chain may continue further than shown.');
     if (!tips.length) tips.push('No step has a known warning sign. This is not a guarantee.');
     if (worst !== 'ok') tips.push('Safest: type the address of the site you want yourself instead of following this link.');
-    r.follow = { busy: false, redirected, hops, final: last ? last.url : r.url, verdict: worst, tips };
+    r.follow = { busy: false, partial: hops.some(p => /^Not followed/.test(p.note)), redirected, hops, final: last ? last.url : r.url, verdict: worst, tips };
   } catch (e) { r.follow = { busy: false, redirected: false, hops: [], error: String(e.message || e).slice(0, 100), tips: [] }; }
 }
 function assessUrlFull(url) { const a = phish.assessUrl(url, { feed: feedFor(url) }); if (a.host && trusted(a.host)) { a.trusted = true; } return a; }
@@ -245,32 +245,490 @@ function checkTab(tab, final) {
   if (!S().threatCheck || !tab.wc || tab.wc.isDestroyed() || !/^https?:/i.test(tab.url || '')) { tab.threat = null; return; }
   const fast = assessUrlFull(tab.url);
   if (!final) { setThreat(tab, fast, fast.verdict === 'danger'); return; }
-  tab.wc.executeJavaScriptInIsolatedWorld(1002, [{ code: PAGE_CODE }]).then(info => {
+  return tab.wc.executeJavaScriptInIsolatedWorld(1002, [{ code: PAGE_CODE }]).then(info => {
     if (!info || tab.wc.isDestroyed() || tab.url === '' || tab.special || !/^https?:/i.test(info.url)) return; let a;
     try { a = phish.assessPage(info, { feed: feedFor(info.url) }); } catch (e) { a = fast; }
     const h = phish.parts(info.url); if (h && trusted(h.host)) a.trusted = true; a.cert = certFor(a.host); if (a.cert && a.cert.reasons.length) { a.reasons = a.reasons.concat(a.cert.reasons); Object.assign(a, phish.verdictOf(a.reasons)); }
+    if (arrivalRisky(tab) && tab.arrival.differs) { a.reasons = a.reasons.concat([{ level: tab.arrival.flagged || info.hasPassword ? 'warn' : 'info', code: 'cloak', text: 'The link you used led to ' + policy.hostOf(tab.arrival.expected) + ' when Silos checked it, but brought you to ' + a.host + '. Some sites do this to hide bad pages from checks; ads and regional sites do it too.' }]); Object.assign(a, phish.verdictOf(a.reasons)); }
     a.title = info.title; a.hasPassword = info.hasPassword; a.frames = summarizeFrames(info.hiddenFrames || [], info.url); setThreat(tab, a, true);
   }).catch(() => setThreat(tab, fast, fast.verdict === 'danger'));
 }
-async function followChain(start) {
-  const hops = []; let url = start; const ses = await appSession(tabs.get(activeId));
+/* Where a page's own markup sends the visitor: <meta http-equiv=refresh>, or a short page whose script just sets location. Empty if none. */
+function pageRedirect(html) {
+  const m = /<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]*content\s*=\s*["']?\s*\d+\s*;\s*url\s*=\s*['"]?([^'"\s>]+)/i.exec(html);
+  if (m) return m[1];
+  if (html.length < 3000) { const j = /(?:window\.|document\.|top\.)?location(?:\.href\s*=|\.replace\s*\(|\.assign\s*\(|\s*=)\s*["'](https?:\/\/[^"']+)["']/i.exec(html); if (j) return j[1]; }
+  return '';
+}
+/* The headers a normal tab sends when it opens a page (learned from the last real page load), so a site cannot tell the check from a visit by its headers. No cookies, no referrer. */
+let navHeaders = null;
+const NAV_KEEP = /^(user-agent|accept|accept-encoding|accept-language|upgrade-insecure-requests|sec-ch-ua(-mobile|-platform)?|sec-fetch-(site|mode|user|dest)|sec-gpc|dnt)$/i;
+function learnNavHeaders(h) { const o = {}; for (const [k, v] of Object.entries(h)) if (NAV_KEEP.test(k)) o[k] = String(v); if (Object.keys(o).length > 5) navHeaders = o; }
+const VISIT = { 'sec-fetch-site': 'none', 'sec-fetch-mode': 'navigate', 'sec-fetch-user': '?1', 'sec-fetch-dest': 'document' };   // what the address bar sends
+function checkHeaders(own) {
+  const o = {}, has = k => Object.keys(o).some(x => x.toLowerCase() === k);
+  for (const [k, v] of Object.entries(navHeaders || own)) o[k] = VISIT[k.toLowerCase()] || v;
+  for (const [k, v] of Object.entries(own)) if (!has(k.toLowerCase())) o[k] = VISIT[k.toLowerCase()] || v;
+  if (!has('accept')) o.Accept = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7';
+  if (!has('sec-fetch-user')) o['Sec-Fetch-User'] = '?1';
+  if (!has('upgrade-insecure-requests')) o['Upgrade-Insecure-Requests'] = '1';
+  return o;
+}
+/* Link checks run in a session of their own (in memory, no cookies), which dresses each request like a normal page visit. Never goes around the proxy. */
+const checkSessions = new Set();
+async function checkSession(tab) {
+  const px = proxiedFor(tab), name = px ? 'silo-check-proxied' : 'silo-check', ses = session.fromPartition(name);
+  if (!checkSessions.has(name)) { checkSessions.add(name); cleanUserAgent(ses); ses.webRequest.onBeforeSendHeaders((d, cb) => cb({ requestHeaders: checkHeaders(d.requestHeaders) })); }
+  await ses.setProxy(px ? { mode: 'fixed_servers', proxyRules: proxyRule(), proxyBypassRules: '<local>' } : { mode: 'direct' });
+  return ses;
+}
+/* auto: Silos follows by itself (nobody asked for this link), so it stops before a step that looks like a one-time or "do something" link. */
+async function followChain(start, auto) {
+  const hops = []; let url = start; const ses = await checkSession(tabs.get(activeId));
   for (let i = 0; i < 8; i++) {
     const p = phish.parts(url); if (!p || !/^https?$/.test(p.scheme)) break; if (policy.isPrivateHost(p.host) && !(TEST && process.env.SILO_ALLOW_LOCAL_FOLLOW)) { hops.push({ url, status: 0, note: 'Stopped: points to your own network' }); break; }
+    if (auto && linkscan.looksOneTime(url)) { hops.push({ url, status: 0, note: 'Not followed automatically: it looks like a one-time or action link' }); break; }
+    if (!(TEST && process.env.SILO_ALLOW_LOCAL_FOLLOW) && !proxiedFor(tabs.get(activeId)) && await resolvesToPrivate(ses, p.host)) { hops.push({ url, status: 0, note: 'Stopped: points to your own network' }); break; }
     const r = await new Promise(resolve => {
       let done = false; const fin = v => { if (!done) { done = true; clearTimeout(tm); try { req.abort(); } catch (e) { /* ignore */ } resolve(v); } };
       const req = net.request({ url, method: 'GET', redirect: 'manual', credentials: 'omit', useSessionCookies: false, session: ses });
       const tm = setTimeout(() => fin({ err: 'timed out' }), 7000);
       req.on('redirect', (status, method, loc) => fin({ status, loc }));
-      req.on('response', res => fin({ status: res.statusCode }));
+      req.on('response', res => {
+        const st = res.statusCode, ct = String(res.headers['content-type'] || '');
+        if (st !== 200 || !/html/i.test(String(ct))) return fin({ status: st });
+        /* an ordinary page can still pass you on by itself (meta refresh, or a page that is only a tiny script): read the start of it and follow that too */
+        let buf = ''; let ended = false; const finish = () => { if (ended) return; ended = true; fin({ status: st, loc: pageRedirect(buf), viaPage: true }); };
+        res.on('data', c => { buf += c.toString('utf8'); if (buf.length > 24000) finish(); }); res.on('end', finish); res.on('error', () => fin({ status: st }));
+      });
       req.on('error', e => fin({ err: String(e.message || e).slice(0, 80) }));
       req.end();
     });
     if (r.err) { hops.push({ url, status: 0, note: 'Could not reach: ' + r.err }); break; }
-    hops.push({ url, status: r.status, note: '' });
+    hops.push({ url, status: r.status, note: r.viaPage && r.loc ? 'the page sends you on by itself' : '' });
     if (r.loc) { try { url = new URL(r.loc, url).href; } catch (e) { break; } } else break;
   }
   return hops;
 }
+/* ---- Link scanner: looks at every web link on a page, marks the risky ones and blocks the dangerous ones ----
+   1. No network: the address itself (look-alikes, @ tricks, numbers, listed sites) and the text-versus-address check.
+   2. Links that hide their target (shorteners, "click" and tracking redirectors, addresses that carry another address) and links that already look odd
+      are followed the way the "Follow redirects" check does it: no cookies, no sign-in, public sites only, every step assessed.
+   Dangerous links get a red outline and are stopped on the way (a warning page, with the path), suspicious ones get an amber outline. */
+const linkscan = require('./src/linkscan');
+const linkVerdicts = new Map();   // original link address -> { level, reasons: [text] }; used when ANY tab is about to open it
+const linkChains = new Map();     // address -> { r: {url, follow}, t }
+const LINK_WORLD = 1004, LINK_TTL = 10 * 60 * 1000;
+const REDIRECTOR_HOST = /(^|\.)(l\.facebook\.com|lm\.facebook\.com|l\.instagram\.com|out\.reddit\.com|away\.vk\.com|safelinks\.protection\.outlook\.com|urldefense\.com|ad\.doubleclick\.net|click\.[a-z0-9-]+\.[a-z.]+|trk\.[a-z0-9-]+\.[a-z.]+|track\.[a-z0-9-]+\.[a-z.]+|links?\.[a-z0-9-]+\.[a-z.]+)$/i;
+const CARRIES_URL = /[?&][a-z_]{1,20}=(https?(%3A|:)(%2F|\/)(%2F|\/)|aHR0c)/i;
+function hidesTarget(href) {
+  const p = phish.parts(href); if (!p) return false;
+  return phish.SHORTENERS.has(p.host) || phish.SHORTENERS.has(p.reg) || REDIRECTOR_HOST.test(p.host) || (/(^|\.)google\.[a-z.]+$/.test(p.host) && /^\/url/.test(new URL(href).pathname)) || CARRIES_URL.test(href);
+}
+function linkFollowFor(href) {
+  const hit = linkChains.get(href); if (hit && Date.now() - hit.t < LINK_TTL) return hit.r;
+  const r = { url: href }; linkChains.set(href, { r, t: Date.now() }); if (linkChains.size > 600) linkChains.delete(linkChains.keys().next().value); return r;
+}
+/* the verdict of a followed chain, leaving out the plain "this is a shortener" note (which every shortened link has) */
+function chainLevel(f) {
+  let w = 'ok';
+  for (const h of (f && f.hops) || []) { const a = h.assess; if (!a) continue; const rs = (a.reasons || []).filter(x => x.code !== 'short'); const v = a.trusted ? 'ok' : phish.verdictOf(rs).verdict; w = linkscan.worse(w, v); }
+  return w;
+}
+function chainReasons(f) {
+  const out = [];
+  for (const h of (f && f.hops) || []) { const a = h.assess; if (!a || a.trusted) continue; for (const x of (a.reasons || [])) if (x.code !== 'short' && (x.level === 'high' || x.level === 'warn')) out.push(x.text); }
+  return [...new Set(out)].slice(0, 4);
+}
+const pathText = f => ((f && f.hops) || []).map(h => h.url).join('  \u2192  ');
+function linkVerdictFor(href, text, pageHost, hidden) {
+  const reg = h => policy.registrable(h) || h;
+  const ctx = { reg, brandOf: h => { const b = phish.brandOfHost(h); return b ? b.name : ''; }, pageHost };
+  const a = assessUrlFull(href), s = linkscan.analyze({ href, text, hidden }, ctx);
+  const host = policy.hostOf(href);
+  const staticLevel = a.trusted ? 'ok' : phish.verdictOf((a.reasons || []).filter(x => x.code !== 'short')).verdict;
+  const reasons = [...(a.trusted ? [] : (a.reasons || []).filter(x => x.code !== 'short' && (x.level === 'high' || x.level === 'warn')).map(x => x.text)), ...s.notes];
+  let level = linkscan.worse(staticLevel, s.level);
+  const f = (linkChains.get(href) || {}).r && linkChains.get(href).r.follow;
+  if (f && !f.busy) { level = linkscan.worse(level, chainLevel(f)); for (const t of chainReasons(f)) reasons.push(t); if (f.redirected && level !== 'ok') reasons.push('Path: ' + pathText(f)); }
+  return { level, reasons: [...new Set(reasons)].slice(0, 6), static: staticLevel, host };
+}
+let linkScanSeq = 0;
+const LINK_SIG = '(()=>{const l=document.links;return document.querySelectorAll("input[type=password]").length+"#"+l.length+"|"+(l[0]&&l[0].href)+"|"+(l[l.length>>1]&&l[l.length>>1].href)+"|"+(l[l.length-1]&&l[l.length-1].href)})()';
+setInterval(() => {   // a page that adds links after it loads (feeds, search results, mail): look again when the set of links changed
+  const t = tabs.get(activeId); if (!t || t.special || !t.wc || t.wc.isDestroyed() || !S().linkScan || !t.linksAt || t.linkScanning) return;
+  t.wc.executeJavaScriptInIsolatedWorld(LINK_WORLD, [{ code: LINK_SIG }]).then(sig => { if (typeof sig !== 'string') return; const pw = parseInt(sig, 10) || 0; if (pw > (t.pwCount || 0) && !(t.threat && t.threat.hasPassword)) checkTab(t, true); t.pwCount = pw;   // a sign-in form that appeared later
+    if (sig !== t.linkSig && !t.linkScanning) scanLinks(t); }).catch(() => {});
+}, 4000);
+async function scanLinks(tab) {
+  if (!S().linkScan || tab.special || !tab.wc || tab.wc.isDestroyed() || !/^https?:/i.test(tab.url || '')) return;
+  const my = tab.linkScanId = ++linkScanSeq, url0 = tab.url; let list;
+  try { list = await tab.wc.executeJavaScriptInIsolatedWorld(LINK_WORLD, [{ code: linkscan.COLLECT }]); tab.linkSig = await tab.wc.executeJavaScriptInIsolatedWorld(LINK_WORLD, [{ code: LINK_SIG }]); } catch (e) { return; }
+  tab.linksAt = Date.now();
+  if (!Array.isArray(list) || tab.linkScanId !== my || tab.url !== url0) return;
+  const pageHost = policy.hostOf(url0), pageReg = policy.registrable(pageHost) || pageHost;
+  const links = new Map(), todo = [], mail = linkscan.isWebmail(url0);   // never follow links of a message by itself: that can tell the sender you read it
+  for (const l of list.slice(0, 400)) {
+    if (!l || typeof l.href !== 'string' || !/^https?:\/\//i.test(l.href)) continue;
+    const v = linkVerdictFor(l.href, String(l.text || ''), pageHost, !!l.hidden);
+    links.set(l.href, { href: l.href, text: String(l.text || '').slice(0, 120), hidden: !!l.hidden, level: v.level, reasons: v.reasons });
+    const off = (policy.registrable(v.host) || v.host) !== pageReg;
+    if (off && S().linkResolve !== false && (!policy.isPrivateHost(v.host) || (TEST && process.env.SILO_ALLOW_LOCAL_FOLLOW)) && (hidesTarget(l.href) || v.level !== 'ok') && !mail && !linkscan.looksOneTime(l.href)) todo.push(l.href);
+  }
+  tab.links = links; tab.linkScanning = true;
+  const apply = () => {
+    if (tab.linkScanId !== my || tab.wc.isDestroyed()) return;
+    const mk = [];
+    for (const [href, e] of links) {
+      const v = linkVerdictFor(href, e.text, pageHost, e.hidden); e.level = v.level; e.reasons = v.reasons;
+      if (e.level !== 'ok') linkVerdicts.set(href, { level: e.level, reasons: e.reasons.slice(), t: Date.now(), tabId: tab.id, text: e.text, pageHost, hidden: e.hidden, mail }); else { const o = linkVerdicts.get(href); if (o && (o.tabId === tab.id || !tabs.has(o.tabId))) linkVerdicts.delete(href); }
+      if (e.level !== 'ok') mk.push([href, e.level]);
+    }
+    if (linkVerdicts.size > 3000) linkVerdicts.delete(linkVerdicts.keys().next().value);
+    tab.linkFlagged = mk.length;
+    tab.wc.executeJavaScriptInIsolatedWorld(LINK_WORLD, [{ code: linkscan.markCode(mk) }]).catch(() => {});
+  };
+  apply();
+  const q = [...new Set(todo)].slice(0, 30); let busy = 0;
+  await new Promise(done => {
+    const next = () => {
+      if (tab.linkScanId !== my || tab.wc.isDestroyed()) return done();
+      while (busy < 3 && q.length) { const href = q.shift(); busy++; const r = linkFollowFor(href); (r.follow && !r.follow.busy ? Promise.resolve() : autoFollow(r, true)).catch(() => {}).then(() => { busy--; next(); }); }
+      if (!busy && !q.length) done();
+    };
+    next();
+  });
+  tab.linkScanning = false;
+  apply();
+}
+/* a link that was found dangerous: the reasons (and path) to show on the warning page */
+function linkBlockReasons(tab, url) {
+  if (!S().linkScan) return null; const v = linkVerdicts.get(url); if (!v || v.level !== 'danger') return null;
+  return ['Silos checked this link before opening it and judged it dangerous.', ...v.reasons];
+}
+/* ---- The real visit is checked too ----
+   A site can show the advance check a harmless path and send you somewhere else (cloaking). So every redirect of the visit itself is assessed before it is followed,
+   the place you end up is compared with what the check saw, and a password is not sent from a page reached that way until you say so. */
+const regOf = u => { const h = policy.hostOf(u); return policy.registrable(h) || h; };
+const knownGood = h => !h || m365.isMicrosoftHost(h) || !!phish.brandOfHost(h) || trusted(h);
+/* tab.arrival: how the page now open was reached: { from, hops, t, flagged, differs, expected, landed } */
+function arrivalStart(tab, url) {
+  const old = tab.arrival, now = Date.now();
+  if (old && old.t >= (tab.lastInput || 0) && now - old.t < 15000 && old.hops.length < 20) { if (old.hops[old.hops.length - 1] !== url) old.hops.push(url); return; }   // the page moved on by itself: still the same visit
+  const v = S().linkScan && linkVerdicts.get(url), stay = old && old.landed && (old.flagged || old.differs) && regOf(old.landed) === regOf(url);
+  tab.arrival = { from: url, hops: [url], t: now, flagged: !!(v && v.level !== 'ok') || !!(stay && old.flagged), differs: !!(stay && old.differs), expected: stay ? old.expected : '', landed: '' };
+}
+function arrivalLanded(tab, url) {
+  const a = tab.arrival; if (!a || !/^https?:/i.test(url)) return; a.landed = url;
+  const c = linkChains.get(a.from), f = c && c.r.follow; if (!S().linkScan || !f || f.busy || f.partial || f.error || !f.hops || !f.hops.length || f.hops.length >= 8) return;
+  const last = f.hops[f.hops.length - 1]; if (!last.status || last.status >= 400) return;   // the check never reached the end: nothing to compare
+  a.differs = regOf(last.url) !== regOf(url); a.expected = a.differs ? last.url : '';
+}
+const arrivalRisky = tab => { const a = tab.arrival; return !!(S().linkScan && a && a.landed && (a.flagged || a.differs) && !knownGood(policy.hostOf(a.landed))); };
+function redirectGuard(tab, url, e) {
+  if (!S().linkScan || !/^https?:/i.test(url)) return false; const h = policy.hostOf(url);
+  if (tab.arrival && tab.arrival.hops[tab.arrival.hops.length - 1] !== url) tab.arrival.hops.push(url);
+  if (tab.allowRisk.has(h) || knownGood(h)) return false;
+  const rs = (assessUrlFull(url).reasons || []).filter(x => x.code !== 'short' && x.code !== 'embedded'); if (phish.verdictOf(rs).verdict !== 'danger') return false;
+  e.preventDefault(); const path = tab.arrival ? tab.arrival.hops : [url];
+  tab.special = 'warn'; tab.wc.loadURL(warnPage(url, ['Silos stopped a redirect: on the way, this link tried to send you to a dangerous address.', ...rs.filter(x => x.level !== 'info').map(x => x.text).slice(0, 4), 'Path: ' + path.join('  \u2192  ')])); return true;
+}
+/* A flagged link is checked once more at the moment it is opened (it may have changed since the page was scanned). Resolves to false when it must not be opened. At most 4 seconds. */
+function clickRecheck(tab, url) {
+  const v = S().linkScan && S().linkResolve !== false && linkVerdicts.get(url), h = policy.hostOf(url);
+  if (!v || v.level !== 'suspicious' || v.mail || tab.allowRisk.has(h) || linkscan.looksOneTime(url) || Date.now() - (v.checked || 0) < 15000) return null;
+  v.checked = Date.now(); toUi('toast', 'Checking this link again before opening it\u2026');
+  const r = { url };
+  return Promise.race([autoFollow(r, true), new Promise(res => setTimeout(res, 4000))]).then(() => {
+    if (!r.follow || r.follow.busy || r.follow.error) return true;
+    linkChains.set(url, { r, t: Date.now() }); const n = linkVerdictFor(url, v.text, v.pageHost, v.hidden); v.level = n.level === 'ok' ? 'suspicious' : n.level; v.reasons = n.reasons; v.t = Date.now();
+    return v.level !== 'danger';
+  }).catch(() => true);
+}
+/* Password guard. The page tells Silos only THAT a password field is being used, never what is typed. While Silos checks the page (and asks you, if it is risky) nothing leaves the tab. */
+const pageRisky = tab => { const t = tab.threat, h = policy.hostOf(tab.url || ''); return !knownGood(h) && (!!(t && t.verdict !== 'ok' && !t.trusted) || arrivalRisky(tab)); };
+function passwordGate(tab) {
+  if (tab.pwGate) return tab.pwGate; const url = tab.url, host = policy.hostOf(url);
+  if (tab.special || !/^https?:/i.test(url || '') || tab.pwOk === host || knownGood(host)) return null;
+  const g = tab.pwGate = (async () => {
+    await Promise.race([Promise.resolve(checkTab(tab, true)).catch(() => {}), new Promise(r => setTimeout(r, 1500))]);
+    if (tab.wc.isDestroyed() || tab.url !== url && policy.hostOf(tab.url) !== host) return true;
+    if (!pageRisky(tab)) { return true; }
+    const a = tab.arrival || {}, why = [];
+    if (a.flagged && arrivalRisky(tab)) why.push('You came here through a link Silos had flagged.');
+    if (a.differs && arrivalRisky(tab)) why.push('The link brought you to a different site than the one Silos saw when it checked it (' + policy.hostOf(a.expected) + ').');
+    for (const x of ((tab.threat && !tab.threat.trusted && tab.threat.reasons) || [])) if ((x.level === 'high' || x.level === 'warn') && x.code !== 'cloak') why.push(x.text);
+    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Leave this page', 'Use my password here'], defaultId: 0, cancelId: 0, title: 'Password on a risky page', message: 'Do you want to give your password to ' + host + '?', detail: why.slice(0, 4).join('\n\n') + '\n\nNothing is sent from this page until you choose. If you are not sure, leave and type the address of the real site yourself.' });
+    if (r.response === 1) { tab.pwOk = host; return true; }
+    if (!tab.wc.isDestroyed()) { tab.special = 'warn'; tab.wc.loadURL(warnPage(url, ['You chose not to use your password here. Silos stopped the page from sending anything after that.', ...why.slice(0, 4)])); }
+    return false;
+  })().catch(() => true);
+  g.then(ok => { const clear = () => { if (tab.pwGate === g) tab.pwGate = null; }; if (ok) clear(); else setTimeout(clear, 1500); });   // after "leave", late requests of the old page are still refused
+  return g;
+}
+ipcMain.on('pw:focus', e => { const tab = byWc.get(e.sender.id); if (!tab || tab.wc !== e.sender || Date.now() - (tab.pwSeen || 0) < 1000) return; tab.pwSeen = Date.now(); checkTab(tab, true); });
+ipcMain.on('pw:typing', e => { const tab = byWc.get(e.sender.id); if (tab && tab.wc === e.sender) passwordGate(tab); });
+/* ---- Live connections and the site test ----
+   liveLog sees every request of every tab as it starts (webRequest, which a page cannot avoid or fake). A page's background worker has no tab id, so its requests are matched to a tab by session. */
+const live = require('./src/live'), offscreen = require('./src/offscreen');
+const liveLog = new live.Live(), probes = new Map();   // probes: session -> the hidden test page using it
+function ownerTab(d, ses) {
+  const t = byWc.get(d.webContentsId); if (t) return t; if (probes.has(ses)) return probes.get(ses);
+  const c = [...tabs.values()].filter(x => x.ses === ses && /^https?:/i.test(x.url || '')); if (c.length < 2) return c[0] || null;
+  const r = d.referrer ? policy.hostOf(d.referrer) : ''; return (r && c.find(x => x.topHost === r)) || c.find(x => !policy.isPrivateHost(x.topHost || '')) || c[0];
+}
+function liveOpen(d, ses) {
+  const t = ownerTab(d, ses); if (!t || !/^(https?|wss?):/i.test(d.url)) return null;
+  const by = byWc.get(d.webContentsId) ? 'page' : d.webContentsId != null ? 'window' : d.resourceType === 'other' ? 'page' : 'worker';
+  liveLog.open(t.id, d.id, { url: d.url, type: d.resourceType, method: d.method, by, bg: !t.probe && t.id !== activeId, up: report.uploadSize(d.uploadData) }); return t;
+}
+const liveEnd = (d, ses, ok) => { const t = ownerTab(d, ses); if (!t) return; if (!ok && /BLOCKED_BY_(CLIENT|ADMIN)/.test(d.error || '')) { const e = liveLog.of(t.id).ids.get(d.id); if (e) { e.state = 'blocked'; e.end = Date.now(); } return; } liveLog.answer(t.id, d.id, d.ip, d.statusCode); liveLog.done(t.id, d.id, ok); };
+/* While the panel is open (or a test runs) the browser engine also reports when a WebSocket closes and how much goes through it. */
+function wireSockets(t) {
+  const d = t.wc.debugger; if (t.wsMap) return; t.wsMap = new Map();
+  t.inits = [];
+  d.on('message', (e, m, p, sid) => {
+    if (m === 'Target.attachedToTarget') { d.sendCommand('Network.enable', {}, p.sessionId).catch(() => {}); return; }   // frames of other sites and page workers run in processes of their own
+    if ((m === 'Network.requestWillBeSent' || m === 'Network.webSocketCreated') && !t.probe) { t.inits.push({ url: live.bare(m === 'Network.webSocketCreated' ? p.url : p.request.url), t: Date.now(), sid: sid || '', frameId: p.frameId || '', init: p.initiator || null }); if (t.inits.length > 1000) t.inits.shift(); }
+    if (p && p.requestId && sid) p.requestId = sid + p.requestId;
+    if (m === 'Network.webTransportCreated') { liveLog.open(t.id, 'wt' + p.transportId, { url: p.url, type: 'webTransport', bg: !t.probe && t.id !== activeId }); return; }
+    if (m === 'Network.webTransportClosed') { liveLog.done(t.id, 'wt' + p.transportId, true); return; }
+    if (!/^Network\.webSocket(Created|Closed|Frame(Sent|Received))$/.test(m)) return;
+    const used = new Set(t.wsMap.values()); let x = t.wsMap.get(p.requestId);
+    if (!x) { const free = liveLog.sockets(t.id).filter(s => !used.has(s)); x = p.url ? free.find(s => { try { const u = new URL(p.url); return u.hostname === s.host && u.pathname.slice(0, 200) === s.path; } catch (er) { return false; } }) : free.length === 1 ? free[0] : null; if (x) t.wsMap.set(p.requestId, x); }
+    if (m === 'Network.webSocketCreated' && !x) { t.wsWait = t.wsWait || new Map(); t.wsWait.set(p.requestId, p.url); }
+    if (!x && t.wsWait && t.wsWait.has(p.requestId)) { const u = new URL(t.wsWait.get(p.requestId)); x = liveLog.sockets(t.id).find(s => !used.has(s) && u.hostname === s.host && u.pathname.slice(0, 200) === s.path); if (x) { t.wsMap.set(p.requestId, x); t.wsWait.delete(p.requestId); } }
+    if (m === 'Network.webSocketClosed') { if (x) { x.state = 'done'; x.end = Date.now(); } return; }
+    const data = p.response && p.response.payloadData; if (!data) return; const n = Buffer.byteLength(data);
+    if (m === 'Network.webSocketFrameSent') { if (x) { x.sent++; x.bytesOut += n; } if (t.probe) { let h = x ? x.host : ''; if (!h && t.wsWait && t.wsWait.has(p.requestId)) h = policy.hostOf(t.wsWait.get(p.requestId).replace(/^ws/i, 'http')); probeSaw(t, h || t.topHost, '(live channel)', data + '\n' + Buffer.from(data, 'base64').toString('latin1')); } }
+    else if (x) { x.got++; x.bytesIn += n; }
+  });
+}
+const liveCtx = (t, more) => Object.assign({ pageHost: t.topHost || policy.hostOf(t.url || ''), reg: h => policy.registrable(h) || h, listed: u => !!(feedFor(u) || {}).hit, tracker: h => policy.hostMatches(h, policy.TRACKERS), local: h => policy.isPrivateHost(h), name: h => { const k = siteinfo.lookup(h); return k ? k.name : ''; } }, more);
+/* share of one processor core the page used since the last look */
+function cpuShare(t) {
+  let pid = 0; try { pid = t.wc.getOSProcessId(); } catch (e) { return null; } const m = app.getAppMetrics().find(x => x.pid === pid), c = m && m.cpu && m.cpu.cumulativeCPUUsage; if (typeof c !== 'number') return null;
+  const now = Date.now(), o = t.cpuMark; if (!o || o.pid !== pid) { t.cpuMark = { pid, c, t: now, share: null }; return null; }
+  if (now - o.t < 2500) return o.share; const share = Math.max(0, (c - o.c) / ((now - o.t) / 1000)); t.cpuMark = { pid, c, t: now, share }; return share;
+}
+/* the full address as it was requested, for the Details part of the panel; a user name or password written into an address is not shown */
+const liveStr = e => { try { const u = new URL(e.url); if (u.password || u.username) { u.username = u.username && 'hidden'; u.password = u.password && 'hidden'; } return u.href; } catch (x) { return e.url; } };
+const liveCode = new Map();   // connection -> the code that opened it, once asked for: { view, src }
+/* one line: which code opened it */
+function liveFrom(e) {
+  if (!e.init) return ''; const i = e.init.init || {}, f = live.frames(i)[0];
+  if (f) return live.fileOf(f.url) + ', line ' + (f.line + 1) + (f.fn ? ', function ' + f.fn.slice(0, 60) : '');
+  if (i.type === 'parser') return live.fileOf(i.url) + ', written in the page itself'; return e.type === 'mainFrame' ? 'opening the page' : 'the browser itself, for this page';
+}
+/* Source of a running script. The debugger part of the engine is on only for this moment, and told never to stop the page. */
+async function scriptSource(t, sid, scriptId) {
+  const d = t.wc.debugger, send = (m, a) => Promise.race([d.sendCommand(m, a || {}, sid || undefined), new Promise((r, j) => setTimeout(() => j(new Error('no answer')), 4000))]); let at = null;
+  const on = (e, m, p, s) => { if ((s || '') !== sid) return; if (m === 'Debugger.scriptParsed' && p.scriptId === scriptId) at = p; if (m === 'Debugger.paused') d.sendCommand('Debugger.resume', {}, sid || undefined).catch(() => {}); };
+  d.on('message', on);
+  try { const a = send('Debugger.enable'), b = send('Debugger.setSkipAllPauses', { skip: true }); await a; await b; const r = await send('Debugger.getScriptSource', { scriptId }); return { src: r.scriptSource || '', line: at ? at.startLine : 0, col: at ? at.startColumn : 0 }; }
+  finally { d.removeListener('message', on); d.sendCommand('Debugger.disable', {}, sid || undefined).catch(() => {}); }
+}
+async function liveGetCode(seq) {
+  const t = tabs.get(activeId), e = t && liveLog.of(t.id).list.find(x => x.seq === seq); if (!e) return false;
+  const v = { note: '', chain: [], before: '', hit: '', after: '', size: 0, where: liveFrom(e) }; let src = '';
+  try {
+    if (!e.init) v.note = e.by === 'worker' ? 'A background helper of the site made this one. The engine does not tell which line of it.' : 'This connection was made before Silos was recording. Use “Reload and record from the start”.';
+    else {
+      const i = e.init.init || {}, sid = e.init.sid, fr = live.frames(i), f = fr[0]; let line = 0, col = 0;
+      v.chain = fr.map(x => (x.fn || '(unnamed)') + ' in ' + live.fileOf(x.url) + ', line ' + (x.line + 1));
+      if (f) { const s = await scriptSource(t, sid, f.scriptId); src = s.src; line = f.line - s.line; col = line === 0 ? f.col - s.col : f.col; }
+      else if (i.type === 'parser' && i.url) {
+        const d = t.wc.debugger; await d.sendCommand('Page.enable', {}, sid || undefined); const r = await d.sendCommand('Page.getResourceContent', { frameId: e.init.frameId, url: live.bare(i.url) }, sid || undefined);
+        src = r.base64Encoded ? Buffer.from(r.content, 'base64').toString('utf8') : r.content; line = i.lineNumber || 0;
+        const L = src.split(/\r\n|\n|\r/), u = new URL(e.url), names = [e.url, u.pathname + u.search, u.pathname, u.pathname.split('/').pop()].filter(x => x && x.length > 2), has = s => names.map(n => (s || '').indexOf(n)).find(x => x >= 0);
+        if (has(L[line]) === undefined) { let k = -1; for (const n of names) { k = L.findIndex(x => x.includes(n)); if (k >= 0) break; } if (k >= 0) line = k; else src = ''; } if (src) col = Math.max(0, L[line].lastIndexOf('<', has(L[line])));
+        if (src) v.where = live.fileOf(i.url) + ', line ' + (line + 1);
+      } else v.note = 'No script of the site asked for this. The browser made it for the page (for example the page itself, or its icon).';
+      const x = src && live.excerpt(src, line, col); if (x) Object.assign(v, x, { size: src.length }); else if (!v.note) v.note = 'The code is no longer available.';
+    }
+  } catch (er) { v.note = 'The code could not be read. The page may have changed or removed it since.'; }
+  if (liveCode.size > 30) liveCode.delete(liveCode.keys().next().value); liveCode.set(seq, { view: v, src: src.slice(0, 5e6) }); return true;
+}
+const liveDetail = e => ({ seq: e.seq, url: liveStr(e).slice(0, 700), cut: e.url.length > 700, method: e.method, type: live.TYPE[e.type] || e.type, state: e.state, status: e.status, ip: e.ip, port: e.port || (/^(https|wss)$/.test(e.scheme) ? '443' : '80'), at: new Date(e.t).toLocaleTimeString(), from: liveFrom(e), code: liveCode.has(e.seq) ? liveCode.get(e.seq).view : null });
+const liveRow = e => ({ d: liveDetail(e), host: e.host, path: e.path, type: live.TYPE[e.type] || e.type, by: e.by, ip: e.ip, port: e.port, scheme: e.scheme, secs: Math.round((Date.now() - e.t) / 1000), sent: e.bytesOut + e.up, got: e.bytesIn, msgs: e.sent + e.got, ws: e.type === 'webSocket', sure: e.type !== 'webSocket' || e.known });
+async function liveGet() {
+  const t = tabs.get(activeId); if (!t || t.special || !/^https?:/i.test(t.url || '')) return { page: false, test: probeView() };
+  t.liveAsk = Date.now(); wireSockets(t); await cdp(t, 'Network.enable'); if (!t.autoAtt) { t.autoAtt = true; await cdp(t, 'Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }); }
+  for (const e of liveLog.of(t.id).list) if (!e.init) { const x = live.matchInit(t.inits, e); if (x) e.init = x; }
+  if (Date.now() - (t.offAt || 0) > 3000) { t.offAt = Date.now(); try { const r = await t.wc.executeJavaScriptInIsolatedWorld(1005, [{ code: offscreen.SCAN }]); t.off = Array.isArray(r) ? r : []; } catch (e) { /* page is changing */ } }
+  const T = liveLog.of(t.id), known = new Set((t.wsMap || new Map()).values()); for (const e of T.list) e.known = known.has(e);
+  const ctx = liveCtx(t, { cpu: cpuShare(t), media: t.wc.isCurrentlyAudible() || (t.off || []).some(x => x.kind === 'media') || t.media.size > 0 });
+  const j = live.judge(T.list, ctx), hid = offscreen.judge(t.off || [], ctx), all = live.sum([...j.findings, ...hid]), by = new Map();
+  for (const e of T.list) { let h = by.get(e.host); if (!h) by.set(e.host, h = { host: e.host, name: ctx.name(e.host), own: ctx.reg(e.host) === ctx.reg(ctx.pageHost), tracker: ctx.tracker(e.host), listed: ctx.listed('https://' + e.host + '/'), n: 0, open: 0, blocked: 0, up: 0, ip: '', last: 0, d: [], plain: false, rule: hostRuleOf(e.host) }); h.n++; h.d.push(e); if (e.state === 'open') h.open++; if (e.state === 'blocked') h.blocked++; h.up += e.up + e.bytesOut; if (e.ip) h.ip = e.ip; h.last = Math.max(h.last, e.t); if (/^(http|ws)$/.test(e.scheme) && !ctx.local(e.host)) h.plain = true; }
+  return { page: true, host: ctx.pageHost, verdict: all.verdict, findings: all.findings, doing: j.doing, cpu: ctx.cpu, open: T.list.filter(e => e.state === 'open').sort((a, b) => a.t - b.t).slice(-40).map(liveRow), hosts: [...by.values()].sort((a, b) => b.open - a.open || b.last - a.last).slice(0, 60).map(h => Object.assign(h, { d: h.d.slice(-30).reverse().map(liveDetail), ago: Math.round((Date.now() - h.last) / 1000), last: 0 })), hidden: (t.off || []).slice(0, 20).map(i => ({ kind: i.kind, how: offscreen.HOW[i.how] || '', src: policy.hostOf(i.src || ''), what: i.what || '' })), test: probeView() };
+}
+setInterval(() => { for (const t of tabs.values()) if (t.liveAsk && Date.now() - t.liveAsk > 8000) { t.liveAsk = 0; if (!t.wc.isDestroyed() && t.wc.debugger.isAttached()) { t.wc.debugger.sendCommand('Network.disable').catch(() => {}); t.wc.debugger.sendCommand('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }).catch(() => {}); } t.autoAtt = false; t.inits = []; } }, 4000);
+
+/* ---- Site test: opens the address in a hidden page of its own (new, empty, signed out), types made-up details without pressing any button, and records what the page does. ---- */
+let probeRun = null; const rand = n => require('crypto').randomBytes(n).toString('hex');
+const probeView = () => probeRun && { url: probeRun.url, step: probeRun.step, busy: probeRun.busy, secs: Math.round((Date.now() - probeRun.t0) / 1000), result: probeRun.result || null, error: probeRun.error || '' };
+/* Runs in the test page before its own scripts: notes the use of a few functions. In the test page only: clipboard writes and message boxes do nothing. */
+const PROBE_HOOKS = name => '(' + function (name) {
+  const send = window[name]; try { delete window[name]; } catch (e) { /* ignore */ } if (typeof send !== 'function') return; let left = 400; const say = (k, v) => { if (left-- > 0) try { send(JSON.stringify({ k, v: String(v == null ? '' : v).slice(0, 300) })); } catch (e) { /* ignore */ } };
+  const wrap = (o, m, f) => { try { const g = o && o[m]; if (typeof g === 'function') o[m] = new Proxy(g, { apply: (t, self, a) => f(t, self, a) }); } catch (e) { /* ignore */ } };
+  const note = (o, m, k, v) => wrap(o, m, (t, s, a) => { say(k, v ? v(a, s) : ''); return Reflect.apply(t, s, a); });
+  const make = (n, k) => { try { const C = window[n]; if (C) window[n] = new Proxy(C, { construct(t, a, nt) { say(k, ''); return Reflect.construct(t, a, nt); } }); } catch (e) { /* ignore */ } };
+  wrap(EventTarget.prototype, 'addEventListener', (t, s, a) => { if (/^key(down|up|press)$/.test(a[0]) && (s === window || s === document || s === document.body || s === undefined)) say('keys'); return Reflect.apply(t, s, a); });
+  note(HTMLCanvasElement.prototype, 'toDataURL', 'fp', () => 'canvas'); note(CanvasRenderingContext2D.prototype, 'getImageData', 'fp', () => 'canvas');
+  for (const c of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) if (c) wrap(c.prototype, 'getParameter', (t, s, a) => { if (a[0] === 37445 || a[0] === 37446) say('fp', 'webgl'); return Reflect.apply(t, s, a); });
+  make('OfflineAudioContext', 'fpa'); make('RTCPeerConnection', 'rtc'); make('Worker', 'worker'); make('SharedWorker', 'worker');
+  if (window.WebAssembly) for (const m of ['compile', 'instantiate', 'instantiateStreaming', 'compileStreaming']) note(WebAssembly, m, 'wasm');
+  const clip = t => say(/powershell|pwsh|cmd(\.exe)?\s*\/|mshta|msiexec|curl\s|wget\s|bash\s+-c|iex\b|invoke-|certutil|regsvr32|rundll32|osascript|base64\s+-d/i.test(String(t)) ? 'command' : 'clip', '');
+  if (navigator.clipboard) { wrap(Clipboard.prototype, 'writeText', (t, s, a) => { clip(a[0]); return Promise.resolve(); }); wrap(Clipboard.prototype, 'write', () => { clip(''); return Promise.resolve(); }); }
+  wrap(Document.prototype, 'execCommand', (t, s, a) => { if (/^(copy|cut)$/i.test(a[0])) { const e = document.activeElement; clip((e && e.value) || String(getSelection())); return true; } return Reflect.apply(t, s, a); });
+  for (const [m, r] of [['alert', undefined], ['confirm', false], ['prompt', null]]) wrap(window, m, () => { say('alert'); return r; });
+  wrap(window, 'print', () => { say('alert'); }); note(History.prototype, 'pushState', 'push'); note(window, 'eval', 'eval');
+  make('Function', 'eval');
+}.toString() + ')(' + JSON.stringify(name) + ')';
+const PROBE_FIELDS = '(()=>{const vis=e=>{const r=e.getBoundingClientRect();return r.width>10&&r.height>6&&getComputedStyle(e).visibility!=="hidden"&&!e.disabled&&!e.readOnly};const p=[...document.querySelectorAll("input[type=password]")].find(vis);const m=[...document.querySelectorAll("input[type=email],input[autocomplete*=email],input[autocomplete*=username],input[name*=mail i],input[name*=user i],input[name*=login i]")].find(e=>e.type!=="password"&&e.type!=="hidden"&&e.type!=="checkbox"&&vis(e));return {p:!!p,m:!!m}})()';
+const PROBE_FOCUS = w => PROBE_FIELDS.replace('return {p:!!p,m:!!m}', 'const e=' + (w === 'p' ? 'p' : 'm') + ';if(!e)return false;e.focus();return document.activeElement===e');
+function probeSaw(p, host, where, text) {
+  if (!p.typed || !host) return; const add = what => { if (!p.leaks.some(l => l.host === host && l.what === what)) p.leaks.push({ host, what }); };
+  if (live.carries(text, p.pass)) add('password'); if (live.carries(text, p.mail)) add('email');
+  if (p.typing) { const k = p.typing + ' ' + host + where; p.perKey.set(k, (p.perKey.get(k) || 0) + 1); if (p.perKey.get(k) >= 8) add('keys'); }
+}
+function probeRequest(p, d) { if (!p.typed || d.resourceType === 'mainFrame' && p.typing === '' && !d.uploadData) return; let u; try { u = new URL(d.url); } catch (e) { return; } probeSaw(p, u.hostname, u.pathname, d.url + '\n' + bodyTextOf(d)); }
+async function probeSite(url, from) {
+  if (probeRun && probeRun.busy) return; const run = probeRun = { url, busy: true, step: 'Opening the site in a hidden, empty silo', t0: Date.now(), result: null, error: '' };
+  const wait = ms => new Promise(r => setTimeout(r, ms)), part = 'silo-probe-' + Date.now() + '-' + rand(4), ses = session.fromPartition(part); let w = null, p = null;
+  try {
+    configure(ses); const rnd = rand(5);
+    w = new BrowserWindow({ show: false, width: 1280, height: 800, skipTaskbar: true, webPreferences: { partition: part, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false, backgroundThrottling: false, disableDialogs: true, spellcheck: false } });
+    const wc = w.webContents;
+    p = { probe: true, id: 'probe' + run.t0, wc, ses, container: 'iso', url, topHost: policy.hostOf(url), title: 'Site test', traffic: null, media: new Map(), blocked: { requests: 0, cookies: 0 }, denied: new Set(), httpOk: new Set(from && from.httpOk), allowRisk: new Set(), proxied: !!(from && from.proxied), special: '', lastInput: 0, seen: {}, tried: [], leaks: [], perKey: new Map(), typing: '', typed: false, mail: 'test' + rnd + '@example.com', pass: 'Qz' + rnd + 'x7' };
+    p.wcId = wc.id; byWc.set(wc.id, p); probes.set(ses, p); await applyProxyTo(ses, p); wc.setAudioMuted(true); wc.setWebRTCIPHandlingPolicy(proxyRule() ? 'disable_non_proxied_udp' : 'default_public_interface_only');
+    const tried = (kind, text) => { if (p.tried.length < 20 && !p.tried.some(x => x.kind === kind && x.text === text)) p.tried.push({ kind, text }); }; p.note = tried;
+    ses.setPermissionRequestHandler((x, perm, cb) => { tried('perm', perm); cb(false); }); ses.setPermissionCheckHandler(() => false);
+    wc.setWindowOpenHandler(o => { tried('popup', o.url); return { action: 'deny' }; });
+    wc.on('will-navigate', (e, u) => { if (!/^https?:/i.test(u)) { e.preventDefault(); tried('app', u.slice(0, 100)); } }); wc.on('will-frame-navigate', e => { if (!/^(https?|about|blob|data):/i.test(e.url)) { e.preventDefault(); tried('app', String(e.url).slice(0, 100)); } });
+    let navs = 0; wc.on('did-navigate', (e, u) => { if (!/^https?:/i.test(u)) return; if (navs++ && policy.registrable(policy.hostOf(u)) !== policy.registrable(p.topHost)) tried('moved', u); p.url = u; p.topHost = policy.hostOf(u); });
+    let failed = ''; wc.on('did-fail-load', (e, c, desc, u, main) => { if (main && c !== -3) failed = desc || String(c); }); wc.on('render-process-gone', () => { failed = 'the page crashed'; });
+    const bind = 'b' + rand(8), d = wc.debugger; await Promise.race([wc.loadURL('about:blank').catch(() => {}), wait(3000)]); d.attach('1.3'); wireSockets(p);   // the page process must exist before it can be instrumented
+    d.on('message', (e, m, q) => { if (m !== 'Runtime.bindingCalled' || q.name !== bind) return; let x; try { x = JSON.parse(q.payload); } catch (er) { return; } const s = p.seen;
+      if (x.k === 'fp' || x.k === 'fpa') { p.fp = p.fp || new Set(); p.fp.add(x.k === 'fpa' ? 'audio' : x.v); s.fp = p.fp.size; } else if (x.k === 'eval') s.evals = (s.evals || 0) + 1; else if (x.k === 'push') { s.pushes = (s.pushes || 0) + 1; if (s.pushes >= 10) s.trap = s.pushes; } else if (['keys', 'rtc', 'worker', 'wasm', 'clip', 'command', 'alert'].includes(x.k)) s[x.k] = true; });
+    const cmd = (m, a) => Promise.race([d.sendCommand(m, a || {}), wait(3000).then(() => { throw new Error('the test page did not answer (' + m + ')'); })]);
+    await cmd('Network.enable'); await cmd('Page.enable'); await cmd('Runtime.enable'); await cmd('Runtime.addBinding', { name: bind }); await cmd('Page.addScriptToEvaluateOnNewDocument', { source: PROBE_HOOKS(bind) }); await cmd('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await Promise.race([wc.loadURL(url).catch(() => {}), wait(9000)]); await wait(1500);
+    if (failed && !navs) throw new Error('The site could not be opened: ' + failed);
+    run.step = 'Watching what it does'; cpuShare(p); const iso = (n, code) => Promise.race([wc.executeJavaScriptInIsolatedWorld(n, [{ code }]).catch(() => null), wait(3000).then(() => null)]);
+    const f = await iso(1005, PROBE_FIELDS);
+    for (const k of ['m', 'p']) if (f && f[k]) {
+      run.step = 'Typing made-up details (no button is pressed)'; if (!await iso(1005, PROBE_FOCUS(k))) continue; p.typed = true; p.typing = k; p.typedAny = true;
+      for (const c of k === 'm' ? p.mail : p.pass) { await Promise.race([(async () => { await d.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', text: c, key: c }); await d.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: c }); })().catch(() => {}), wait(500)]); await wait(40); }
+      await wait(400);
+    }
+    if (p.typed) await iso(1005, 'document.activeElement&&document.activeElement.blur()'); await wait(300); p.typing = ' ';
+    run.step = 'Watching for anything it does on its own'; while (Date.now() - run.t0 < 15000) await wait(250);
+    const cpu = cpuShare(p), items = await iso(1005, offscreen.SCAN) || [], info = await iso(1002, PAGE_CODE);
+    const ctx = liveCtx(p, { cpu, media: items.some(x => x.kind === 'media') || p.media.size > 0, workers: !!p.seen.worker, seen: p.seen, leaks: p.leaks, tried: p.tried });
+    const T = liveLog.of(p.id), j = live.judge(T.list, ctx), extra = offscreen.judge(items, ctx);
+    if (info) { try { const a = phish.assessPage(info, { feed: feedFor(info.url) }); if (!trusted(a.host)) for (const r of a.reasons) if (r.level !== 'info') extra.push({ level: r.level, code: 'page-' + r.code, title: r.level === 'high' ? 'Strong sign of a fake or harmful page' : 'Warning sign on the page', text: r.text }); } catch (e) { /* not assessable */ } }
+    const all = live.sum([...j.findings, ...extra]);
+    if (p.typedAny) j.doing.push('Silos typed a made-up ' + [f.m && 'user name', f.p && 'password'].filter(Boolean).join(' and ') + ' and pressed nothing.' + (p.leaks.length ? '' : ' None of it was sent.')); else j.doing.push('There was no sign-in form to try.');
+    if (p.seen.rtc) j.doing.push('It opened a direct connection (WebRTC), as calls and some games do.'); if (p.seen.wasm) j.doing.push('It ran compiled code (WebAssembly).');
+    run.result = { url, final: p.url, verdict: all.verdict, findings: all.findings, doing: j.doing, hosts: [...new Set(T.list.map(e => e.host))].slice(0, 60) };
+  } catch (e) { run.error = String(e.message || e).slice(0, 200); }
+  finally {
+    run.busy = false; run.step = ''; if (p) { byWc.delete(p.wcId); }
+    try { if (w && !w.isDestroyed()) w.destroy(); } catch (e) { /* gone */ }
+    setTimeout(() => { probes.delete(ses); if (p) liveLog.drop(p.id); ses.clearStorageData().catch(() => {}); ses.clearCache().catch(() => {}); }, 1000);
+  }
+}
+handle('live:get', () => liveGet());
+handle('live:test', sure => { const t = tabs.get(activeId); if (!t || t.special || !/^https?:/i.test(t.url || '') || (probeRun && probeRun.busy)) return { ok: false }; if (!sure && linkscan.looksOneTime(t.url)) return { ok: false, ask: true }; probeSite(t.url, t); return { ok: true }; });
+handle('live:copy', () => { if (!probeRun || !probeRun.result) return false; clipboard.writeText(live.reportText(probeRun.result)); return true; });
+handle('live:copyurl', n => { const e = liveLog.of(activeId).list.find(x => x.seq === n); if (!e) return false; clipboard.writeText(liveStr(e)); return true; });
+handle('live:code', n => liveGetCode(n));
+handle('live:copycode', n => { const c = liveCode.get(n); if (!c || !c.src) return false; clipboard.writeText(c.src); return true; });
+handle('live:reload', () => { const t = tabs.get(activeId); if (t && !t.special) t.wc.reload(); return true; });
+handle('live:clear', () => { if (probeRun && !probeRun.busy) probeRun = null; return true; });
+/* ---- Link popup: a small window that shows where a link really goes (every redirect) or lists the flagged links of the page ---- */
+let lnkWin = null, lnkState = null, lnkClosedAt = 0; const LNKW = 420;
+const lnkOk = e => !!lnkWin && !lnkWin.isDestroyed() && e.sender === lnkWin.webContents;
+function hopLevel(a) { if (!a) return 'ok'; if (a.trusted) return 'ok'; return phish.verdictOf((a.reasons || []).filter(x => x.code !== 'short')).verdict; }
+function lnkData() {
+  const st = lnkState; if (!st) return null;
+  if (st.mode === 'link') {
+    const f = st.r.follow, tab = st.tab && !st.tab.wc.isDestroyed() ? st.tab : null;
+    const pageHost = tab ? policy.hostOf(tab.url || '') : '', e = tab && tab.links && tab.links.get(st.url);
+    const own = linkVerdictFor(st.url, (e && e.text) || '', pageHost, !!(e && e.hidden));
+    const hops = f && f.hops ? f.hops.map(h => ({ url: h.url, status: h.status, note: h.note || '', level: hopLevel(h.assess), reasons: ((h.assess && !h.assess.trusted && h.assess.reasons) || []).filter(x => x.code !== 'short' && (x.level === 'high' || x.level === 'warn')).map(x => x.text).slice(0, 3) })) : [];
+    return { mode: 'link', url: st.url, text: (e && e.text) || '', ask: !!st.ask, busy: !st.ask && (!f || !!f.busy), error: (f && f.error) || '', hops, final: f ? f.final : '', redirected: !!(f && f.redirected), level: own.level, notes: own.reasons, tips: f && !f.busy ? f.tips : [], canBack: !!st.back };
+  }
+  const tab = st.tab; if (!tab || tab.wc.isDestroyed()) return { mode: 'page', scanned: false, total: 0, flagged: [], pageUrl: '' };
+  const all = tab.links ? [...tab.links.values()] : [];
+  const flagged = all.filter(x => x.level !== 'ok').sort((a, b) => linkscan.RANK[b.level] - linkscan.RANK[a.level]).slice(0, 40).map(x => ({ href: x.href, text: x.text, level: x.level, reasons: x.reasons.slice(0, 3), followed: !!((linkChains.get(x.href) || {}).r || {}).follow }));
+  return { mode: 'page', scanned: !!tab.links, enabled: !!S().linkScan, total: all.length, flagged, pageUrl: tab.url || '' };
+}
+function lnkStart() {   // follow the link for the popup; a link that may be good for one use only is followed after a click on "Follow it anyway"
+  const st = lnkState, f = st.r.follow; if (f && (f.busy || (f.hops && f.hops.length && !f.partial))) return;
+  if (linkscan.looksOneTime(st.url) || (f && f.partial)) { st.ask = true; return; }
+  st.r.follow = null; autoFollow(st.r);
+}
+function openLinkPopup(tab, spec) {
+  if (!win) return;
+  if (lnkWin && !lnkWin.isDestroyed()) lnkWin.close();
+  if (spec.mode === 'link') { if (!/^https?:\/\//i.test(spec.url || '')) return; const r = linkFollowFor(spec.url); lnkState = { mode: 'link', url: spec.url, r, tab }; lnkStart(); }
+  else lnkState = { mode: 'page', tab };
+  const pt = screen.getCursorScreenPoint(), wa = screen.getDisplayNearestPoint(pt).workArea;
+  const x = Math.max(wa.x, Math.min(pt.x - 20, wa.x + wa.width - LNKW - 8)), y = Math.max(wa.y, Math.min(pt.y + 14, wa.y + wa.height - 260));
+  const z = lnkWin = new BrowserWindow({ parent: win, x, y, width: LNKW, height: 180, frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, show: false, backgroundColor: '#ffffff',
+    webPreferences: { preload: path.join(__dirname, 'ui', 'lnkpop-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  z.setMenuBarVisibility(false); z.webContents.on('will-navigate', ev => ev.preventDefault()); z.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  z.once('ready-to-show', () => { if (!z.isDestroyed() && !(TEST && process.env.MTL_SHOW !== '1')) z.show(); });
+  z.on('blur', () => { if (!TEST && !z.isDestroyed()) z.close(); });
+  z.on('closed', () => { lnkClosedAt = Date.now(); if (lnkWin === z) { lnkWin = null; lnkState = null; } });
+  z.loadFile(path.join(__dirname, 'ui', 'lnkpop.html'));
+}
+ipcMain.handle('lnkpop:get', e => lnkOk(e) ? lnkData() : null);
+ipcMain.handle('lnkpop:show', (e, href) => {
+  if (!lnkOk(e) || !lnkState || lnkState.mode !== 'page' || typeof href !== 'string') return false; const tab = lnkState.tab; if (!tab || !tab.links || !tab.links.has(href)) return false;
+  const r = linkFollowFor(href); lnkState = { mode: 'link', url: href, r, tab, back: true }; lnkStart(); return true;
+});
+ipcMain.handle('lnkpop:follow', e => { if (!lnkOk(e) || !lnkState || lnkState.mode !== 'link') return false; lnkState.ask = false; lnkState.r.follow = null; autoFollow(lnkState.r); return true; });
+ipcMain.handle('lnkpop:back', e => { if (!lnkOk(e) || !lnkState) return false; lnkState = { mode: 'page', tab: lnkState.tab }; return true; });
+const lnkAllowed = u => { const st = lnkState; if (!st || st.mode !== 'link' || typeof u !== 'string' || !/^https?:\/\//i.test(u)) return false; const f = st.r.follow; return u === st.url || !!(f && f.hops && f.hops.some(h => h.url === u)); };
+ipcMain.handle('lnkpop:open', (e, u) => { if (!lnkOk(e) || !lnkAllowed(u)) return false; const tab = lnkState.tab; createTab({ url: u, container: tab && !tab.wc.isDestroyed() ? tab.container : 'iso', proxied: tab ? tab.proxied : false }); if (lnkWin && !lnkWin.isDestroyed()) lnkWin.close(); return true; });
+ipcMain.handle('lnkpop:copy', (e, u) => { if (!lnkOk(e) || !lnkAllowed(u)) return false; require('electron').clipboard.writeText(u); return true; });
+ipcMain.on('lnkpop:size', (e, h) => { if (!lnkOk(e)) return; h = Number(h); if (!isFinite(h)) return; const [w] = lnkWin.getSize(); lnkWin.setSize(w, Math.max(80, Math.min(520, Math.round(h)))); });
+ipcMain.on('lnkpop:close', e => { if (lnkOk(e)) lnkWin.close(); });
+/* Hover note: pointing at a flagged link shows a small note drawn by Silos (never inside the page, where the page could fake it). It ignores the mouse, so it can never get in the way. */
+let hovWin = null, hovTimer = null, hovHide = null, hovHref = '', hovTab = null;
+const hovOk = e => !!hovWin && !hovWin.isDestroyed() && e.sender === hovWin.webContents;
+function hideHover() { clearTimeout(hovTimer); clearTimeout(hovHide); hovHref = ''; if (hovWin && !hovWin.isDestroyed()) hovWin.close(); }
+function linkHover(tab, u) {
+  clearTimeout(hovTimer); if (!u) { hideHover(); return; }
+  const e = S().linkScan && tab.links && tab.links.get(u);
+  if (!e || e.level === 'ok' || tab.id !== activeId || (lnkWin && !lnkWin.isDestroyed())) { if (hovHref !== u) hideHover(); return; }
+  if (hovHref === u && hovWin && !hovWin.isDestroyed()) return;
+  hovTimer = setTimeout(() => showHover(tab, u), TEST ? 50 : 350);
+}
+function hovData() {
+  const tab = hovTab, e = tab && !tab.wc.isDestroyed() && tab.links && tab.links.get(hovHref); if (!e) return null;
+  const f = ((linkChains.get(hovHref) || {}).r || {}).follow;
+  return { level: e.level, text: e.text, href: e.href, reasons: e.reasons.filter(t => !/^Path:/.test(t)).slice(0, 2), final: f && !f.busy && f.redirected ? f.final : '', hops: f && !f.busy ? f.hops.length : 0, busy: !!(f && f.busy) };
+}
+function showHover(tab, u) {
+  if (!win || tab.id !== activeId) return;
+  if (hovWin && !hovWin.isDestroyed()) hovWin.close();
+  hovHref = u; hovTab = tab;
+  const pt = screen.getCursorScreenPoint(), wa = screen.getDisplayNearestPoint(pt).workArea, W = 360;
+  const x = Math.max(wa.x, Math.min(pt.x + 16, wa.x + wa.width - W - 8)), y = Math.max(wa.y, Math.min(pt.y + 22, wa.y + wa.height - 140));
+  const z = hovWin = new BrowserWindow({ parent: win, x, y, width: W, height: 90, frame: false, resizable: false, minimizable: false, maximizable: false, focusable: false, skipTaskbar: true, show: false, backgroundColor: '#ffffff',
+    webPreferences: { preload: path.join(__dirname, 'ui', 'lnkpop-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  z.setMenuBarVisibility(false); z.setIgnoreMouseEvents(true); z.webContents.on('will-navigate', ev => ev.preventDefault()); z.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  z.once('ready-to-show', () => { if (!z.isDestroyed() && !(TEST && process.env.MTL_SHOW !== '1')) z.showInactive(); });
+  z.on('closed', () => { if (hovWin === z) hovWin = null; });
+  clearTimeout(hovHide); hovHide = setTimeout(hideHover, 9000);
+  z.loadFile(path.join(__dirname, 'ui', 'lnkpop.html'), { hash: 'hover' });
+}
+ipcMain.handle('hov:get', e => hovOk(e) ? hovData() : null);
+ipcMain.on('hov:size', (e, h) => { if (!hovOk(e)) return; h = Number(h); if (!isFinite(h)) return; const [w] = hovWin.getSize(); hovWin.setSize(w, Math.max(40, Math.min(300, Math.round(h)))); });
 function analyzeText(text, source, extra) {
   const c = qr.classify(text); const r = { id: ++resSeq, t: Date.now(), source, text: String(text).slice(0, 2000), kind: c.kind, detail: c.detail, notes: [], box: extra && extra.box || null };
   if (c.kind === 'url') { const u = /^https?:\/\//i.test(text.trim()) ? text.trim() : 'http://' + text.trim(); r.url = u; r.assess = assessUrlFull(u); }
@@ -699,15 +1157,23 @@ function configure(ses) {
   ses.setSpellCheckerEnabled && ses.setSpellCheckerEnabled(true);
 
   ses.webRequest.onBeforeRequest((d, cb0) => {
-    const cb = perfWrap('req', cb0);
+    let cb = perfWrap('req', cb0);
     let u; try { u = new URL(d.url); } catch (e) { return cb({}); }
-    const tab = byWc.get(d.webContentsId);
+    const tab = byWc.get(d.webContentsId), own = liveOpen(d, ses) || tab;   // own: also set for a page's background worker and pop-out windows, which have no tab of their own
+    if (own && own.probe) probeRequest(own, d);
     if (d.uploadData && d.uploadData.length) { pendingUpload.set(d.id, report.uploadSize(d.uploadData)); if (insp.on) { const bufs = d.uploadData.filter(p => p && p.bytes).map(p => p.bytes); const size = report.uploadSize(d.uploadData) || bufs.reduce((s, b) => s + b.length, 0) || 1; pendingBody.set(d.id, { size, buf: bufs.length ? Buffer.concat(bufs).subarray(0, 65536) : null }); } }
+    const decide = held => {
     if (u.protocol === 'file:') return cb({ cancel: true });
     if (!/^(https?|wss?):$/.test(u.protocol)) return cb({});
     if (tab && (secrets.size || (tab.threat && tab.threat.verdict === 'danger')) && m365Request(d, tab, bodyTextOf(d))) return cb({ cancel: true });
+    /* a password is being typed on a page that is still being checked, or a risky page is sending one: hold everything until that is settled */
+    if (own && !own.probe && !held) {
+      const gate = own.pwGate || ((d.method || 'GET') !== 'GET' && pageRisky(own) && own.pwOk !== policy.hostOf(own.url || '') && m365.PASSWORD_FIELD.test(bodyTextOf(d)) ? passwordGate(own) : null);
+      if (gate) { cb = cb0; gate.then(ok => ok ? decide(true) : cb0({ cancel: true })); return; }
+    }
     /* A page from the internet may not reach into your computer or local network. */
-    if (tab && d.resourceType !== 'mainFrame' && policy.isPrivateHost(u.hostname) && !policy.isPrivateHost(topHostOf(d.webContentsId, d))) { tab.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'internet pages may not reach your own network'); return cb({ cancel: true }); }
+    const topOf = tab ? topHostOf(d.webContentsId, d) : own ? own.topHost : '';
+    if (own && d.resourceType !== 'mainFrame' && policy.isPrivateHost(u.hostname) && topOf && !policy.isPrivateHost(topOf)) { own.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'internet pages may not reach your own network'); return cb({ cancel: true }); }
     const proceed = () => {
     if (S().httpsOnly && !(tab && tab.httpOk.has(u.hostname))) {
       const up = policy.upgradeUrl(d.url);
@@ -721,14 +1187,18 @@ function configure(ses) {
     if (blockedByUser || tracker) { if (tab) tab.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, blockedByUser ? 'site you blocked' : 'known tracker'); return cb({ cancel: true }); }
     cb({});
     };
-    if (tab && d.resourceType !== 'mainFrame' && !require('net').isIP(u.hostname.replace(/^\[|\]$/g, '')) && !policy.isPrivateHost(topHostOf(d.webContentsId, d))) {
+    if (own && topOf && d.resourceType !== 'mainFrame' && !require('net').isIP(u.hostname.replace(/^\[|\]$/g, '')) && !policy.isPrivateHost(topOf)) {
       resolvesToPrivate(ses, u.hostname).then(priv => {
-        if (priv) { tab.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'internet pages may not reach your own network (this name points inside it)'); return cb({ cancel: true }); }
+        if (priv) { own.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'internet pages may not reach your own network (this name points inside it)'); return cb({ cancel: true }); }
         proceed();
       });
       return;
     }
+    const again = tab && d.resourceType === 'mainFrame' && (d.method || 'GET') === 'GET' && !tab.probe ? clickRecheck(tab, d.url) : null;
+    if (again) { cb = cb0; again.then(ok => { if (ok) return proceed(); tab.linkStop = d.url; cb0({ cancel: true }); }); return; }
     proceed();
+    };
+    decide(false);
   });
   ses.webRequest.onBeforeSendHeaders((d, cb0) => {
     const cb = perfWrap('snd', cb0);
@@ -737,13 +1207,15 @@ function configure(ses) {
     const decision = policy.cookieDecision(cookieModeFor(tab), store.data.siteRules, policy.hostOf(d.url), top);
     if (decision === 'block' && d.resourceType !== 'mainFrame') { for (const k of Object.keys(h)) if (k.toLowerCase() === 'cookie') { delete h[k]; if (tab) tab.blocked.cookies++; } }
     for (const k of Object.keys(h)) if (k.toLowerCase() === 'referer') { const r = policy.trimReferrer(h[k], d.url); if (r === undefined) delete h[k]; else h[k] = r; }
-    h['Sec-GPC'] = '1'; h['DNT'] = '1';
+    h['Sec-GPC'] = '1'; h['DNT'] = '1'; if (d.resourceType === 'mainFrame') learnNavHeaders(h);
     const hk = Object.keys(h).map(k => k.toLowerCase());
     recordTraffic(d, { sent: report.requestBytes(d.url, h, pendingUpload.get(d.id)), cookie: hk.includes('cookie'), referer: hk.includes('referer') }); pendingUpload.delete(d.id); inspectSent(d, h);
     if (m365Headers(d, tab, h)) return cb({ cancel: true });
     cb({ requestHeaders: h });
   });
-  ses.webRequest.onCompleted(d => { if (insp.on && d.ip) insp.setIp(d.id, d.ip); });
+  ses.webRequest.onResponseStarted(d => { const t = ownerTab(d, ses); if (t) liveLog.answer(t.id, d.id, d.ip, d.statusCode); });
+  ses.webRequest.onErrorOccurred(d => liveEnd(d, ses, false));
+  ses.webRequest.onCompleted(d => { liveEnd(d, ses, true); if (insp.on && d.ip) insp.setIp(d.id, d.ip); });
   ses.webRequest.onHeadersReceived((d, cb0) => {
     const cb = perfWrap('hdr', cb0);
     const tab = byWc.get(d.webContentsId); let hdr = d.responseHeaders || {}; m365Cookies(d, tab);
@@ -789,8 +1261,8 @@ function configuredSessions() { return [...new Set([...tabs.values()].map(t => t
 const proxiedFor = tab => !!(proxyRule() && (S().proxy.scope === 'all' || (tab && tab.proxied)));
 /* Session for requests the browser makes on its own (link checks, IP lookup, threat lists). Never falls back to a direct connection while proxied. */
 async function appSession(tab) {
-  if (!proxiedFor(tab)) return session.defaultSession;
-  const ses = session.fromPartition('silo-app-proxied');
+  if (!proxiedFor(tab)) { cleanUserAgent(session.defaultSession); return session.defaultSession; }
+  const ses = session.fromPartition('silo-app-proxied'); cleanUserAgent(ses);
   await ses.setProxy({ mode: 'fixed_servers', proxyRules: proxyRule(), proxyBypassRules: '<local>' });
   return ses;
 }
@@ -882,7 +1354,7 @@ function wireTab(tab) {
   wc.on('page-title-updated', upd);
   wc.on('did-start-loading', () => { tab.loading = true; pushState(); });
   wc.on('did-stop-loading', () => { tab.loading = false; pushState(); });
-  wc.on('did-start-navigation', (e, url, isInPlace, isMain) => { if (isMain && !isInPlace && !String(url).startsWith('data:')) { tab.traffic = new report.Traffic(); tab.blocked = { requests: 0, cookies: 0 }; } });
+  wc.on('did-start-navigation', (e, url, isInPlace, isMain) => { if (isMain && !isInPlace && !String(url).startsWith('data:')) { tab.traffic = new report.Traffic(); tab.blocked = { requests: 0, cookies: 0 }; tab.linkStop = ''; if (/^https?:/i.test(url)) arrivalStart(tab, url); } });
   wc.on('did-navigate', (e, url) => { if (!url.startsWith('data:')) { tab.special = ''; tab.url = url; if (/^https?:/i.test(url)) tab.title = cleanTitle(wc.getTitle(), url); tab.topHost = policy.hostOf(url); tab.media.clear(); tab.blocked = { requests: 0, cookies: 0 }; if (hist && S().keepHistory && /^https?:/i.test(url)) hist.addPage({ url, title: wc.getTitle() }); } pushState(); });
   wc.on('did-navigate-in-page', (e, url, isMain) => { if (isMain && !url.startsWith('data:')) { tab.url = url; if (hist && S().keepHistory && /^https?:/i.test(url)) hist.addPage({ url, title: wc.getTitle() }); pushState(); } });
   /* full screen requested by a page (video player button) */
@@ -891,10 +1363,11 @@ function wireTab(tab) {
   wc.on('page-favicon-updated', (e, favs) => { const f = (favs || []).find(x => /^https?:|^data:image\/(png|jpeg|gif|x-icon)/i.test(x)); if (f && /^https?:/i.test(tab.url || '')) cacheIcon(tab, f); });
   wc.on('dom-ready', () => hideAds(tab));
   wc.on('dom-ready', () => { tab.comfortKey = null; applyComfort(tab); });   // a new document: put the eye-comfort wash on it
-  wc.on('did-finish-load', () => { hideAds(tab); setTimeout(() => inspectScan(tab), 400); setTimeout(() => checkTab(tab, true), 500); });
+  wc.on('did-finish-load', () => { hideAds(tab); setTimeout(() => inspectScan(tab), 400); setTimeout(() => checkTab(tab, true), 500); setTimeout(() => scanLinks(tab), 900); setTimeout(() => scanLinks(tab), 5000); });   // the second pass catches links a page adds after it loads
   wc.on('did-frame-finish-load', () => updPdf(tab)); wc.on('did-navigate', () => updPdf(tab));
-  wc.on('did-navigate', () => { tab.threat = null; tab.threatShown = ''; setTimeout(() => checkTab(tab, false), 0); });
-  wc.on('did-navigate-in-page', (e, u, isMain) => { if (isMain) setTimeout(() => checkTab(tab, true), 600); });
+  wc.on('did-navigate', (e, u) => { liveLog.page(tab.id); tab.off = []; tab.offAt = 0; arrivalLanded(tab, String(u)); tab.pwCount = 0; tab.pwOk = tab.pwOk === policy.hostOf(u) ? tab.pwOk : ''; tab.threat = null; tab.threatShown = ''; setTimeout(() => checkTab(tab, false), 0); });
+  wc.on('update-target-url', (e, u) => linkHover(tab, u));
+  wc.on('did-navigate-in-page', (e, u, isMain) => { if (isMain) { setTimeout(() => checkTab(tab, true), 600); setTimeout(() => scanLinks(tab), 1500); } });
   /* some pages (Outlook, Gmail) swallow the right-click so no menu appears at all: if none came, show a small one of our own */
   wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown' && mouse.button === 'right') {
       const t0 = Date.now(); if ((global.__rmbLog = (global.__rmbLog || 0) + 1) <= 12) startupLog('right-click seen on ' + (tab.isPdf ? 'a PDF tab' : 'a page'));
@@ -915,13 +1388,14 @@ function wireTab(tab) {
     if (insp.on && input.type === 'keyDown' && input.key === 'Enter') inspectAction(tab, null); if (input.type === 'keyDown' && input.key === 'Escape' && win && win.isFullScreen() && !htmlFs) win.setFullScreen(false); });
   wc.on('did-fail-load', (e, code, desc, url, isMain) => {
     if (!isMain || code === -3) return;
+    if (tab.linkStop) { const u = tab.linkStop; tab.linkStop = ''; tab.special = 'warn'; tab.url = u; tab.topHost = ''; wc.loadURL(warnPage(u, linkBlockReasons(tab, u) || ['Silos checked this link again and judged it dangerous.'])); pushState(); return; }
     const https = tab.upgradedFrom && policy.hostOf(tab.upgradedFrom) === policy.hostOf(url) ? tab.upgradedFrom : '';
     tab.certErr = code <= -200 && code >= -299 ? String(desc || '').replace(/^ERR_/, '').replace(/_/g, ' ').toLowerCase() : '';   // -2xx are certificate problems
     tab.special = 'error'; tab.url = url; tab.topHost = ''; wc.loadURL(errorPage(url, code, desc, https)); pushState();
   });
   wc.on('render-process-gone', (e, d) => { tab.special = 'error'; wc.loadURL(errorPage(tab.url || 'this page', -2, 'The page crashed (' + d.reason + ')', '')); });
   wc.on('will-navigate', (e, url) => handleNav(tab, e, url));
-  wc.on('will-redirect', (e, url) => { if (/^silo-action:/i.test(url)) { e.preventDefault(); return; } if (m365Protect(tab, url, e)) return; m365Nav(tab, url); });
+  wc.on('will-redirect', (e, url, inPlace, isMain) => { if (/^silo-action:/i.test(url)) { e.preventDefault(); return; } if (isMain && redirectGuard(tab, url, e)) return; if (m365Protect(tab, url, e)) return; m365Nav(tab, url); });
   wc.on('did-navigate', (e, url) => m365Nav(tab, url));
   wc.setWindowOpenHandler(({ url }) => {
     const strict = tab.container !== 'iso' && labelOf(tab.container) === 'restricted';
@@ -976,6 +1450,7 @@ function wireTab(tab) {
     if (tab.container !== 'iso') { const lab = labelOf(tab.container);
       if (p.selectionText) items.push({ label: 'Send selection to ' + tab.container + ' vault', click: () => { vault.put(tab.container, lab, p.selectionText, { from: tab.topHost }); toUi('toast', 'Stored encrypted in the ' + tab.container + ' vault. Only tabs in this container can paste it.'); } });
       const its = vault.list(tab.container); if (p.isEditable && its.length) items.push({ label: 'Paste from ' + tab.container + ' vault', submenu: its.slice(0, 8).map(i => ({ label: i.preview.slice(0, 40) || '(empty)', click: () => { const v = vault.get(tab.container, i.id); if (v != null) tab.wc.insertText(v); } })) }); }
+    if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Where does this link go?\u2026', click: () => openLinkPopup(tab, { mode: 'link', url: p.linkURL }) });
     if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Check this link\u2019s safety', click: () => { const lr = analyzeText(p.linkURL, 'link you right-clicked'); autoFollow(lr); toUi('hold-result', { ids: [lr.id], text: p.linkURL }); } });
     if (p.mediaType === 'image' && p.srcURL) items.push({ label: 'Save image as\u2026', click: () => saveImageAs(tab, p.srcURL) }, { label: 'Analyze image / read QR code', click: async () => { try { const ir = imageReport(await fetchImageBuf(tab, p.srcURL), 'image on ' + (tab.topHost || 'page')); toUi('hold-result', { ids: [ir.id], text: /^https?:/i.test(p.srcURL) ? p.srcURL : '' }); } catch (er) { toUi('toast', 'Could not read that image: ' + er.message); } } }, { type: 'separator' });
     if (p.mediaType === 'video' || p.mediaType === 'audio') {
@@ -990,7 +1465,7 @@ function wireTab(tab) {
     if (p.selectionText) items.push({ role: 'copy' });
     if (p.isEditable) items.push({ role: 'paste' });
     const zl = wc.getZoomLevel(), zp = Math.round(Math.pow(1.2, zl) * 100);
-    items.push({ label: 'Scan this page for QR codes', click: () => scanVisible(tab) }, { label: 'Check this page\u2019s safety', click: () => toUi('open-panel', 'threat') }, { type: 'separator' });
+    items.push({ label: 'Scan this page for QR codes', click: () => scanVisible(tab) }, { label: 'Check this page\u2019s safety', click: () => toUi('open-panel', 'threat') }, { label: 'Live connections and site test\u2026', click: () => toUi('open-panel', 'live') }, { label: tab.linkFlagged ? 'Links on this page (' + tab.linkFlagged + ' flagged)\u2026' : 'Links on this page\u2026', click: () => openLinkPopup(tab, { mode: 'page' }) }, { type: 'separator' });
     items.push({ label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }, { type: 'separator' },
       { label: 'Zoom in', click: () => wc.setZoomLevel(Math.min(5, wc.getZoomLevel() + .5)) }, { label: 'Zoom out', click: () => wc.setZoomLevel(Math.max(-5, wc.getZoomLevel() - .5)) }, { label: 'Reset zoom (' + zp + '%)', enabled: zl !== 0, click: () => wc.setZoomLevel(0) },
       { type: 'separator' }, { label: 'Print\u2026', click: () => printPage(tab) }, { label: 'Save page as PDF\u2026', click: () => savePagePdf(tab) }, { label: 'Screenshot', submenu: screenshotMenuTemplate(() => tab) }, { label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
@@ -1004,9 +1479,10 @@ function handleNav(tab, e, url) {
   if (/^https?:/i.test(url) && m365Protect(tab, url, e)) return;
   if (url.startsWith('data:')) { e.preventDefault(); return; }       // pages cannot navigate to data: pages
   if (!/^https?:/i.test(url)) { e.preventDefault(); return; }         // no file:, ftp:, custom protocols, javascript:
-  if (!riskCheck(tab, url)) { e.preventDefault(); tab.special = 'warn'; tab.wc.loadURL(warnPage(url, policy.urlRisk(url))); }
+  if (!riskCheck(tab, url)) { e.preventDefault(); tab.special = 'warn'; tab.wc.loadURL(warnPage(url, linkBlockReasons(tab, url) || policy.urlRisk(url))); }
 }
 function riskCheck(tab, url) {
+  if (linkBlockReasons(tab, url) && !tab.allowRisk.has(policy.hostOf(url))) return false;   // the link scanner judged this exact link dangerous
   if (!S().warnRiskyLinks) return true;
   const h = policy.hostOf(url); if (tab.allowRisk.has(h)) return true;
   if (m365.isMicrosoftHost(h) || phish.brandOfHost(h)) return true;   // the real sign-in sites of well-known brands are never "look-alikes"
@@ -1044,8 +1520,8 @@ function openUrl(tab, input) {
   if (url === 'silo://newtab') return openUrl(tab, url);
   if (!/^https?:/i.test(url)) { toUi('toast', 'Only http and https addresses can be opened.'); return; }
   if (m365Protect(tab, url, null)) return;
-  tab.special = '';
-  if (!riskCheck(tab, url)) { tab.special = 'warn'; tab.url = url; wc.loadURL(warnPage(url, policy.urlRisk(url))); pushState(); return; }
+  tab.special = ''; tab.arrival = null;
+  if (!riskCheck(tab, url)) { tab.special = 'warn'; tab.url = url; wc.loadURL(warnPage(url, linkBlockReasons(tab, url) || policy.urlRisk(url))); pushState(); return; }
   tab.upgradedFrom = ''; tab.url = url; wc.loadURL(url).catch(() => {}); pushState();
 }
 
@@ -1576,7 +2052,7 @@ function activate(id) {
 function closeTab(id) {
   const t = tabs.get(id); if (!t) return;
   const order = [...tabs.keys()]; const idx = order.indexOf(id);
-  tabs.delete(id); byWc.delete(t.wc.id); thaw(t);
+  tabs.delete(id); byWc.delete(t.wc.id); thaw(t); for (const e of liveLog.of(id).list) liveCode.delete(e.seq); liveLog.drop(id);
   try { win.contentView.removeChildView(t.view); } catch (e) { /* gone */ }
   if (t.container !== 'iso' && circles.LABELS[labelOf(t.container)].wipeOnClose && ![...tabs.values()].some(x => x.container === t.container)) vault.wipe(t.container);
   if (t.container === 'iso') { t.ses.clearStorageData().catch(() => {}); t.ses.clearCache().catch(() => {}); }
@@ -1618,6 +2094,7 @@ function layout() {
 let dangerAsk = false, dangerLast = 0;
 function onDownload(ses, e, item, wc) {
   const name = item.getFilename();
+  if (probes.has(ses)) { e.preventDefault(); const p = probes.get(ses); if (p.note) p.note('download', name); return; }   // the site test never saves anything
   const danger = policy.dangerousFile(name);
   if (danger && (dangerAsk || Date.now() - dangerLast < 3000 || !win || win.isDestroyed())) { e.preventDefault(); return; }
   if (danger) { dangerAsk = true; dangerLast = Date.now(); }
@@ -2265,7 +2742,7 @@ handle('bookmark:remove', url => { store.data.bookmarks = store.data.bookmarks.f
 handle('settings:set', patch => {
   const s = S(); const p = patch || {};
   if (['all', 'third-party', 'none'].includes(p.cookieMode)) s.cookieMode = p.cookieMode;
-  for (const k of ['keepHistory', 'httpsOnly', 'blockTrackers', 'warnRiskyLinks', 'threatCheck', 'threatFeeds', 'hideAds', 'protectM365', 'protectGoogle', 'speedDialVisited', 'updateNotify', 'freezeBackground', 'quic']) if (typeof p[k] === 'boolean') s[k] = p[k];
+  for (const k of ['keepHistory', 'httpsOnly', 'blockTrackers', 'warnRiskyLinks', 'linkScan', 'linkResolve', 'threatCheck', 'threatFeeds', 'hideAds', 'protectM365', 'protectGoogle', 'speedDialVisited', 'updateNotify', 'freezeBackground', 'quic']) if (typeof p[k] === 'boolean') s[k] = p[k];
   if (typeof p.quic === 'boolean') s.quicChosen = true;
   if (p.freezeBackground === false) for (const t of tabs.values()) thaw(t);
   if (policy.SEARCH[p.searchEngine]) s.searchEngine = p.searchEngine;
@@ -2856,7 +3333,7 @@ function buildMenu() {
       { label: 'What am I sending? (inspector)', accelerator: ctrl + '+Shift+E', click: () => toUi('open-panel', 'inspect') },
       { type: 'separator' }, { role: 'quit' }] },
     { role: 'editMenu' },
-    { label: 'View', submenu: [{ label: 'Theme', submenu: [{ label: 'Theme panel\u2026', click: () => toUi('open-panel', 'theme') }, { type: 'separator' }, { label: 'Match my PC', click: () => setTheme({ mode: 'system' }) }, { label: 'Light', click: () => setTheme({ mode: 'light' }) }, { label: 'Dark', click: () => setTheme({ mode: 'dark' }) }, { type: 'separator' }, ...THEME_ACCENTS.map(([id, label]) => ({ label, click: () => setTheme({ accent: id }) }))] }, { type: 'separator' }, { label: 'Performance monitor\u2026', click: () => toUi('open-panel', 'perf') }, { label: 'Developer tools for this tab', accelerator: 'F12', click: go(t => t.wc.toggleDevTools()) }, { label: 'Full screen', accelerator: process.platform === 'darwin' ? 'Ctrl+Cmd+F' : 'F11', click: () => toggleFullscreen() }, { label: 'Zoom in', accelerator: ctrl + '+=', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() + .5)) }, { label: 'Zoom out', accelerator: ctrl + '+-', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() - .5)) }, { label: 'Reset zoom', accelerator: ctrl + '+0', click: go(t => t.wc.setZoomLevel(0)) }] },
+    { label: 'View', submenu: [{ label: 'Theme', submenu: [{ label: 'Theme panel\u2026', click: () => toUi('open-panel', 'theme') }, { type: 'separator' }, { label: 'Match my PC', click: () => setTheme({ mode: 'system' }) }, { label: 'Light', click: () => setTheme({ mode: 'light' }) }, { label: 'Dark', click: () => setTheme({ mode: 'dark' }) }, { type: 'separator' }, ...THEME_ACCENTS.map(([id, label]) => ({ label, click: () => setTheme({ accent: id }) }))] }, { type: 'separator' }, { label: 'Live connections\u2026', click: () => toUi('open-panel', 'live') }, { label: 'Performance monitor\u2026', click: () => toUi('open-panel', 'perf') }, { label: 'Developer tools for this tab', accelerator: 'F12', click: go(t => t.wc.toggleDevTools()) }, { label: 'Full screen', accelerator: process.platform === 'darwin' ? 'Ctrl+Cmd+F' : 'F11', click: () => toggleFullscreen() }, { label: 'Zoom in', accelerator: ctrl + '+=', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() + .5)) }, { label: 'Zoom out', accelerator: ctrl + '+-', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() - .5)) }, { label: 'Reset zoom', accelerator: ctrl + '+0', click: go(t => t.wc.setZoomLevel(0)) }] },
     { label: 'About', submenu: [
       { label: (DRM ? 'Silos with DRM Enabled ' : 'Silos by nesiam.com ') + app.getVersion(), enabled: false },
       { label: 'Electron ' + process.versions.electron + ' · Chromium ' + process.versions.chrome, enabled: false },
@@ -2906,6 +3383,7 @@ app.commandLine.appendSwitch('disable-features', 'OptimizationHints,MediaRouter,
 /* DRM edition: let castLabs' component updater install the Widevine module before the first window (waits at most 90 s, so an offline start still opens). */
 const widevineGate = () => !DRM ? null : Promise.race([require('electron').components.whenReady(), new Promise(r => setTimeout(r, 90000))]).catch(e => startupLog('widevine component: ' + (e && e.message || e)));
 app.whenReady().then(widevineGate).then(() => {
+  app.userAgentFallback = cleanUA(app.userAgentFallback);   // requests Silos makes on its own must not name it either
   sweepShotTmp(); sweepWindowDirs();
   try { session.defaultSession.protocol.handle('silo-app', serveApp); } catch (e) { /* already registered */ }
   if (!gotLock) return;
@@ -2924,7 +3402,7 @@ app.whenReady().then(widevineGate).then(() => {
   if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { tabs, setAllMuted, perfBundle, perfS, cleanUA, makeShortcut, shortcutUrl, cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (TEST) global.__silo = { liveGet, liveLog, probeSite, probeView, followChain, checkTab, hovData, showHover, linkHover, scanLinks, linkVerdicts, linkVerdictFor, openLinkPopup, lnkData, tabs, setAllMuted, perfBundle, perfS, cleanUA, makeShortcut, shortcutUrl, cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', (e, argv) => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); const u = shortcutUrl(argv); if (u && shortcutAllowed()) createTab({ url: u }); } });

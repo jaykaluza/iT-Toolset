@@ -229,3 +229,6 @@ body.dnd #bm{-webkit-app-region:no-drag;background:color-mix(in srgb,var(--barhi
 #bm .bmc{flex:0 0 auto;height:22px;width:26px;border:0;border-left:1px solid color-mix(in srgb,currentColor 25%,transparent);background:none;color:inherit;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;border-radius:0}
 #bm .bmc:hover{background:var(--barhi)}
 #bmcols:empty{display:none}
+.warn.high.red{border-color:#c62828;border-left-width:5px;background:color-mix(in srgb,#c62828 18%,var(--panel,transparent))}
+.cs{margin-top:6px;font-size:12px}.cs summary{cursor:pointer;width:max-content;border-radius:4px}.cs summary:focus-visible{outline:2px solid currentColor;outline-offset:2px}.csi{margin-top:6px;padding:6px 8px;border-radius:6px;background:var(--line)}.csi code{display:block;overflow-wrap:anywhere;user-select:text;font-size:12px}.csi .btn{margin-top:4px}
+.csi .btn+.btn{margin-left:6px}.src{margin:4px 0;padding:8px;max-height:220px;overflow:auto;border-radius:6px;background:var(--bg);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font-size:12px}.src mark{background:#f5a524;color:#000;border-radius:3px}

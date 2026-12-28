@@ -145,6 +145,53 @@ let inspData = null, inspReveal = false, inspOnly = true;
 let perfData = null, quicRestart = false;
 function loadPerf(f) { if (pressed && f !== true) return; call('perf:get').then(r => { if (r && panel === 'perf') { const j = JSON.stringify(r); if (j !== (perfData && perfData._j)) { r._j = j; perfData = r; schedulePanel(); } } }); }
 const fmtMs = x => x ? Math.round(x) + ' ms' : '0 ms';
+let liveData = null, liveAsk = false; const liveOpenD = new Set();
+const codeBox = x => { const c = x.code; return h('div', {}, c.hit ? [h('div', { class: 'hint', text: 'Code of the site, ' + c.where + ':' }), h('pre', { class: 'src', tabindex: '0', 'aria-label': 'Code that opened the connection' }, c.before, h('mark', { text: c.hit }), c.after)] : h('div', { class: 'hint', text: c.note }),
+  c.chain.length > 1 ? h('div', { class: 'hint', text: 'Called from: ' + c.chain.slice(1).join(' ← ') }) : null, c.size ? h('button', { class: 'btn sm', type: 'button', text: 'Copy whole script (' + liveSize(c.size) + ')', onclick: () => call('live:copycode', x.seq).then(ok => toast(ok ? 'Script copied' : 'The script is no longer available')) }) : null); };
+/* collapsible Details: the panel is redrawn every second, so which ones are open is remembered here */
+const liveDet = (key, label, list) => h('details', { class: 'cs', open: liveOpenD.has(key), ontoggle: e => { if (e.target.isConnected) liveOpenD[e.target.open ? 'add' : 'delete'](key); } }, h('summary', { id: 'cs-' + key, 'data-k': key, text: label }), list.map(x => h('div', { class: 'csi' },
+  h('code', { text: x.url + (x.cut ? '…' : '') }), h('div', { class: 'hint', text: [x.method, x.type, { open: 'open', done: 'finished', blocked: 'stopped by Silos', failed: 'failed' }[x.state] || x.state, x.status ? 'answer ' + x.status : '', x.ip ? (x.ip.includes(':') ? '[' + x.ip + ']' : x.ip) + ':' + x.port : 'port ' + x.port, x.at].filter(Boolean).join(' · ') }),
+  x.from ? h('div', { class: 'hint', text: 'Opened by: ' + x.from }) : null, x.code ? codeBox(x) : null,
+  x.code ? null : h('button', { class: 'btn sm', type: 'button', text: 'Show the code', title: 'Show the website’s own code that opened this connection', onclick: () => call('live:code', x.seq).then(() => loadLive(true)) }),
+  h('button', { class: 'btn sm', type: 'button', text: 'Copy address', title: 'Copy the full connection string', onclick: () => call('live:copyurl', x.seq).then(ok => toast(ok ? 'Connection string copied' : 'That connection is no longer listed')) }))));
+const liveReading = () => { const s = getSelection(); return !!(s && !s.isCollapsed && s.anchorNode && s.anchorNode.parentElement && s.anchorNode.parentElement.closest('.cs')); };   // text is being selected: do not redraw under it
+function loadLive(f) { if ((pressed || liveReading()) && f !== true) return; call('live:get').then(r => { if (r && panel === 'live' && (f === true || !liveReading())) { const j = JSON.stringify(r); if (j !== (liveData && liveData._j)) { r._j = j; liveData = r; schedulePanel(); } } }); }
+const findBox = f => h('div', { class: { high: 'warn high red', warn: 'warn warn' }[f.level] || 'item' }, h('b', { text: f.title }), h('div', { class: 'hint', text: f.text }));
+const liveAge = s => s < 60 ? s + ' s' : s < 3600 ? Math.floor(s / 60) + ' min' : Math.floor(s / 3600) + ' h';
+const liveSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n > 1024 ? Math.round(n / 1024) + ' KB' : n + ' bytes';
+function drawLiveTest(body, d) {
+  const t = d.test, sec = h('div', { class: 'sec' }, h('h3', { text: 'Test this site' })), start = sure => { liveAsk = false; call('live:test', sure).then(r => { liveAsk = !!(r && r.ask); loadLive(true); drawPanel(); }); };
+  body.append(sec);
+  if (t && t.busy) { sec.append(h('div', { class: 'item', role: 'status' }, h('b', { text: 'Testing… ' + t.secs + ' s' }), h('div', { class: 'hint', text: t.step }))); return; }
+  if (t && t.error) sec.append(h('div', { class: 'warn warn', role: 'alert' }, h('b', { text: 'The test did not finish' }), h('div', { class: 'hint', text: t.error })));
+  if (t && t.result) {
+    const r = t.result, w = { danger: ['warn high red', 'Dangerous behaviour seen'], suspicious: ['warn warn', 'Something to be careful about'], ok: ['item', 'Nothing harmful seen'] }[r.verdict];
+    sec.append(h('div', { class: w[0], role: 'status' }, h('b', { text: w[1] }), h('div', { class: 'hint', style: 'word-break:break-all', text: r.url + (r.final !== r.url ? ' → ' + r.final : '') })));
+    for (const f of r.findings) sec.append(findBox(f));
+    sec.append(h('div', { class: 'item' }, h('b', { text: 'What it did' }), h('ul', { class: 'hint', style: 'padding-left:18px;margin:4px 0 0' }, r.doing.map(x => h('li', { text: x })))));
+    sec.append(h('div', { class: 'hint', text: 'A test can miss things: a site may behave differently for you, later, or after signing in.' }));
+  } else if (!t) sec.append(h('div', { class: 'hint', text: 'Opens this address in a hidden, empty silo where you are not signed in, watches it for about 15 seconds and types a made-up name and password without pressing any button. The site sees one more visitor from your connection.' }));
+  if (liveAsk) sec.append(h('div', { class: 'warn warn', role: 'alert' }, h('b', { text: 'This looks like a one-time link' }), h('div', { class: 'hint', text: 'Opening it again could use it up or do what it says (sign in, confirm, unsubscribe).' })));
+  sec.append(h('div', { class: 'row' }, h('button', { class: 'btn pri', type: 'button', disabled: !d.page, text: liveAsk ? 'Test anyway' : t && t.result ? 'Test the open page' : 'Test this site', onclick: () => start(liveAsk) }),
+    t && t.result ? h('button', { class: 'btn', type: 'button', text: 'Copy result', onclick: () => call('live:copy').then(() => toast('Result copied')) }) : null, t && !t.busy ? h('button', { class: 'btn', type: 'button', text: 'Clear', onclick: () => call('live:clear').then(() => loadLive(true)) }) : null));
+}
+function drawLive(body, title) {
+  title.textContent = 'Live connections'; const d = liveData; if (!d) { body.append(h('div', { class: 'hint', text: 'Looking…' })); return; }
+  if (!d.page) { body.append(h('div', { class: 'hint', text: 'Open a web page to see what it connects to.' })); if (d.test) drawLiveTest(body, d); return; }
+  const w = { danger: ['warn high red', 'Dangerous signs'], suspicious: ['warn warn', 'Something to be careful about'], ok: ['item', 'No harmful signs so far'] }[d.verdict];
+  body.append(h('div', { class: w[0], role: 'status' }, h('b', { text: w[1] }), h('div', { class: 'hint', text: d.host + '. ' + d.doing.join(' ') })));
+  for (const f of d.findings) body.append(findBox(f));
+  drawLiveTest(body, d);
+  body.append(h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Reload and record from the start', title: 'Reloads the page, so Silos can tell which code opened every connection', onclick: () => call('live:reload') })));
+  body.append(h('div', { class: 'sec' }, h('h3', { text: 'Open right now (' + d.open.length + ')' }), d.open.length ? d.open.map(e => h('div', { class: 'item' }, h('b', { style: 'word-break:break-all', text: e.host + (e.port ? ':' + e.port : '') }),
+    h('div', { class: 'hint', style: 'word-break:break-all', text: e.type + (e.by === 'worker' ? ', by a background helper' : e.by === 'window' ? ', by a pop-out window' : '') + ', for ' + liveAge(e.secs) + (e.ip ? ', ' + e.ip : '') + (/^(http|ws)$/.test(e.scheme) ? ', not encrypted' : '') }),
+    e.ws ? h('div', { class: 'hint', text: e.sure ? e.msgs + ' messages: ' + liveSize(e.sent) + ' sent, ' + liveSize(e.got) + ' received' : 'Opened before this panel, so Silos cannot tell whether it has closed since.' }) : null, liveDet('c' + e.d.seq, 'Details', [e.d]))) : h('div', { class: 'hint', text: 'Nothing is open at this moment.' })));
+  body.append(h('div', { class: 'sec' }, h('h3', { text: 'Servers contacted (' + d.hosts.length + ')' }), d.hosts.map(x => h('div', { class: x.listed ? 'warn high red' : 'item' },
+    h('div', { style: 'display:flex;gap:8px;align-items:flex-start' }, h('div', { style: 'flex:1;min-width:0' }, h('b', { style: 'word-break:break-all', text: x.host }), h('div', { class: 'hint', style: 'word-break:break-all', text: [x.own ? 'this site' : x.name || 'another site', x.tracker ? 'advert or tracking' : '', x.listed ? 'known to be harmful' : '', x.n + ' connection' + (x.n === 1 ? '' : 's') + (x.open ? ' (' + x.open + ' open)' : '') + (x.blocked ? ' (' + x.blocked + ' stopped)' : ''), x.up ? liveSize(x.up) + ' sent' : '', x.ip, x.plain ? 'not encrypted' : ''].filter(Boolean).join(' · ') })),
+      x.own || !/\.[a-z]{2,}$/i.test(x.host) ? null : h('button', { class: 'btn sm', type: 'button', text: x.rule ? 'Unblock' : 'Block', title: x.rule ? 'Let pages use ' + x.host + ' again' : 'Stop every page from using ' + x.host + ' (from the next connection on)', onclick: () => call('host:rule', x.host, x.rule ? '' : 'block').then(() => loadLive(true)) })), liveDet('h' + x.host, x.n > x.d.length ? 'Details (latest ' + x.d.length + ' of ' + x.n + ')' : 'Details', x.d)))));
+  if (d.hidden.length) body.append(h('div', { class: 'sec' }, h('h3', { text: 'Hidden on this page (' + d.hidden.length + ')' }), h('div', { class: 'hint', text: 'Hidden parts are common and often harmless. Anything worrying is listed at the top.' }), d.hidden.map(i => h('div', { class: 'hint', style: 'word-break:break-all', text: '• ' + ({ frame: 'Frame', field: 'Text field', media: 'Player', overlay: 'Layer' }[i.kind] || i.kind) + (i.what && i.what !== 'other' ? ' for ' + ({ personal: 'personal details', card: 'card details', login: 'a user name or email', password: 'a password' }[i.what] || i.what) : '') + (i.src ? ' from ' + i.src : '') + ': ' + i.how }))));
+  body.append(h('div', { class: 'hint', text: 'Silos lists web requests, WebSockets and WebTransport. Direct WebRTC connections (calls) are not listed. Kept in memory only.' }));
+}
 function drawPerf(body, title) {
   title.textContent = 'Performance';
   const d = perfData; if (!d) { body.append(h('div', { class: 'hint', text: 'Measuring…' })); return; }
@@ -622,7 +669,7 @@ function loadHistory() { call('history:get', histQuery).then(r => { if (r && pan
 let reportScope = 'tab', reportData = null, reportTimer = null;
 function loadReport() { if (reportScope === 'days') call('report:days').then(r => { if (r && panel === 'privacy') { repDays = r; drawPanel(); } }); else call('report:get', reportScope).then(r => { if (r && panel === 'privacy') { reportData = r; drawPanel(); } }); }
 
-function openPanel(name) { if (S.panelOpen && panel === name) { closePanel(); return; } clearInterval(reportTimer); if (name === 'circles') { cirData = null; vaultData = null; loadCircles(true); reportTimer = setInterval(loadCircles, 2000); } if (name === 'm365') { tokData = null; loadTok(true); reportTimer = setInterval(loadTok, 2000); } if (name === 'threat' || name === 'check') { thrData = null; loadThreat(true); reportTimer = setInterval(loadThreat, 2000); } if (name === 'perf') { perfData = null; loadPerf(true); reportTimer = setInterval(loadPerf, 1000); } if (name === 'inspect') { inspData = null; reportTimer = setInterval(loadInspect, 1200); loadInspect(true); } if (name === 'media') { loadTools(); helperData = null; loadHelper(); } if (name === 'helper') { helperData = null; helperFmt = null; loadHelper(); } if (name === 'history') { histData = null; histQuery = ''; } if (name === 'privacy') { reportData = null; repDays = null; reportTimer = setInterval(loadReport, 2500); } panel = name; call('panel', true); S.panelOpen = true; drawPanel(); $('#panel').hidden = false; }
+function openPanel(name) { if (S.panelOpen && panel === name) { closePanel(); return; } clearInterval(reportTimer); if (name === 'circles') { cirData = null; vaultData = null; loadCircles(true); reportTimer = setInterval(loadCircles, 2000); } if (name === 'm365') { tokData = null; loadTok(true); reportTimer = setInterval(loadTok, 2000); } if (name === 'threat' || name === 'check') { thrData = null; loadThreat(true); reportTimer = setInterval(loadThreat, 2000); } if (name === 'live') { liveOpenD.clear(); liveData = null; liveAsk = false; loadLive(true); reportTimer = setInterval(loadLive, 1000); } if (name === 'perf') { perfData = null; loadPerf(true); reportTimer = setInterval(loadPerf, 1000); } if (name === 'inspect') { inspData = null; reportTimer = setInterval(loadInspect, 1200); loadInspect(true); } if (name === 'media') { loadTools(); helperData = null; loadHelper(); } if (name === 'helper') { helperData = null; helperFmt = null; loadHelper(); } if (name === 'history') { histData = null; histQuery = ''; } if (name === 'privacy') { reportData = null; repDays = null; reportTimer = setInterval(loadReport, 2500); } panel = name; call('panel', true); S.panelOpen = true; drawPanel(); $('#panel').hidden = false; }
 function closePanel() { clearInterval(reportTimer); panel = null; call('panel', false); if (S) S.panelOpen = false; $('#panel').hidden = true; }
 function seg(options, current, onPick) { return h('div', { class: 'seg', role: 'group' }, options.map(([v, l]) => h('button', { type: 'button', 'aria-pressed': String(v === current), text: l, onclick: () => onPick(v) }))); }
 function sw(label, hint, checked, onChange) { return h('label', { class: 'sw' }, h('input', { type: 'checkbox', checked, onchange: e => onChange(e.target.checked) }), h('span', null, h('b', { text: label }), hint ? h('div', { class: 'hint', text: hint }) : null)); }
@@ -648,6 +695,7 @@ function drawPanel() {
         h('div', { class: 'hint', text: tl.text || 'Nothing to report.' }),
         bad || warnLvl ? h('div', { class: 'hint', text: 'Do not enter passwords or payment details here unless you are sure this is the right site.' }) : null),
       bad || warnLvl ? h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'See the page check', onclick: () => openPanel('threat') })) : null));
+    if (t.host) body.append(h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Live connections and site test', onclick: () => openPanel('live') })));
     body.append(h('div', { class: 'sec' }, h('h3', { text: 'This tab' }),
       h('div', { class: 'item' }, h('div', null, h('span', { class: 'pill', style: 'background:' + t.color + ';color:#fff;border:0', text: t.containerLabel }), t.secure === 'secure' ? 'Encrypted (https)' : t.secure === 'insecure' ? 'Not encrypted' : 'Built-in page'),
         h('div', { class: 'hint', text: t.container === 'iso' ? 'Sealed silo. Its cookies, storage and cache exist only in this tab and are erased when it closes. No other tab can read them.' : 'Shares storage only with other tabs in the “' + t.containerLabel + '” container. Isolated tabs and other containers cannot see it.' }),
@@ -840,6 +888,8 @@ function drawPanel() {
     drawCheck(body, title);
   } else if (panel === 'threat') {
     drawThreat(body, title);
+  } else if (panel === 'live') {
+    drawLive(body, title);
   } else if (panel === 'perf') {
     drawPerf(body, title);
   } else if (panel === 'inspect') {
@@ -916,11 +966,13 @@ function drawPanel() {
         sw('Block known trackers', 'Stops requests to common ad and tracking hosts.', s.blockTrackers, v => call('settings:set', { blockTrackers: v })),
         sw('Speed dial: also add most visited sites', 'Off by default: Speed dial shows only the sites you pinned yourself. Turn this on to also fill it with your most visited sites (from your local history).', s.speedDialVisited === true, v => call('settings:set', { speedDialVisited: v })),
         sw('Hide empty ad boxes', 'Removes the blank “Advertisement” spaces left where ads and trackers were blocked, so the page closes up.', s.hideAds !== false, v => call('settings:set', { hideAds: v })),
-        sw('Warn before risky links', 'Raw IP addresses, @ tricks, lookalike brand names and abused domain endings get a warning page first.', s.warnRiskyLinks, v => call('settings:set', { warnRiskyLinks: v }))),
+        sw('Warn before risky links', 'Raw IP addresses, @ tricks, lookalike brand names and abused domain endings get a warning page first.', s.warnRiskyLinks, v => call('settings:set', { warnRiskyLinks: v })),
+        sw('Scan the links on a page', 'Checks every link on the page you open. Risky ones get an amber outline, dangerous ones a red outline and a warning page when clicked. Right-click a link and choose \u201cWhere does this link go?\u201d to see every redirect.', s.linkScan !== false, v => call('settings:set', { linkScan: v })),
+        sw('Look up where hidden links lead', 'For shortened, tracking and suspicious links to other sites, Silos follows the redirects itself, without cookies or signing in, so it can judge the real destination. That site then sees a request from your connection (through your VPN or proxy if one is on). Turn off to check addresses only.', s.linkResolve !== false, v => call('settings:set', { linkResolve: v }))),
       h('div', { class: 'sec' }, h('h3', { text: 'Search engine' }), seg([['duckduckgo', 'DuckDuckGo'], ['startpage', 'Startpage'], ['google', 'Google'], ['bing', 'Bing']], s.searchEngine, v => call('settings:set', { searchEngine: v }))),
       h('div', { class: 'sec' }, h('h3', { text: 'Always on' }), h('ul', { class: 'hint', style: 'padding-left:18px;margin:0' }, ['Each tab is a separate sandboxed process with its own storage', 'Camera, microphone, location and notification requests are denied', 'Certificate errors cannot be bypassed', 'Cross-site Referer is cut to the site name; Global Privacy Control is sent', 'Pages cannot open file, data or custom-protocol addresses', 'Risky download types ask before saving'].map(x => h('li', { text: x })))));
   }
-  body.scrollTop = keepScroll; if (focus && document.getElementById(focus) && document.getElementById(focus) !== document.activeElement) { const f = document.getElementById(focus); if (f.tagName === 'INPUT' && f.type !== 'checkbox') { f.focus(); try { f.setSelectionRange(f.value.length, f.value.length); } catch (e) { /* not a text field */ } } }
+  body.scrollTop = keepScroll; if (focus && document.getElementById(focus) && document.getElementById(focus) !== document.activeElement) { const f = document.getElementById(focus); if (f.tagName === 'SUMMARY') f.focus({ preventScroll: true }); if (f.tagName === 'INPUT' && f.type !== 'checkbox') { f.focus(); try { f.setSelectionRange(f.value.length, f.value.length); } catch (e) { /* not a text field */ } } }
 }
 let addName = '', addColor = '#2f6fed';
 const ADD_COLORS = ['#2f6fed', '#1f9d6b', '#c2410c', '#9333ea', '#be185d', '#0e7490', '#a16207'];

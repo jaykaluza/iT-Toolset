@@ -573,3 +573,52 @@ test('performance monitor: rolling stats, page data cleaning and plain-language 
   const idle = P.diagnose({ video: null, net: {}, silos: {}, pc: {} }); assert.equal(idle.status, 'idle');
   assert.match(P.reportText(base(), P.diagnose(base()), [{ time: '10:00:00', text: 'x' }]), /Silos performance report[\s\S]*Verdict: OK[\s\S]*10:00:00/);
 });
+test('link scanner: text versus address', () => {
+  const L = require('../src/linkscan'), P2 = require('../src/policy'), ph = require('../src/phish');
+  const ctx = { reg: h => P2.registrable(h) || h, brandOf: h => { const b = ph.brandOfHost(h); return b ? b.name : ''; }, pageHost: 'news.example.com' };
+  assert.equal(L.shownHost('paypal.com/login'), 'paypal.com'); assert.equal(L.shownHost('https://www.bank.com'), 'bank.com');
+  assert.equal(L.shownHost('Click here'), ''); assert.equal(L.shownHost('Read more about example.com today'), '');
+  let r = L.analyze({ href: 'http://evil.example.net/x', text: 'paypal.com' }, ctx); assert.equal(r.level, 'danger'); assert.match(r.notes[0], /pretends to be/);
+  r = L.analyze({ href: 'https://shop.example.org/', text: 'www.other-shop.net' }, ctx); assert.equal(r.level, 'suspicious');
+  r = L.analyze({ href: 'https://paypal.com/signin', text: 'paypal.com' }, ctx); assert.equal(r.level, 'ok');
+  r = L.analyze({ href: 'https://sub.example.com/a', text: 'example.com' }, ctx); assert.equal(r.level, 'ok');
+  r = L.analyze({ href: 'https://xn--pypal-4ve.com/', text: 'Sign in' }, ctx); assert.equal(r.level, 'suspicious');
+  r = L.analyze({ href: 'https://tracker.example.net/', text: '', hidden: true }, ctx); assert.equal(r.level, 'suspicious');
+  assert.equal(L.worse('ok', 'danger'), 'danger'); assert.equal(L.worse('danger', 'suspicious'), 'danger');
+  const code = L.markCode([['https://a.example/?q=</style>\u2028', 'danger']]); assert.doesNotThrow(() => new Function(code)); assert.ok(!/\u2028/.test(code));
+});
+test('link scanner: links that are never followed automatically', () => {
+  const L = require('../src/linkscan');
+  for (const u of ['https://a.example/unsubscribe?id=1', 'https://a.example/x?token=abc', 'https://click.a.example/r?url=https%3A%2F%2Fb.example%2Fverify-email', 'https://a.example/auth/magic/xyz', 'https://a.example/opt-out']) assert.ok(L.looksOneTime(u), u);
+  for (const u of ['https://bit.ly/3xYzAb', 'https://news.example/2026/story', 'https://click.a.example/r?url=https%3A%2F%2Fshop.example%2Fshoes']) assert.ok(!L.looksOneTime(u), u);
+  for (const u of ['https://mail.google.com/mail/u/0/', 'https://outlook.live.com/mail/0/', 'https://outlook.cloud.microsoft/', 'https://webmail.example.com/', 'https://example.com/owa/']) assert.ok(L.isWebmail(u), u);
+  for (const u of ['https://news.example.com/', 'https://www.google.com/search?q=mail', 'https://mailchimp.com/']) assert.ok(!L.isWebmail(u), u);
+});
+test('live connections: bookkeeping and judgement', () => {
+  const L = require('../src/live'), reg = h => h.split('.').slice(-2).join('.'); const l = new L.Live();
+  const ctx = m => Object.assign({ pageHost: 'www.shop.example', reg, listed: u => /bad\.test/.test(u), tracker: () => false, local: h => /^192\.168\./.test(h) }, m), codes = r => r.findings.map(f => f.code);
+  l.open(1, 'm', { url: 'https://www.shop.example/', type: 'mainFrame' }, 1000); l.done(1, 'm', true, 1100);
+  assert.equal(L.judge(l.of(1).list, ctx()).verdict, 'ok');
+  const w = l.open(1, 'w', { url: 'wss://chat.other.test:9999/s', type: 'webSocket' }, 1200); l.done(1, 'w', true, 1300); assert.equal(w.state, 'open'); assert.ok(codes(L.judge(l.of(1).list, ctx())).includes('wsport'));
+  l.open(1, 'r', { url: 'https://a.test/x', type: 'xhr' }, 1400); l.open(1, 'r', { url: 'https://b.test/y', type: 'xhr' }, 1450); assert.equal(l.of(1).list.filter(e => /^[ab]\.test$/.test(e.host)).length, 2);
+  l.open(1, 'l', { url: 'http://192.168.1.1/', type: 'image', blocked: 'lan' }, 1500); assert.ok(codes(L.judge(l.of(1).list, ctx())).includes('lan'));
+  l.open(1, 'b', { url: 'https://cdn.bad.test/m.js', type: 'script' }, 1600); assert.equal(L.judge(l.of(1).list, ctx()).verdict, 'danger');
+  l.open(1, 'm2', { url: 'https://www.shop.example/2', type: 'mainFrame' }, 2000); l.page(1); assert.deepEqual(l.of(1).list.map(e => e.id), ['m2']);
+  const b = []; for (let i = 0; i < 6; i++) b.push({ type: 'xhr', host: 'x.test', path: '/p', t: i * 5000, state: 'done' }); assert.equal(L.beacons(b).length, 1); assert.equal(L.beacons([0, 100, 9000, 9100, 30000, 31000].map(t => ({ type: 'xhr', host: 'x', path: '/', t, state: 'done' }))).length, 0);
+  const s = 'Qz12ab34cd56x7'; for (const t of ['a=' + s, encodeURIComponent('{"p":"' + s + '"}'), Buffer.from(s).toString('base64'), Buffer.from('u:' + s + '!').toString('base64'), Buffer.from('ab' + s + 'zz').toString('base64url'), Buffer.from(s).toString('hex'), [...s].reverse().join('')]) assert.ok(L.carries(t, s), t);
+  assert.ok(!L.carries('nothing here', s)); assert.ok(codes(L.judge([], ctx({ leaks: [{ host: 'evil.test', what: 'password' }] }))).includes('leakpw')); assert.equal(L.judge([], ctx({ seen: { command: true } })).verdict, 'danger');
+});
+test('hidden things on a page are judged calmly', () => {
+  const O = require('../src/offscreen'), ctx = { pageHost: 'a.example', reg: h => h.split('.').slice(-2).join('.'), listed: () => false };
+  assert.doesNotThrow(() => new Function('return ' + O.SCAN)); assert.deepEqual(O.judge([], ctx), []);
+  assert.ok(O.judge([{ kind: 'frame', how: 'tiny', src: 'https://www.captcha.test/x' }], ctx).every(f => f.level === 'info'));
+  assert.equal(O.judge([{ kind: 'field', how: 'offscreen', what: 'card', off: false }], ctx)[0].level, 'warn'); assert.equal(O.judge([{ kind: 'field', how: 'offscreen', what: 'personal', off: true }], ctx).length, 0);
+  assert.equal(O.judge([{ kind: 'overlay', how: 'transparent', frame: true, src: 'https://x.test/', share: 90 }], ctx)[0].code, 'overlay');
+});
+test('the code behind a connection: matching and excerpt', () => {
+  const L = require('../src/live'), l = [{ url: 'https://a.test/x', t: 100 }, { url: 'https://a.test/x', t: 900 }];
+  assert.equal(L.matchInit(l, { seq: 1, url: 'https://a.test/x#h', t: 880 }), l[1]); assert.equal(L.matchInit(l, { seq: 2, url: 'https://a.test/x', t: 890 }), l[0]); assert.equal(L.matchInit(l, { seq: 3, url: 'https://a.test/x', t: 890 }), null);
+  const e = L.excerpt('a\nb\nfetch(1)\nc', 2, 0); assert.equal(e.before + e.hit + e.after, 'a\nb\nfetch(1)\nc'); assert.equal(e.hit, 'fetch(1)');
+  const m = 'x;'.repeat(5000) + 'fetch("/z")' + ';y'.repeat(5000), r = L.excerpt(m, 0, 10000); assert.ok(r.hit.startsWith('fetch("/z")')); assert.ok((r.before + r.hit + r.after).length < 700); assert.equal(L.excerpt('a', 5, 0), null);
+  assert.equal(L.frames({ stack: { callFrames: [], parent: { callFrames: [{ functionName: 'go', url: 'https://a.test/s.js', lineNumber: 3, columnNumber: 2, scriptId: '7' }] } } })[0].fn, 'go'); assert.equal(L.fileOf(''), 'code built from text');
+});

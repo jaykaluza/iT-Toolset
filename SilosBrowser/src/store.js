@@ -8,6 +8,8 @@ const DEFAULTS = {
     httpsOnly: true,
     blockTrackers: true,
     warnRiskyLinks: true,
+    linkScan: true,
+    linkResolve: true,
     hideAds: true,
     updateNotify: true,
     speedDialVisited: false,
