@@ -22,6 +22,7 @@ const DEFAULTS = {
     searchEngine: 'duckduckgo',
     keepHistory: true,
     freezeBackground: true,
+    quic: false,
     historyDays: 90,
     secureDns: 'off',
     theme: { mode: 'system', accent: 'lagoon', comfort: 'off' },

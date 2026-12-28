@@ -541,3 +541,33 @@ test('a page that only mentions a brand in its title is not an impersonation', (
   assert.notEqual(page({ url: 'https://docs-view.pages.dev/', title: 'Sign in to Facebook', hasPassword: true, inputs: ['email', 'password'], text: 'Log in to Facebook' }).verdict, 'ok');
   assert.notEqual(page({ url: 'https://fb-help.example.top/', title: 'Facebook', text: 'Log in to your Facebook account to continue', loginWords: true }).verdict, 'ok');
 });
+
+test('performance monitor: rolling stats, page data cleaning and plain-language findings', () => {
+  const P = require('../src/perf');
+  const r = new P.Ring(1000, 50); r.add(10, 1000); r.add(30, 1100); r.add(20, 1200); r.add(500, 5000);
+  assert.deepEqual([r.stats(5000).n, r.stats(5000).max], [1, 500]);   // the old ones aged out
+  // a hostile page can only hand over numbers: everything else is dropped or clamped
+  const c = P.cleanPage(JSON.stringify({ v: [{ t: 'x', w: 1e12, h: -5, dropped: '<script>', paused: 'yes', rate: 0 }, 'bad', null, {}, {}, {}], c: { et: '<b>', rtt: 1e99 }, r: [1, 'a', 2] }));
+  assert.equal(c.v.length, 2); assert.equal(P.cleanPage({ v: [{}, {}, {}, {}, {}, {}] }).v.length, 4); assert.equal(c.v[0].w, 16384); assert.equal(c.v[0].h, 0); assert.equal(c.v[0].dropped, 0); assert.equal(c.v[0].paused, false); assert.equal(c.c.et, ''); assert.equal(c.c.rtt, 1e5); assert.deepEqual(c.r, [1, 0, 2]);
+  assert.equal(P.cleanPage('not json'), null); assert.equal(P.cleanPage('"x"'), null);
+  // stall classification
+  const v = o => Object.assign({ t: 10, paused: false, ended: false, rs: 4, ahead: 20, rate: 1 }, o);
+  assert.equal(P.stepVideo(v({ t: 10 }), v({ t: 11 }), 1).stalled, false);
+  assert.deepEqual(P.stepVideo(v({ t: 10 }), v({ t: 10, rs: 2, ahead: 0.2 }), 1).kind, 'data');
+  assert.deepEqual(P.stepVideo(v({ t: 10 }), v({ t: 10.05 }), 1).kind, 'render');
+  assert.equal(P.stepVideo(v({ t: 10 }), v({ t: 400 }), 1).seek, true);
+  assert.equal(P.stepVideo(v({ paused: true }), v({ paused: true }), 1).stalled, false);
+  // findings
+  const base = () => ({ video: { present: true, playing: true, w: 1920, h: 1080, ahead: 15, dropPct: 0, stallsData: 0, stallsRender: 0 }, net: { probeN: 6, probeFail: 0, avg: 40, min: 30, max: 60, jitter: 5, chunkMax: 200 }, silos: { lagMax: 10, lagAvg: 2, reqP95: 5, reqMax: 20 }, pc: { cpu: 20, memFreePct: 50, gpuDecode: 'enabled', gpuComp: 'enabled', top: [] }, proxy: false });
+  assert.equal(P.diagnose(base()).status, 'ok');
+  let b = base(); b.video.dropPct = 14; b.pc.cpu = 95; let d = P.diagnose(b);
+  assert.equal(d.status, 'bad'); assert.ok(d.findings.some(x => /dropped/i.test(x.title) && /CPU/.test(x.text)));
+  b = base(); b.video.stallsData = 4; b.video.ahead = 0.3; b.net.avg = 700; b.net.min = 650; d = P.diagnose(b);
+  assert.ok(d.findings.some(x => /ran out of data/.test(x.title) && /internet link/.test(x.text))); assert.ok(d.findings.some(x => /slow \(700 ms\)/.test(x.title)));
+  b = base(); b.video.stallsRender = 2; b.silos.lagMax = 600; d = P.diagnose(b);
+  assert.ok(d.findings.some(x => /froze/.test(x.title) && /unresponsive/.test(x.text))); assert.ok(d.findings.some(x => /browser itself was busy/.test(x.title)));
+  b = base(); b.silos.reqMax = 900; b.silos.reqP95 = 120; assert.ok(P.diagnose(b).findings.some(x => /checking page requests/.test(x.title)));
+  b = base(); b.pc.gpuDecode = 'disabled_software'; assert.ok(P.diagnose(b).findings.some(x => /graphics card/.test(x.title)));
+  const idle = P.diagnose({ video: null, net: {}, silos: {}, pc: {} }); assert.equal(idle.status, 'idle');
+  assert.match(P.reportText(base(), P.diagnose(base()), [{ time: '10:00:00', text: 'x' }]), /Silos performance report[\s\S]*Verdict: OK[\s\S]*10:00:00/);
+});

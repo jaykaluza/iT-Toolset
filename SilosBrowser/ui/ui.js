@@ -136,9 +136,28 @@ addEventListener('pointerdown', () => { pressed = true; }, true); addEventListen
 /* ---------- side panels ---------- */
 /* ---- Inspector ("what am I sending?") ---- */
 let inspData = null, inspReveal = false, inspOnly = true;
+let perfData = null, quicRestart = false;
+function loadPerf(f) { if (pressed && f !== true) return; call('perf:get').then(r => { if (r && panel === 'perf') { const j = JSON.stringify(r); if (j !== (perfData && perfData._j)) { r._j = j; perfData = r; schedulePanel(); } } }); }
+const fmtMs = x => x ? Math.round(x) + ' ms' : '0 ms';
+function drawPerf(body, title) {
+  title.textContent = 'Performance';
+  const d = perfData; if (!d) { body.append(h('div', { class: 'hint', text: 'Measuring…' })); return; }
+  const b = d.bundle, v = b.video, n = b.net, s = b.silos, p = b.pc;
+  const head = { bad: ['warn high', 'Problems found'], warn: ['warn warn', 'Something to look at'], ok: ['item', 'Looks healthy'], idle: ['item', 'Waiting for a video'] }[d.status] || ['item', ''];
+  body.append(h('div', { class: head[0], role: 'status' }, h('b', { text: head[1] }), h('div', { class: 'hint', text: 'Live for the tab you are looking at' + (b.host ? ' (' + b.host + ')' : '') + '. Numbers cover the last 30 to 60 seconds. Nothing is saved or sent anywhere.' })));
+  for (const f of d.findings) body.append(h('div', { class: { bad: 'warn high', warn: 'warn warn', info: 'item', ok: 'item' }[f.level] || 'item' }, h('b', { text: f.title }), h('div', { class: 'hint', text: f.text })));
+  body.append(h('div', { class: 'sec' }, h('h3', { text: 'Video' }), v ? kv([['Picture', v.w ? v.w + ' × ' + v.h : 'not loaded'], ['State', v.hidden ? 'tab in background' : v.playing ? 'playing' : 'paused or stopped'], ['Dropped frames', v.dropPct.toFixed(1) + '% (last 12 s)'], ['Buffered ahead', v.ahead.toFixed(1) + ' s'], ['Ran out of data', v.stallsData + ' times in the last minute'], ['Froze, had data', v.stallsRender + ' times in the last minute']], 'wide') : h('div', { class: 'hint', text: 'No video found in this tab.' })));
+  body.append(h('div', { class: 'sec' }, h('h3', { text: 'Connection to ' + (b.host || 'the site') }), n.probeN ? kv([['Response time', 'average ' + fmtMs(n.avg) + ', best ' + fmtMs(n.min) + ', worst ' + fmtMs(n.max)], ['Unevenness', fmtMs(n.jitter)], ['Failed tests', n.probeFail + ' of ' + n.probeN], ['Recent requests', 'typical ' + fmtMs(n.chunkMed) + ', slowest ' + fmtMs(n.chunkMax)], ['Browser rating', (n.et || 'n/a') + (n.dl ? ', ' + n.dl + ' Mbit/s, ' + n.rtt + ' ms' : '')], ['VPN or proxy', b.proxy ? 'on' : 'off']], 'wide') : h('div', { class: 'hint', text: 'Testing… (a small request to the site you are on, every few seconds)' })));
+  body.append(h('div', { class: 'sec' }, h('h3', { text: 'Silos itself' }), kv([['Request checks', 'average ' + fmtMs(s.reqAvg) + ', slowest ' + fmtMs(s.reqMax) + ', ' + s.reqPerSec.toFixed(1) + ' per second'], ['Main loop delay', 'average ' + fmtMs(s.lagAvg) + ', worst ' + fmtMs(s.lagMax)]], 'wide'), h('div', { class: 'hint', text: 'Every request a page makes is checked before it is sent. If these are high, video pieces arrive late.' })));
+  body.append(h('div', { class: 'sec' }, h('h3', { text: 'This PC' }), kv([['Processor', Math.round(p.cpu) + '% in use'], ['Free memory', p.memFreePct == null ? 'n/a' : p.memFreePct.toFixed(0) + '%'], ['Video decoding', p.gpuDecode || 'n/a'], ['Page drawing', p.gpuComp || 'n/a'], ['Power', p.battery ? 'on battery' : 'plugged in']], 'wide'),
+    p.top && p.top.length ? h('div', { class: 'hint', text: 'Busiest parts of Silos (% of one processor core, memory): ' + p.top.map(x => x.label + ' ' + Math.round(x.cpu) + '%, ' + x.mb + ' MB').join(' · ') }) : null));
+  body.append(h('div', { class: 'sec' }, h('h3', { text: 'What happened' }), d.log.length ? h('div', { class: 'hint', style: 'user-select:text;font-family:Consolas,monospace' }, d.log.slice().reverse().map(e => h('div', { text: e.time + '  ' + e.text }))) : h('div', { class: 'hint', text: 'Nothing yet. Stutters and slow moments are listed here as they happen.' }),
+    h('div', { class: 'row' }, h('button', { class: 'btn pri', type: 'button', text: 'Copy report', title: 'Copies a text summary you can paste into a message', onclick: () => call('perf:report').then(() => toast('Report copied')) }), h('button', { class: 'btn', type: 'button', text: 'Clear', onclick: () => call('perf:clear').then(() => loadPerf(true)) }))));
+  body.append(sw('Keep recording when this panel is closed', 'Lets Silos keep watching the tab in the background so you can open this panel after a stutter and see what happened. Uses a little processor. Off when you quit.', d.record, on => call('perf:rec', on).then(() => loadPerf(true))));
+}
 function loadInspect(f) { if (pressed && f !== true) return; call('inspect:get', { reveal: inspReveal, onlyClicks: inspOnly }).then(r => { if (r && panel === 'inspect') { const j = JSON.stringify(r); if (j !== (inspData && inspData._j)) { r._j = j; inspData = r; schedulePanel(); } } }); }
 const LV = { high: 'Serious', warn: 'Suspicious', info: 'Note' };
-function kv(rows) { return h('div', { class: 'kv' }, rows.map(r => h('div', { class: 'kvr' }, h('span', { class: 'k', text: r[0] }), h('span', { class: 'v' + (r[2] ? ' mask' : ''), text: r[1] })))); }
+function kv(rows, cls) { return h('div', { class: 'kv' + (cls ? ' ' + cls : '') }, rows.map(r => h('div', { class: 'kvr' }, h('span', { class: 'k', text: r[0] }), h('span', { class: 'v' + (r[2] ? ' mask' : ''), text: r[1] })))); }
 function geoLine(e) {
   if (e.local) return h('div', { class: 'hint', text: 'Destination ' + e.host + (e.ip ? ' (' + e.ip + ')' : '') + ' is on your own network.' });
   if (!e.ip) return h('div', { class: 'hint', text: 'Server address (IP): not known yet.' });
@@ -597,7 +616,7 @@ function loadHistory() { call('history:get', histQuery).then(r => { if (r && pan
 let reportScope = 'tab', reportData = null, reportTimer = null;
 function loadReport() { if (reportScope === 'days') call('report:days').then(r => { if (r && panel === 'privacy') { repDays = r; drawPanel(); } }); else call('report:get', reportScope).then(r => { if (r && panel === 'privacy') { reportData = r; drawPanel(); } }); }
 
-function openPanel(name) { if (S.panelOpen && panel === name) { closePanel(); return; } clearInterval(reportTimer); if (name === 'circles') { cirData = null; vaultData = null; loadCircles(true); reportTimer = setInterval(loadCircles, 2000); } if (name === 'm365') { tokData = null; loadTok(true); reportTimer = setInterval(loadTok, 2000); } if (name === 'threat' || name === 'check') { thrData = null; loadThreat(true); reportTimer = setInterval(loadThreat, 2000); } if (name === 'inspect') { inspData = null; reportTimer = setInterval(loadInspect, 1200); loadInspect(true); } if (name === 'media') { loadTools(); helperData = null; loadHelper(); } if (name === 'helper') { helperData = null; helperFmt = null; loadHelper(); } if (name === 'history') { histData = null; histQuery = ''; } if (name === 'privacy') { reportData = null; repDays = null; reportTimer = setInterval(loadReport, 2500); } panel = name; call('panel', true); S.panelOpen = true; drawPanel(); $('#panel').hidden = false; }
+function openPanel(name) { if (S.panelOpen && panel === name) { closePanel(); return; } clearInterval(reportTimer); if (name === 'circles') { cirData = null; vaultData = null; loadCircles(true); reportTimer = setInterval(loadCircles, 2000); } if (name === 'm365') { tokData = null; loadTok(true); reportTimer = setInterval(loadTok, 2000); } if (name === 'threat' || name === 'check') { thrData = null; loadThreat(true); reportTimer = setInterval(loadThreat, 2000); } if (name === 'perf') { perfData = null; loadPerf(true); reportTimer = setInterval(loadPerf, 1000); } if (name === 'inspect') { inspData = null; reportTimer = setInterval(loadInspect, 1200); loadInspect(true); } if (name === 'media') { loadTools(); helperData = null; loadHelper(); } if (name === 'helper') { helperData = null; helperFmt = null; loadHelper(); } if (name === 'history') { histData = null; histQuery = ''; } if (name === 'privacy') { reportData = null; repDays = null; reportTimer = setInterval(loadReport, 2500); } panel = name; call('panel', true); S.panelOpen = true; drawPanel(); $('#panel').hidden = false; }
 function closePanel() { clearInterval(reportTimer); panel = null; call('panel', false); if (S) S.panelOpen = false; $('#panel').hidden = true; }
 function seg(options, current, onPick) { return h('div', { class: 'seg', role: 'group' }, options.map(([v, l]) => h('button', { type: 'button', 'aria-pressed': String(v === current), text: l, onclick: () => onPick(v) }))); }
 function sw(label, hint, checked, onChange) { return h('label', { class: 'sw' }, h('input', { type: 'checkbox', checked, onchange: e => onChange(e.target.checked) }), h('span', null, h('b', { text: label }), hint ? h('div', { class: 'hint', text: hint }) : null)); }
@@ -653,6 +672,10 @@ function drawPanel() {
       sw('Kill switch', 'If the proxy is down, pages fail instead of silently using your normal connection. Always on while the proxy is enabled.', p.killSwitch, v => call('settings:set', { proxy: { killSwitch: v } })),
       h('div', { class: 'sec' }, h('h3', { text: 'DNS and leaks' }), seg([['off', 'Default'], ['cloudflare', 'Cloudflare'], ['quad9', 'Quad9']], S.settings.secureDns, v => call('settings:set', { secureDns: v })), h('div', { class: 'hint', text: 'Encrypted DNS stops your network from seeing which sites you look up. WebRTC is restricted while the proxy is on so it cannot reveal your real address.' }),
         h('button', { class: 'btn', text: 'Check my visible IP address', onclick: () => call('tab:new', { container: 'iso', url: 'https://api.ipify.org' }) })));
+    body.append(h('div', { class: 'sec' }, h('h3', { text: 'QUIC (HTTP/3)' }),
+      sw('Use QUIC for websites', 'QUIC is a newer way for the browser to talk to a site. It uses UDP instead of the usual TCP. YouTube, Google, Facebook and Cloudflare offer it. It starts connections faster and recovers better from lost packets, so on a weak or lossy connection (Wi-Fi far from the router, mobile data) video can stutter less.', !!S.settings.quic, v => { call('settings:set', { quic: v }).then(() => { quicRestart = true; drawPanel(); }); }),
+      h('div', { class: 'hint', text: 'Why it is off by default: QUIC keeps a UDP socket open, and UDP traffic can go around the settings of a proxy or VPN, so your real address could be used. With QUIC off, every site uses TCP, which a proxy or VPN fully covers. Sites still work; they simply do not use the faster path. If a video keeps pausing and the Performance monitor says it ran out of data while the connection test looks fine, try turning this on.' }),
+      quicRestart ? h('div', { class: 'row' }, h('span', { class: 'hint', text: 'The change applies after Silos restarts.' }), h('button', { class: 'btn pri', type: 'button', text: 'Restart now', onclick: () => call('app:restart') })) : null));
   } else if (panel === 'media') {
     title.textContent = 'Audio and video';
     const wrap = h('div', { class: 'mp' }); body.append(wrap);
@@ -811,6 +834,8 @@ function drawPanel() {
     drawCheck(body, title);
   } else if (panel === 'threat') {
     drawThreat(body, title);
+  } else if (panel === 'perf') {
+    drawPerf(body, title);
   } else if (panel === 'inspect') {
     drawInspect(body, title);
   } else if (panel === 'history') {

@@ -574,6 +574,81 @@ async function resolvesToPrivate(ses, host) {
   return priv;
 }
 
+/* ---------- performance monitor ----------
+   Always on (cheap): how long the request checks take and how late the main loop runs. While the Performance panel is open
+   (or Record is on) it also samples the active tab once a second: video frames, stalls, a latency test to the site you are on,
+   CPU, memory and graphics-card status. perfLib.diagnose() turns the numbers into plain sentences. Nothing is stored on disk or sent anywhere. */
+const perfLib = require('./src/perf');
+const perfOs = require('os');
+const perfHook = { req: new perfLib.Ring(30000), hdr: new perfLib.Ring(30000), snd: new perfLib.Ring(30000), lag: new perfLib.Ring(30000) };
+const perfWrap = (kind, cb) => { const t0 = performance.now(); let done = false; return r => { if (!done) { done = true; try { perfHook[kind].add(performance.now() - t0); } catch (e) { /* never matters */ } } cb(r); }; };
+{ let last = performance.now(); setInterval(() => { const n = performance.now(); perfHook.lag.add(Math.max(0, n - last - 250)); last = n; }, 250).unref(); }
+const perfS = { lastAsk: 0, record: false, timer: null, tick: 0, tabId: null, url: '', samples: [], probes: [], stalls: [], log: [], cur: null, cpuPrev: null, stallRun: 0, stallKind: '', lastLog: {}, top: [], sys: { cpu: 0, memFreePct: null, battery: false, gpuDecode: '', gpuComp: '' }, chunk: { med: 0, max: 0 }, conn: { et: '', rtt: 0, dl: 0 } };
+const perfLog = (key, text) => { const now = Date.now(); if (perfS.lastLog[key] && now - perfS.lastLog[key] < 8000) return; perfS.lastLog[key] = now; const d = new Date(now); perfS.log.push({ time: [d.getHours(), d.getMinutes(), d.getSeconds()].map(x => String(x).padStart(2, '0')).join(':'), text }); if (perfS.log.length > 60) perfS.log.shift(); };
+function perfCpu() { const c = perfOs.cpus(); let idle = 0, tot = 0; for (const x of c) { for (const k in x.times) tot += x.times[k]; idle += x.times.idle; } const p = perfS.cpuPrev; perfS.cpuPrev = { idle, tot }; if (!p || tot === p.tot) return perfS.sys.cpu; return Math.max(0, Math.min(100, 100 * (1 - (idle - p.idle) / (tot - p.tot)))); }
+async function perfProbe(t) {
+  let u; try { u = new URL(t.url); } catch (e) { return; }
+  if (!/^https?:$/.test(u.protocol) || policy.isPrivateHost(u.hostname)) return;
+  const t0 = performance.now(), rec = { ts: Date.now(), ok: false, ms: 0 };
+  try { const r = await t.ses.fetch(u.origin + '/', { method: 'HEAD', credentials: 'omit', cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(4000) }); rec.ok = r.status > 0; } catch (e) { rec.ok = false; }
+  rec.ms = performance.now() - t0; perfS.probes.push(rec); if (perfS.probes.length > 40) perfS.probes.shift();
+  if (!rec.ok) perfLog('probefail', 'The connection test to ' + u.hostname + ' failed or timed out');
+  else if (rec.ms > 600) perfLog('probeslow', 'The connection to ' + u.hostname + ' took ' + Math.round(rec.ms) + ' ms to answer');
+}
+async function perfTick() {
+  const now = Date.now(); const t = tabs.get(activeId);
+  perfS.sys.cpu = perfCpu();
+  try { const m = process.getSystemMemoryInfo(); perfS.sys.memFreePct = m.total ? m.free / m.total * 100 : null; } catch (e) { /* n/a */ }
+  try { perfS.sys.battery = require('electron').powerMonitor.isOnBatteryPower(); } catch (e) { /* n/a */ }
+  try { const g = app.getGPUFeatureStatus(); perfS.sys.gpuDecode = String(g.video_decode || ''); perfS.sys.gpuComp = String(g.gpu_compositing || ''); } catch (e) { /* n/a */ }
+  try {
+    const pidTab = new Map(); tabs.forEach(x => { try { pidTab.set(x.wc.getOSProcessId(), x); } catch (e) { /* gone */ } });
+    perfS.top = app.getAppMetrics().map(m => { const x = pidTab.get(m.pid); return { label: x ? (policy.hostOf(x.url) || x.title || 'a tab') : m.type === 'GPU' ? 'the graphics process' : m.type === 'Browser' ? 'Silos (main)' : m.type === 'Tab' ? 'a page or frame' : m.type, cpu: m.cpu ? m.cpu.percentCPUUsage : 0, mb: m.memory ? Math.round(m.memory.workingSetSize / 1024) : 0, own: !!x && x === t };
+    }).sort((a, b) => b.cpu - a.cpu).slice(0, 6);
+  } catch (e) { perfS.top = []; }
+  if (!t || t.special || !/^https?:/i.test(t.url || '')) { perfS.cur = null; perfS.samples = []; return; }
+  if (perfS.tabId !== t.id || perfS.url.split('#')[0] !== t.url.split('#')[0]) { perfS.tabId = t.id; perfS.url = t.url; perfS.samples = []; perfS.probes = []; perfS.stalls = []; perfS.stallRun = 0; }
+  let page = null;
+  try { page = perfLib.cleanPage(await Promise.race([t.wc.executeJavaScript(perfLib.PAGE_EXPR, false), new Promise(r => setTimeout(() => r(null), 900))])); } catch (e) { page = null; }
+  if (page) {
+    perfS.conn = page.c; const rs = page.r.slice().sort((a, b) => a - b); perfS.chunk = { med: rs.length ? rs[Math.floor(rs.length / 2)] : 0, max: rs.length ? rs[rs.length - 1] : 0 };
+    const vs = page.v.filter(v => v.w > 0 || v.rs > 0); const main = vs.slice().sort((a, b) => (b.vis - a.vis) || (b.w * b.h - a.w * a.h))[0] || null;
+    const prev = perfS.samples.length ? perfS.samples[perfS.samples.length - 1] : null;
+    const st = perfLib.stepVideo(prev && prev.v, main, prev ? (now - prev.ts) / 1000 : 1);
+    if (st.stalled) { perfS.stallRun++; perfS.stallKind = st.kind; } else { if (perfS.stallRun >= 1 && st.playing) { perfS.stalls.push({ ts: now, kind: perfS.stallKind }); perfLog('stall' + now, 'The video stopped for about ' + perfS.stallRun + ' s (' + (perfS.stallKind === 'data' ? 'waiting for data' : 'had data but did not play it') + ', buffer ' + (main ? main.ahead.toFixed(1) : '?') + ' s)'); } perfS.stallRun = 0; }
+    perfS.samples.push({ ts: now, v: main, hid: page.hid }); if (perfS.samples.length > 40) perfS.samples.shift();
+    if (main && prev && prev.v) { const dt = main.total - prev.v.total, dd = main.dropped - prev.v.dropped; if (dt >= 15 && dd / dt >= 0.1) perfLog('drop', 'Dropped ' + dd + ' of ' + dt + ' frames in the last second'); }
+    perfS.cur = { present: !!main, main, hid: page.hid };
+  } else perfS.cur = null;
+  perfS.stalls = perfS.stalls.filter(s => now - s.ts < 60000);
+  const lg = perfHook.lag.stats(now); if (lg.max >= 300) perfLog('lag', 'Silos was busy and unresponsive for ' + Math.round(lg.max) + ' ms');
+  const rq = perfHook.req.stats(now); if (rq.max >= 800) perfLog('req', 'Checking a page request took ' + Math.round(rq.max) + ' ms');
+  perfS.tick++; if (perfS.tick % 4 === 1) perfProbe(t);
+}
+function perfEnsure() { if (perfS.timer) return; perfS.timer = setInterval(() => { if (Date.now() - perfS.lastAsk > 6000 && !perfS.record) { clearInterval(perfS.timer); perfS.timer = null; return; } perfTick().catch(() => {}); }, 1000); perfTick().catch(() => {}); }
+function perfBundle() {
+  const now = Date.now(); const t = tabs.get(activeId); const cur = perfS.cur, main = cur && cur.main;
+  let video = null;
+  if (main) {
+    const old = perfS.samples.find(s => s.v && now - s.ts <= 12000), first = old && old.v;
+    const dT = first ? main.total - first.total : 0, dD = first ? main.dropped - first.dropped : 0;
+    video = { present: true, playing: !main.paused && !main.ended && main.rs > 0, w: main.w, h: main.h, ahead: main.ahead, rs: main.rs, hidden: !!cur.hid,
+      dropPct: dT >= 20 ? Math.max(0, perfLib.pct(dD, dT)) : 0, stallsData: perfS.stalls.filter(s => s.kind === 'data').length + (perfS.stallRun && perfS.stallKind === 'data' ? 1 : 0), stallsRender: perfS.stalls.filter(s => s.kind === 'render').length + (perfS.stallRun && perfS.stallKind === 'render' ? 1 : 0) };
+  }
+  const ok = perfS.probes.filter(p => now - p.ts < 60000), good = ok.filter(p => p.ok).map(p => p.ms);
+  const avg = good.length ? good.reduce((a, b) => a + b, 0) / good.length : 0, sd = good.length > 1 ? Math.sqrt(good.reduce((s, x) => s + (x - avg) ** 2, 0) / good.length) : 0;
+  const net = { host: t ? policy.hostOf(t.url) : '', probeN: ok.length, probeFail: ok.length - good.length, avg, max: good.length ? Math.max(...good) : 0, min: good.length ? Math.min(...good) : 0, jitter: sd, et: perfS.conn.et, rtt: perfS.conn.rtt, dl: perfS.conn.dl, chunkMed: perfS.chunk.med, chunkMax: perfS.chunk.max };
+  const rq = perfHook.req.stats(now), lg = perfHook.lag.stats(now), hd = perfHook.hdr.stats(now), sn = perfHook.snd.stats(now);
+  const silos = { lagAvg: lg.avg, lagMax: lg.max, reqAvg: rq.avg, reqP95: rq.p95, reqMax: rq.max, reqN: rq.n, reqPerSec: rq.n / 30, hdrP95: hd.p95, sndP95: sn.p95 };
+  const pc = Object.assign({}, perfS.sys, { top: perfS.top });
+  return { host: t ? policy.hostOf(t.url) : '', video, net, silos, pc, proxy: !!proxyRule() && (S().proxy.scope === 'all' || !!(t && t.proxied)), quicOff: !quicOn };
+}
+handle('perf:get', () => { perfS.lastAsk = Date.now(); perfEnsure(); const b = perfBundle(); const d = perfLib.diagnose(b); return { running: !!perfS.timer, record: perfS.record, bundle: b, status: d.status, findings: d.findings, log: perfS.log.slice(-40), cores: perfOs.cpus().length }; });
+handle('perf:rec', on => { perfS.record = !!on; if (perfS.record) perfEnsure(); return perfS.record; });
+handle('app:restart', () => { app.relaunch(); app.exit(0); });   // used after a setting that only applies at start-up (QUIC)
+handle('perf:clear', () => { perfS.log = []; perfS.lastLog = {}; perfS.stalls = []; return true; });
+handle('perf:report', () => { const b = perfBundle(); clipboard.writeText(perfLib.reportText(b, perfLib.diagnose(b), perfS.log)); return true; });   // copied for you to paste into a message
+
 /* Theme: light, dark or follow the PC. nativeTheme drives prefers-color-scheme for the toolbar, the internal pages and websites alike. */
 const THEME_COMFORT = ['off', 'soft', 'night'];
 /* Eye comfort: a warm, slightly dimmer wash over every web page (a fixed layer multiplied over the page, so layout and fixed elements are untouched), and warm low-contrast colors for the browser itself. It cuts the blue light and the glare of pure white. */
@@ -618,7 +693,8 @@ function configure(ses) {
   if (ses.setDevicePermissionHandler) ses.setDevicePermissionHandler(() => false);
   ses.setSpellCheckerEnabled && ses.setSpellCheckerEnabled(true);
 
-  ses.webRequest.onBeforeRequest((d, cb) => {
+  ses.webRequest.onBeforeRequest((d, cb0) => {
+    const cb = perfWrap('req', cb0);
     let u; try { u = new URL(d.url); } catch (e) { return cb({}); }
     const tab = byWc.get(d.webContentsId);
     if (d.uploadData && d.uploadData.length) { pendingUpload.set(d.id, report.uploadSize(d.uploadData)); if (insp.on) { const bufs = d.uploadData.filter(p => p && p.bytes).map(p => p.bytes); const size = report.uploadSize(d.uploadData) || bufs.reduce((s, b) => s + b.length, 0) || 1; pendingBody.set(d.id, { size, buf: bufs.length ? Buffer.concat(bufs).subarray(0, 65536) : null }); } }
@@ -649,7 +725,8 @@ function configure(ses) {
     }
     proceed();
   });
-  ses.webRequest.onBeforeSendHeaders((d, cb) => {
+  ses.webRequest.onBeforeSendHeaders((d, cb0) => {
+    const cb = perfWrap('snd', cb0);
     const h = Object.assign({}, d.requestHeaders); const tab = byWc.get(d.webContentsId);
     const top = d.resourceType === 'mainFrame' ? policy.hostOf(d.url) : topHostOf(d.webContentsId, d);
     const decision = policy.cookieDecision(cookieModeFor(tab), store.data.siteRules, policy.hostOf(d.url), top);
@@ -662,7 +739,8 @@ function configure(ses) {
     cb({ requestHeaders: h });
   });
   ses.webRequest.onCompleted(d => { if (insp.on && d.ip) insp.setIp(d.id, d.ip); });
-  ses.webRequest.onHeadersReceived((d, cb) => {
+  ses.webRequest.onHeadersReceived((d, cb0) => {
+    const cb = perfWrap('hdr', cb0);
     const tab = byWc.get(d.webContentsId); let hdr = d.responseHeaders || {}; m365Cookies(d, tab);
     const top = d.resourceType === 'mainFrame' ? policy.hostOf(d.url) : topHostOf(d.webContentsId, d);
     const decision = policy.cookieDecision(cookieModeFor(tab), store.data.siteRules, policy.hostOf(d.url), top);
@@ -2179,7 +2257,7 @@ handle('bookmark:remove', url => { store.data.bookmarks = store.data.bookmarks.f
 handle('settings:set', patch => {
   const s = S(); const p = patch || {};
   if (['all', 'third-party', 'none'].includes(p.cookieMode)) s.cookieMode = p.cookieMode;
-  for (const k of ['keepHistory', 'httpsOnly', 'blockTrackers', 'warnRiskyLinks', 'threatCheck', 'threatFeeds', 'hideAds', 'protectM365', 'protectGoogle', 'speedDialVisited', 'updateNotify', 'freezeBackground']) if (typeof p[k] === 'boolean') s[k] = p[k];
+  for (const k of ['keepHistory', 'httpsOnly', 'blockTrackers', 'warnRiskyLinks', 'threatCheck', 'threatFeeds', 'hideAds', 'protectM365', 'protectGoogle', 'speedDialVisited', 'updateNotify', 'freezeBackground', 'quic']) if (typeof p[k] === 'boolean') s[k] = p[k];
   if (p.freezeBackground === false) for (const t of tabs.values()) thaw(t);
   if (policy.SEARCH[p.searchEngine]) s.searchEngine = p.searchEngine;
   if ([7, 30, 90, 365].includes(p.historyDays)) { s.historyDays = p.historyDays; if (hist) hist.prune(s.historyDays); }
@@ -2766,7 +2844,7 @@ function buildMenu() {
       { label: 'What am I sending? (inspector)', accelerator: ctrl + '+Shift+E', click: () => toUi('open-panel', 'inspect') },
       { type: 'separator' }, { role: 'quit' }] },
     { role: 'editMenu' },
-    { label: 'View', submenu: [{ label: 'Theme', submenu: [{ label: 'Theme panel\u2026', click: () => toUi('open-panel', 'theme') }, { type: 'separator' }, { label: 'Match my PC', click: () => setTheme({ mode: 'system' }) }, { label: 'Light', click: () => setTheme({ mode: 'light' }) }, { label: 'Dark', click: () => setTheme({ mode: 'dark' }) }, { type: 'separator' }, ...THEME_ACCENTS.map(([id, label]) => ({ label, click: () => setTheme({ accent: id }) }))] }, { type: 'separator' }, { label: 'Developer tools for this tab', accelerator: 'F12', click: go(t => t.wc.toggleDevTools()) }, { label: 'Full screen', accelerator: process.platform === 'darwin' ? 'Ctrl+Cmd+F' : 'F11', click: () => toggleFullscreen() }, { label: 'Zoom in', accelerator: ctrl + '+=', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() + .5)) }, { label: 'Zoom out', accelerator: ctrl + '+-', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() - .5)) }, { label: 'Reset zoom', accelerator: ctrl + '+0', click: go(t => t.wc.setZoomLevel(0)) }] },
+    { label: 'View', submenu: [{ label: 'Theme', submenu: [{ label: 'Theme panel\u2026', click: () => toUi('open-panel', 'theme') }, { type: 'separator' }, { label: 'Match my PC', click: () => setTheme({ mode: 'system' }) }, { label: 'Light', click: () => setTheme({ mode: 'light' }) }, { label: 'Dark', click: () => setTheme({ mode: 'dark' }) }, { type: 'separator' }, ...THEME_ACCENTS.map(([id, label]) => ({ label, click: () => setTheme({ accent: id }) }))] }, { type: 'separator' }, { label: 'Performance monitor\u2026', click: () => toUi('open-panel', 'perf') }, { label: 'Developer tools for this tab', accelerator: 'F12', click: go(t => t.wc.toggleDevTools()) }, { label: 'Full screen', accelerator: process.platform === 'darwin' ? 'Ctrl+Cmd+F' : 'F11', click: () => toggleFullscreen() }, { label: 'Zoom in', accelerator: ctrl + '+=', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() + .5)) }, { label: 'Zoom out', accelerator: ctrl + '+-', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() - .5)) }, { label: 'Reset zoom', accelerator: ctrl + '+0', click: go(t => t.wc.setZoomLevel(0)) }] },
     { label: 'About', submenu: [
       { label: (DRM ? 'Silos with DRM Enabled ' : 'Silos by nesiam.com ') + app.getVersion(), enabled: false },
       { label: 'Electron ' + process.versions.electron + ' · Chromium ' + process.versions.chrome, enabled: false },
@@ -2809,7 +2887,9 @@ function createWindow() {
   if (WINDOW_MODE) { win.setTitle(APP_NAME + ' \u2013 separate window'); win.on('page-title-updated', ev => ev.preventDefault()); }
 }
 
-for (const sw of ['disable-background-networking', ...(DRM ? [] : ['disable-component-update']), 'disable-sync', 'disable-domain-reliability', 'no-pings', 'disable-client-side-phishing-detection', 'disable-quic', 'disable-default-apps', 'no-default-browser-check', 'no-first-run']) app.commandLine.appendSwitch(sw);
+/* QUIC (HTTP/3) is off unless you turn it on in the VPN panel. Switches must be set before the browser starts, so the saved choice is read from the state file here (a restart applies a change). */
+let quicOn = false; try { quicOn = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'silo-browser-state.json'), 'utf8')).settings.quic === true; } catch (e) { /* first start or unreadable: off */ }
+for (const sw of ['disable-background-networking', ...(DRM ? [] : ['disable-component-update']), 'disable-sync', 'disable-domain-reliability', 'no-pings', 'disable-client-side-phishing-detection', ...(quicOn ? [] : ['disable-quic']), 'disable-default-apps', 'no-default-browser-check', 'no-first-run']) app.commandLine.appendSwitch(sw);
 app.commandLine.appendSwitch('disable-features', 'OptimizationHints,MediaRouter,Translate,InterestFeedContentSuggestions,CalculateNativeWinOcclusion');
 /* DRM edition: let castLabs' component updater install the Widevine module before the first window (waits at most 90 s, so an offline start still opens). */
 const widevineGate = () => !DRM ? null : Promise.race([require('electron').components.whenReady(), new Promise(r => setTimeout(r, 90000))]).catch(e => startupLog('widevine component: ' + (e && e.message || e)));
@@ -2831,7 +2911,7 @@ app.whenReady().then(widevineGate).then(() => {
   if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { cleanUA, makeShortcut, shortcutUrl, cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (TEST) global.__silo = { perfBundle, perfS, cleanUA, makeShortcut, shortcutUrl, cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', (e, argv) => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); const u = shortcutUrl(argv); if (u && shortcutAllowed()) createTab({ url: u }); } });
