@@ -7,6 +7,7 @@ const policy = require('./src/policy');
 const media = require('./src/media');
 const report = require('./src/report');
 const tools = require('./src/tools');
+const engine = require('./src/engine');
 const { History } = require('./src/history');
 const inspect = require('./src/inspect');
 require('electron').protocol.registerSchemesAsPrivileged([{ scheme: 'silo-empty', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, bypassCSP: true } }, { scheme: 'silo-app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }, { scheme: 'silo-pdf', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
@@ -1458,10 +1459,21 @@ function createTab(opts) {
 
 /* A page with no title of its own (a plain-text page, a bare file) is named after its site, never left with the previous page's title or the default "New tab". */
 const cleanTitle = (title, url) => { const t = String(title || '').trim(), bare = String(url || '').replace(/^https?:\/\//i, ''); return t && t !== 'New tab' && t !== url && t !== bare && t !== bare.replace(/\/$/, '') ? t : (policy.hostOf(url) || String(url || '')).replace(/^www\./, '') || 'New tab'; };
+/* A page that rewrites its title nonstop floods the browser until every tab and the toolbar stop answering ("Brash"). No real page needs hundreds of titles a second, so such a page is stopped at once. */
+const TITLE_LIMIT = 300;
+function titleGuard(wc) {
+  let since = 0, n = 0, stopped = false;
+  return () => {
+    const now = Date.now(); if (now - since > 1000) { since = now; n = 0; stopped = false; }
+    if (++n <= TITLE_LIMIT) return false;
+    if (!stopped) { stopped = true; wc.siloFlooded = true; try { wc.forcefullyCrashRenderer(); } catch (e) { /* already gone */ } toUi('toast', 'Stopped a page that was flooding Silos with title changes, which freezes a browser. Close its tab.'); }
+    return true;
+  };
+}
 function wireTab(tab) {
-  const wc = tab.wc;
+  const wc = tab.wc, flooding = titleGuard(wc);
   const upd = () => { tab.title = /^https?:/i.test(tab.url || '') ? cleanTitle(wc.getTitle(), tab.url) : (wc.getTitle() || tab.title); if (hist && S().keepHistory && /^https?:/i.test(tab.url)) hist.setTitle(tab.url, tab.title); pushState(); };
-  wc.on('page-title-updated', upd);
+  wc.on('page-title-updated', () => { if (!flooding()) upd(); });
   wc.on('did-start-loading', () => { tab.loading = true; pushState(); });
   wc.on('did-stop-loading', () => { tab.loading = false; pushState(); });
   wc.on('did-start-navigation', (e, url, isInPlace, isMain) => { if (isMain && !isInPlace && !String(url).startsWith('data:')) { tab.traffic = new report.Traffic(); tab.blocked = { requests: 0, cookies: 0 }; tab.linkStop = ''; if (/^https?:/i.test(url)) arrivalStart(tab, url); } });
@@ -1503,7 +1515,7 @@ function wireTab(tab) {
     tab.certErr = code <= -200 && code >= -299 ? String(desc || '').replace(/^ERR_/, '').replace(/_/g, ' ').toLowerCase() : '';   // -2xx are certificate problems
     tab.special = 'error'; tab.url = url; tab.topHost = ''; wc.loadURL(errorPage(url, code, desc, https)); pushState();
   });
-  wc.on('render-process-gone', (e, d) => { tab.special = 'error'; wc.loadURL(errorPage(tab.url || 'this page', -2, 'The page crashed (' + d.reason + ')', '')); });
+  wc.on('render-process-gone', (e, d) => { tab.special = 'error'; wc.loadURL(errorPage(tab.url || 'this page', -2, wc.siloFlooded ? 'Silos stopped this page: it was flooding the browser with title changes, which freezes it. Close this tab.' : 'The page crashed (' + d.reason + ')', '')); wc.siloFlooded = false; });
   wc.on('will-navigate', (e, url) => handleNav(tab, e, url));
   wc.on('will-redirect', (e, url, inPlace, isMain) => { if (/^silo-action:/i.test(url)) { e.preventDefault(); return; } if (isMain && redirectGuard(tab, url, e)) return; if (m365Protect(tab, url, e)) return; m365Nav(tab, url); });
   wc.on('did-navigate', (e, url) => m365Nav(tab, url));
@@ -1537,6 +1549,7 @@ function wireTab(tab) {
       }
     });
     cw.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url) && Date.now() - childInput < 2500) createTab({ url, container: tab.container, proxied: tab.proxied }); return { action: 'deny' }; });
+    const popupFlood = titleGuard(cw.webContents); cw.webContents.on('page-title-updated', e => { if (popupFlood()) e.preventDefault(); });
     cw.on('will-navigate', (e, url) => { try { if (!/^https?:/i.test(cw.getURL()) || m365.isAuthHost(policy.hostOf(url)) || m365.isAuthHost(policy.hostOf(cw.getURL()))) return;   // the first step out of the blank window is the page's own doing
       if (policy.registrable(policy.hostOf(url)) !== policy.registrable(policy.hostOf(cw.getURL())) && !(m365.isM365Host(policy.hostOf(url)) && m365.isM365Host(policy.hostOf(cw.getURL())))) { e.preventDefault(); if (/^https?:/i.test(url) && Date.now() - childInput < 2500) createTab({ url, container: tab.container, proxied: tab.proxied }); } } catch (er) { e.preventDefault(); } });
     const showPopupMenu = p => {
@@ -2488,7 +2501,7 @@ function stateForUi() {
       const ci = containerInfo(t.container); const sens = t.container === 'iso' ? '' : labelOf(t.container); const proto = t.url.split(':')[0];
       return { id: t.id, title: t.special === 'newtab' ? 'New tab' : (t.title || t.url || 'New tab'), url: t.special === 'newtab' ? '' : t.url, tls: tabTls(t), loading: t.loading, audible: !t.wc.isDestroyed() && t.wc.isCurrentlyAudible(), muted: !t.wc.isDestroyed() && t.wc.audioMuted, canBack: t.wc.navigationHistory.canGoBack(), canForward: t.wc.navigationHistory.canGoForward(), isPdf: !!t.isPdf, container: t.container, containerLabel: ci.label, color: ci.color, secure: t.special ? 'internal' : proto === 'https' ? 'secure' : proto === 'http' ? 'insecure' : 'internal', blocked: t.blocked, mediaCount: t.media.size, proxied: !!(proxyRule() && (S().proxy.scope === 'all' || t.proxied)), denied: [...t.denied], host: t.topHost, siteRule: store.data.siteRules[policy.registrable(t.topHost)] || 'default', sens, m365: !!t.m365 || t.container === M365C, tokenCount: tokens.filter(x => x.tabId === t.id).length };
     }),
-    version: app.getVersion(), update: updNotice, edition: DRM ? 'drm' : 'standard', drm: DRM ? widevineInfo() : null, drmSites: store.data.drmSites || [], drmAllowed: !!(active && drmAllowedFor(active.topHost)),
+    version: app.getVersion(), update: updNotice, parts, edition: DRM ? 'drm' : 'standard', drm: DRM ? widevineInfo() : null, drmSites: store.data.drmSites || [], drmAllowed: !!(active && drmAllowedFor(active.topHost)),
     media: active ? [...active.media.values()] : [],
     settings: Object.assign({}, S(), { proxy: Object.assign({}, S().proxy, { pass: S().proxy.pass ? '••••' : '' }) }),
     bookmarks: store.data.bookmarks, bmCounts: bmColumns().map(c => c.length), bmPrev: bmColumns().map(c => c.slice(0, 1).map(b => String(b.title || b.url).slice(0, 80))), bmPrevUrl: bmColumns().map(c => (c[0] && c[0].url) || ''), blockedSites: store.data.blockedSites, containers: store.data.containers, downloads: downloads.slice(0, 30).map(d => ({ id: d.id, name: d.name, state: d.state, received: d.received, total: d.total, path: d.path, error: d.error, kind: d.kind }))
@@ -2527,6 +2540,19 @@ const UPD_DL = TEST && process.env.SILO_UPDATE_DL ? process.env.SILO_UPDATE_DL :
 const UPD_FEED = TEST && process.env.SILO_UPDATE_FEED ? process.env.SILO_UPDATE_FEED : 'https://github.com/' + UPDATE_REPO + '/releases.atom';
 const semver = v => String(v).split('.').map(n => parseInt(n, 10) || 0);
 const newer = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+/* Parts inside Silos that may have patches: the engine, and yt-dlp if Silos installed it. */
+const ENGINE_URL = TEST && process.env.SILO_ENGINE_API ? process.env.SILO_ENGINE_API : DRM ? 'https://api.github.com/repos/castlabs/electron-releases/releases?per_page=40' : 'https://releases.electronjs.org/releases.json';
+let parts = { engine: null, ytdlp: false, checked: 0, error: '' };
+async function checkParts() {
+  const out = { engine: null, ytdlp: false, checked: Date.now(), error: '' }, ses = await appSession();
+  const get = async url => { const r = await ses.fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); };
+  try { out.engine = engine.newestEngine(process.versions.electron.replace(/\+.*$/, ''), JSON.parse(await get(ENGINE_URL))); } catch (e) { out.error = 'Could not check the engine: ' + String(e.message || e).slice(0, 120); }
+  try {
+    const a = tools.assetFor(process.platform, process.arch), file = a && path.join(app.getPath('userData'), 'tools', a.ytOut);
+    if (file && fs.existsSync(file) && (!TEST || process.env.SILO_ENGINE_API)) { const want = tools.parseSums(await get('https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS')).get(a.yt); out.ytdlp = !!want && want !== await tools.sha256File(file); }
+  } catch (e) { out.error = out.error || 'Could not check yt-dlp: ' + String(e.message || e).slice(0, 120); }
+  parts = out; pushState(); return out;
+}
 let updNotice = null;   // set when a newer release of this edition exists; shown as a button in the top row
 async function doUpdateCheck() {
   const current = app.getVersion();
@@ -2544,7 +2570,11 @@ async function doUpdateCheck() {
     return { current, latest, newer: !!updInfo, canDownload: !!(updInfo && updInfo.exe && updInfo.sums && process.platform === 'win32'), page: 'https://nesiam.com/browser/' };
   } catch (e) { return { current, error: 'Could not check: ' + String(e.message || e).slice(0, 160) }; }
 }
-handle('update:check', async () => { const r = await doUpdateCheck(); pushState(); return r; });
+handle('update:check', async () => { const [r] = await Promise.all([doUpdateCheck(), checkParts().catch(() => null)]); pushState(); return r; });
+handle('update:ytdlp', async () => {
+  if (proxiedFor(tabs.get(activeId))) return { ok: false, msg: 'Blocked: this download would bypass your VPN/proxy. Turn it off, update, then turn it back on.' };
+  try { await tools.installYtdlp(path.join(app.getPath('userData'), 'tools')); parts = Object.assign({}, parts, { ytdlp: false }); pushState(); return { ok: true, msg: 'yt-dlp is up to date.' }; } catch (e) { return { ok: false, msg: 'Could not update yt-dlp: ' + String(e.message || e).slice(0, 160) }; }
+});
 /* Verify a file you downloaded earlier: fingerprint it (SHA-256) and compare with what GitHub publishes for the official releases (the digest GitHub records for each file, confirmed
    against the checksum file shipped with that release). Nothing is uploaded; only the public release list is read. */
 function sha256File(p) { return new Promise((res, rej) => { const h = require('crypto').createHash('sha256'); fs.createReadStream(p).on('data', d => h.update(d)).on('end', () => res(h.digest('hex'))).on('error', rej); }); }
@@ -3511,10 +3541,12 @@ app.whenReady().then(widevineGate).then(() => {
   applyTheme(); setupCapture();
   hist = new History(app.getPath('userData')); hist.prune(S().historyDays);
   feeds = new Feeds(app.getPath('userData'));
-  if (S().threatFeeds && Date.now() - (feeds.d.updated || 0) > 12 * 3600e3 && !TEST) setTimeout(() => { feeds.update(fetchFeed).catch(() => {}); }, 4000);
+  /* Threat lists are refreshed while Silos runs too, not only when it starts: fake sites are often only hours old. */
+  const freshFeeds = () => { if (S().threatFeeds && Date.now() - (feeds.d.updated || 0) > 2 * 3600e3) feeds.update(fetchFeed).catch(() => {}); };
+  if (!TEST) { setTimeout(freshFeeds, 4000); setInterval(freshFeeds, 15 * 60e3); }
   applyDns(); createWindow(); buildMenu();
   // Once per start, a few seconds after the window opens: look for a newer release of this edition (setting: Settings > Updates).
-  if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
+  if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { checkParts().then(p => { if (!updNotice && (p.ytdlp || p.engine)) toUi('toast', p.ytdlp ? 'A yt-dlp update is available. Open Settings > Updates.' : 'A newer browser engine is out. It arrives with the next Silos release; see Settings > Updates.'); }).catch(() => {}); try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
   if (TEST) global.__silo = { liveGet, liveLog, probeSite, probeView, followChain, checkTab, hovData, showHover, linkHover, scanLinks, linkVerdicts, linkVerdictFor, openLinkPopup, lnkData, tabs, setAllMuted, perfBundle, perfS, cleanUA, makeShortcut, shortcutUrl, cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };

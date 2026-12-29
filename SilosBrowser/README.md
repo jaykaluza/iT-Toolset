@@ -115,3 +115,7 @@ The standard build cannot play protected (Widevine) video such as Netflix. A sec
 
 ## Theme colors
 The Theme button (and View > Theme) switches between light, dark and match-my-PC, and offers 11 accent colors. The colors and their names are original. They are inspired by the translucent, candy-colored look of late-1990s consumer electronics, and are not copies of any company's palette, product names, logos or patterned designs. Silos by nesiam.com is not affiliated with or endorsed by any manufacturer.
+
+## Patches for parts inside Silos
+
+At start (and with **Check for updates**) Silos also looks for a newer browser engine and, if it installed yt-dlp, a newer yt-dlp. yt-dlp can be updated with one button in Settings > Updates. A newer engine is only reported: it cannot be swapped into a sealed app, so it arrives with a Silos update.

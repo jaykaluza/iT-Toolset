@@ -443,7 +443,7 @@ function drawThreat(body, title) {
   if (!res.length) body.append(h('div', { class: 'hint', text: 'No links, QR codes or pictures checked yet. Press and hold the left mouse button on a link or picture, or on any part of the page to look for a QR code on screen.' }));
   if (res.length) body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear results', onclick: () => { call('threat:clear').then(loadThreat); } })));
   body.append(h('div', { class: 'sh big', text: 'Settings and threat lists' }), sw('Check pages automatically', 'Looks for fake sign-in pages, look-alike addresses and hidden tricks, and opens this panel when something looks wrong.', set.threatCheck !== false, v => call('settings:set', { threatCheck: v })),
-    sw('Download public threat lists', 'Fetches the OpenPhish and URLhaus lists (about once a day). Pages are checked on your computer; the sites you visit are never sent anywhere.', set.threatFeeds !== false, v => call('settings:set', { threatFeeds: v })));
+    sw('Download public threat lists', 'Fetches the OpenPhish and URLhaus lists when Silos starts and every couple of hours while it is open. Pages are checked on your computer; the sites you visit are never sent anywhere.', set.threatFeeds !== false, v => call('settings:set', { threatFeeds: v })));
   const fs_ = thrData.feeds; body.append(h('div', { class: 'hint', text: fs_.updated ? 'Lists updated ' + new Date(fs_.updated).toLocaleString() + ': ' + fs_.lists.map(l => l.id + ' (' + l.count + ')').join(', ') : 'Lists not downloaded yet.' }), h('div', { class: 'row' }, h('button', { class: 'btn', text: thrBusy ? 'Updating…' : 'Update lists now', onclick: () => { thrBusy = true; drawPanel(); call('threat:feeds:update').then(r => { thrBusy = false; if (r && r.error) toast('Could not update: ' + r.error); loadThreat(); }); } })));
 }
 let thrBusy = false, thrHl = false;
@@ -959,11 +959,15 @@ function drawPanel() {
     body.append(
       h('div', { class: 'sec' }, h('h3', { text: 'Updates' }),
         h('div', { class: 'hint', text: 'You have version ' + (upd.current || S.version || '') + (S.edition === 'drm' ? ' (DRM edition)' : '') + '. Checking contacts GitHub and sends no personal data.' }),
-        sw('Tell me at start-up when a new version is out', 'Looks once each time the browser starts. Turn it off and it only checks when you press the button.', s.updateNotify !== false, v => call('settings:set', { updateNotify: v })),
+        sw('Tell me at start-up when a new version is out', 'Looks once each time the browser starts, for new versions of Silos, its browser engine and yt-dlp (asks GitHub and the engine maker). Turn it off and it only checks when you press the button.', s.updateNotify !== false, v => call('settings:set', { updateNotify: v })),
         h('div', { class: 'row' }, h('button', { class: 'btn', text: upd.busy ? 'Checking…' : 'Check for updates', onclick: checkUpdates }),
           upd.canDownload ? h('button', { class: 'btn pri', text: 'Download ' + upd.latest, onclick: downloadUpdate }) : null,
           upd.newer && !upd.canDownload ? h('button', { class: 'btn pri', text: 'Get ' + upd.latest + ' at nesiam.com', onclick: () => call('app:site') }) : null),
         upd.msg ? h('div', { class: 'hint', text: upd.msg }) : null,
+        S.parts && S.parts.engine ? h('div', { class: 'warn', text: 'A newer browser engine is out: Electron ' + S.parts.engine.latest + (S.parts.engine.chromium ? ' (Chromium ' + S.parts.engine.chromium + ')' : '') + '. You have ' + S.parts.engine.have + '. It cannot be installed on its own; it arrives with a Silos update.' }) : null,
+        S.parts && S.parts.checked && !S.parts.engine && !S.parts.error ? h('div', { class: 'hint', text: 'The browser engine is the newest available for this edition.' }) : null,
+        S.parts && S.parts.error ? h('div', { class: 'hint', text: S.parts.error }) : null,
+        S.parts && S.parts.ytdlp ? h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Update yt-dlp', onclick: () => call('update:ytdlp').then(r => { if (r) toast(r.msg); }) })) : null,
         h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Verify a downloaded file…', title: 'Pick a Silos download and compare its SHA-256 with the official one on GitHub', onclick: verifyFile })),
         upd.verify ? h('div', { class: 'hint', style: 'color:' + (upd.verify.verdict === 'match' ? 'var(--ok)' : upd.verify.verdict === 'nomatch' ? 'var(--bad)' : 'inherit') + ';font-weight:600;user-select:text', text: (upd.verify.verdict === 'match' ? 'OK: ' : upd.verify.verdict === 'nomatch' ? 'WARNING: ' : '') + upd.verify.file + ' — ' + upd.verify.msg }) : null,
         upd.verify && upd.verify.sha ? h('div', { class: 'hint', style: 'user-select:text;word-break:break-all', text: 'SHA-256: ' + upd.verify.sha }) : null,

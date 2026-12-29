@@ -14,7 +14,7 @@ class Feeds {
   status() { return { updated: this.d.updated || 0, lists: Object.entries(this.sets).map(([id, s]) => ({ id, count: s.n })) }; }
   async update(fetchText) {
     const lists = {}; let ok = 0, err = '';
-    for (const s of SOURCES) { try { const t = await fetchText(s.url); if (s.kind === 'urls') { lists[s.id] = { kind: 'urls', urls: parseUrls(t), hosts: [] }; lists[s.id].hosts = [...new Set(lists[s.id].urls.map(u => { try { return new URL(u).hostname.toLowerCase(); } catch (e) { return ''; } }).filter(Boolean))]; } else lists[s.id] = { kind: 'hosts', hosts: parseHosts(t) }; ok++; } catch (e) { err = String(e.message || e); if (this.d.lists && this.d.lists[s.id]) lists[s.id] = this.d.lists[s.id]; } }
+    for (const s of SOURCES) { try { const t = await fetchText(s.url); if (s.kind === 'urls') { lists[s.id] = { kind: 'urls', urls: parseUrls(t), hosts: [] }; lists[s.id].hosts = [...new Set(lists[s.id].urls.map(u => { try { return new URL(u).hostname.toLowerCase(); } catch (e) { return ''; } }).filter(Boolean))]; } else lists[s.id] = { kind: 'hosts', hosts: parseHosts(t) }; if (!lists[s.id].hosts.length && !(lists[s.id].urls || []).length) throw new Error(s.id + " sent no list"); ok++; } catch (e) { err = String(e.message || e); if (this.d.lists && this.d.lists[s.id]) lists[s.id] = this.d.lists[s.id]; } }
     if (ok) { this.d = { updated: Date.now(), lists }; this.build(); try { fs.writeFileSync(this.file, JSON.stringify(this.d), { mode: 0o600 }); } catch (e) { /* ignore */ } }
     return { ok, error: ok ? '' : err || 'no list could be downloaded', ...this.status() };
   }
