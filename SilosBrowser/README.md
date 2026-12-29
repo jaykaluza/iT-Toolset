@@ -50,6 +50,11 @@ secrets in addresses/Referer, unencrypted sends, pages reaching your local netwo
 - "Hide empty ad boxes" (Settings) removes the blank Advertisement spaces left by blocked ads.
 Heuristics, not a guarantee. The threat lists could not be downloaded in the build sandbox, so that part is untested against live data.
 
+## Passwords on new sites and fake checks
+- **First password on a site:** the first time you type a password on a site, Silos shows the real address before anything new is sent. Choose Leave, Yes and remember this site, or Just this once. Big well-known sign-in sites and your trusted sites are not asked about. Only a scrambled fingerprint of a remembered site is saved; Settings can forget them all or turn the question off. Password boxes inside embedded frames and small pop-up windows are not covered.
+- **Shared hosting:** pages on places where anyone can publish (Google and Amazon storage, Google Sites, github.io and similar) are not treated as that company's own.
+- **Fake human checks:** a "verify you are human" box that is a copy (for example a Cloudflare slider) is marked dangerous. A copy on its own domain that does not name Cloudflare is not recognised.
+
 ## Link scanner
 Silos looks at every link on the open page and outlines risky (amber) and dangerous (red) ones; dangerous ones are stopped when clicked. Resting on a link shows where it really goes. Right-click a link and choose **Where does this link go?** to see every redirect on the way, or right-click the page for **Links on this page**. The check opens links without your cookies. It never follows links by itself in webmail, or links that look like one-time or action links (sign in, confirm, unsubscribe), because opening those can use them up.
 Some sites show a clean page to checkers and a bad one to you. So Silos also compares where your real click lands with what the check saw, checks a flagged link again at the moment you click, and, when a page you reached that way asks for a password, holds what the page sends until you decide. Both switches are in Settings (scan links; follow links to see where they go).
@@ -72,6 +77,11 @@ WebRTC (calls) is not listed. The lists are kept in memory only.
 - Any Office 365 / Outlook / SharePoint / Entra sign-in is moved into a "Microsoft 365" container before you sign in. Tabs get a 365 chip.
 - Session cookies (ESTSAUTH etc.), access/ID tokens and sign-in codes are recognised, decoded (user, service, app, scopes, expiry, MFA) and explained. Token values are never stored or shown, only a fingerprint.
 - Any request carrying one of those tokens to a non-Microsoft address is cancelled and logged. A password typed into a fake Microsoft page is blocked. Consent-phishing permission requests and device-code pages are flagged.
+
+## Apps that want your Microsoft 365 sign-in
+When something outside Microsoft asks to be signed in with your Microsoft 365 account (a "Sign in with Microsoft" button, a redirect, a pop-up or a hidden frame), Silos asks first and nothing is sent to Microsoft until you answer. **Don't allow** stops it. **Allow until I close Silos** lets the sign-in go back to that app's address, and nowhere else. It applies while "Protect Microsoft 365 sign-ins" is on; Google sign-ins are not covered.
+
+When Silos stops something from sending your sign-in elsewhere, the warning in the key panel has a collapsed **Details** section: what tried it, where it was going, what it was after, and the code in the page that names that address. Token values are hidden there. Script files loaded by the page are not read, and on a page that is leaving, the code is as that page reports it.
 
 ## Speed dial
 The new-tab page is a speed dial: a search box and a grid of large tiles (about six per row) with only the sites you pinned yourself (drag a tile to rearrange them, click the + tile to add a site by name and address; its own icon is fetched for you). Most visited sites from local history are added only if you switch that on in Settings ("Speed dial: also add most visited sites", off by default). Site icons are fetched once per site, stored locally as small images, and fall back to a coloured letter. Hover a tile and press × to unpin it or hide it from the page.

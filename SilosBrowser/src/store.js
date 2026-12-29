@@ -19,6 +19,7 @@ const DEFAULTS = {
     protectM365: true,
     protectGoogle: true,
     threatCheck: true,
+    pwNewSite: true,
     threatFeeds: true,
     trustedSites: [],
     searchEngine: 'duckduckgo',

@@ -11,6 +11,42 @@ const isMicrosoftHost = h => { h = String(h).toLowerCase(); return on(h, AUTH) |
 /* pages worth protecting before sign-in happens (not the whole of microsoft.com) */
 function isEntryUrl(url) { try { const u = new URL(url); if (!/^https?:$/.test(u.protocol)) return false; const h = u.hostname.toLowerCase(); return isAuthHost(h) || (isM365Host(h) && !/^(graph|management)\./.test(h)); } catch (e) { return false; } }
 
+/* A request that would sign you in to something that is not Microsoft's own: who is asking and where the sign-in is to be sent. null for everything else.
+   Covers OAuth / OpenID authorize and admin consent, WS-Federation and SAML, with the values in the address or in a posted form. */
+function appRequest(url, body) {
+  let u; try { u = new URL(url); } catch (e) { return null; }
+  if (!isAuthHost(u.hostname)) return null;
+  const form = new URLSearchParams(/^[\w.%+-]+=/.test(body || '') ? body : '');
+  const get = k => u.searchParams.get(k) || form.get(k) || '';
+  const path = u.pathname.toLowerCase().replace(/\/+$/, '');
+  const oauth = /(\/authorize|\/adminconsent|\/oauth20_authorize\.srf)$/.test(path), wsfed = /\/wsfed$/.test(path) || get('wa') === 'wsignin1.0', saml = /\/saml2$/.test(path) && !!get('SAMLRequest');
+  if (!oauth && !wsfed && !saml) return null;
+  let target = oauth ? get('redirect_uri') : wsfed ? get('wreply') || get('wtrealm') : '', app = oauth ? get('client_id') : wsfed ? get('wtrealm') : '';
+  if (saml) try {
+    const raw = Buffer.from(get('SAMLRequest'), 'base64'); let xml; try { xml = require('zlib').inflateRawSync(raw, { maxOutputLength: 200000 }).toString('utf8'); } catch (e) { xml = raw.toString('utf8'); }
+    target = (/AssertionConsumerServiceURL=["']([^"']+)/.exec(xml) || [])[1] || ''; app = (/<(?:\w+:)?Issuer[^>]*>([^<]+)</.exec(xml) || [])[1] || '';
+  } catch (e) { /* unreadable: ask anyway */ }
+  let t = null; try { t = new URL(target); } catch (e) { /* none, or not an address */ }
+  if (t && t.protocol === 'https:' && isMicrosoftHost(t.hostname)) return null;
+  const origin = t && /^https?:$/.test(t.protocol) ? t.origin : '';
+  const where = origin || (t ? t.protocol + ' (an app on this computer)' : '');
+  return { key: (app || '?').slice(0, 200) + '|' + (where || '?'), app: app.slice(0, 120), origin, where, scopes: get('scope').split(/\s+/).filter(Boolean).slice(0, 12) };
+}
+/* Explaining a stopped leak: token values are taken out of anything shown; the goal and the method are said in plain words. */
+function redact(text, secrets) {
+  let s = String(text || '');
+  for (const v of secrets || []) for (const x of [v, encodeURIComponent(v)]) s = s.split(x).join('[hidden]');
+  return s.replace(/\b(code|access_token|id_token|refresh_token|client_secret|client_info|session_state|SAMLResponse|password)=([^&#\s"'<>]{6,})/gi, '$1=[hidden]');
+}
+function leakGoal(kind, scopes) {
+  const asks = scopes && scopes.length ? ' The sign-in asked for: ' + scopes.join(', ') + '.' : '';
+  if (kind === 'url-code') return 'Get the one-time sign-in code. Whoever holds it can try to trade it for tokens and act as you in the app that asked, without your password or two-step prompt.' + asks;
+  if (/^url-/.test(kind || '') || kind === 'access' || kind === 'id') return 'Get a sign-in token. Whoever holds it can use it as you until it expires.' + asks;
+  if (kind === 'cookie') return 'Get your Microsoft sign-in cookie. Whoever holds it can open your Microsoft 365 as you, with no password or two-step prompt.';
+  return 'Get a piece of your Microsoft sign-in, to use it as you.' + asks;
+}
+const HOW = { mainFrame: 'It tried to take the whole tab to that address, with the sign-in inside it.', subFrame: 'It tried to load a frame inside the page from that address, with the sign-in inside it.', xhr: 'A script tried to send it in the background.', image: 'A picture address carried it: a common way to send data out unnoticed.', script: 'It tried to load a script from an address that carried it.', ping: 'It tried to send it as a tracking ping.', webSocket: 'It tried to send it over a live connection.' };
+const leakHow = type => HOW[type] || 'It tried to send it in a request to that address.';
 const COOKIES = {
   ESTSAUTH: { power: 'critical', title: 'Sign-in session cookie (ESTSAUTH)', what: 'Proves to Microsoft that you already signed in, for this browser session.', risk: 'Whoever holds a copy can open your Microsoft 365 as you, with no password or two-step prompt, until it expires. This is exactly what "adversary-in-the-middle" phishing sites steal.' },
   ESTSAUTHPERSISTENT: { power: 'critical', title: 'Stay-signed-in cookie (ESTSAUTHPERSISTENT)', what: 'Keeps you signed in after the browser closes ("Stay signed in?" = Yes).', risk: 'Same power as the session cookie, but it lasts days or weeks, so a stolen copy stays useful much longer.' },
@@ -85,4 +121,4 @@ function deviceCodeUrl(url) { try { const u = new URL(url); const h = u.hostname
 function findLeak(text, secrets) { if (!text || !secrets.size) return null; for (const [v, id] of secrets) if (text.includes(v)) return id; return null; }
 function tokenInUrl(url) { try { const u = new URL(url); const frag = new URLSearchParams(u.hash.replace(/^#/, '')); const out = []; for (const k of ['access_token', 'id_token', 'code', 'refresh_token']) { const v = frag.get(k) || u.searchParams.get(k); if (v && v.length > 20) out.push({ kind: k, value: v }); } return out; } catch (e) { return []; } }
 const PASSWORD_FIELD = /(^|[&"{,])\s*"?(passwd|password|pwd|loginfmt_pw|pass)"?\s*[=:]/i;
-module.exports = { isAuthHost, isM365Host, isMicrosoftHost, isEntryUrl, COOKIES, classifyCookie, parseSetCookie, decodeJwt, summarizeJwt, explainJwt, analyzeAuthorize, deviceCodeUrl, findLeak, tokenInUrl, scopeInfo, knownApp: id => APPS[String(id || '').toLowerCase()] || '', PASSWORD_FIELD };
+module.exports = { redact, leakGoal, leakHow, appRequest, isAuthHost, isM365Host, isMicrosoftHost, isEntryUrl, COOKIES, classifyCookie, parseSetCookie, decodeJwt, summarizeJwt, explainJwt, analyzeAuthorize, deviceCodeUrl, findLeak, tokenInUrl, scopeInfo, knownApp: id => APPS[String(id || '').toLowerCase()] || '', PASSWORD_FIELD };

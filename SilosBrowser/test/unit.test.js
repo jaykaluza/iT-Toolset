@@ -633,3 +633,62 @@ test('site test asks only for addresses that opening could use up', () => {
   for (const u of ['https://a.test/verify?token=9f8e7d6c5b4a', 'https://a.test/unsubscribe?u=1', 'https://a.test/newsletter-unsubscribe/7', 'https://a.test/magic-link/abc123def456', 'https://a.test/reset-password?code=aabbccdd', 'https://a.test/invite/Xy12ab34', 'https://a.test/confirm-email/abc', 'https://a.test/account/activate?x=1', 'https://a.test/cb?code=4%2F0AabcDEF', 'https://a.test/logout', 'https://a.test/auth/sso?ticket=ST-123456', 'https://a.test/login/9f8e7d6c5b4a3928', 'https://a.test/go?u=https%3A%2F%2Fb.test%2F%3Ftoken%3Dabcdef123', 'https://a.test/#access_token=abcdef123']) assert.ok(L.usesUp(u), u);
   for (const u of ['https://github.com/login', 'https://a.test/signin?next=/home', 'https://a.test/accounts/login/', 'https://www.bbc.com/news', 'https://a.test/search?q=verify+email', 'https://a.test/blog/how-to-unsubscribe', 'https://a.test/product?id=1234', 'https://a.test/docs/tokens', 'https://a.test/checkout', 'https://a.test/verified-reviews-of-lamps']) assert.ok(!L.usesUp(u), u);
 });
+
+test('shared hosting is never a brand\'s own page, and fake human checks are warned about', () => {
+  const P = require('../src/phish'), T = require('../src/trusted');
+  const page = o => P.assessPage(Object.assign({ title: '', text: '', hasPassword: false, inputs: [], resHosts: [], formActions: [] }, o));
+  const codes = r => r.reasons.map(x => x.code);
+  for (const [url, name] of [['https://storage.googleapis.com/b/signin.html', 'Google'], ['https://b.storage.googleapis.com/signin.html', 'Google'], ['https://bucket.s3.amazonaws.com/signin.html', 'Amazon'], ['https://bucket.s3.us-east-2.amazonaws.com/signin.html', 'Amazon'], ['https://sites.google.com/view/x', 'Google'], ['https://someone.github.io/signin', 'GitHub']]) {
+    assert.equal(P.brandOfHost(new URL(url).hostname), undefined, url);
+    assert.equal(T.providerOf(new URL(url).hostname), '', url);
+    const r = page({ url, title: 'Sign in - ' + name, text: 'Sign in to your ' + name + ' account. Your password expires today', hasPassword: true });
+    assert.equal(r.verdict, 'danger', url); assert.ok(codes(r).includes('impersonation'), url);
+  }
+  // the address alone is not held against ordinary files there, and the companies' own hosts are still theirs
+  for (const u of ['https://storage.googleapis.com/bucket/photo.jpg', 'https://bucket.s3.us-east-2.amazonaws.com/a.pdf?X-Amz-Signature=abc', 'https://someone.github.io/', 'https://raw.githubusercontent.com/a/b/main/README.md']) assert.equal(P.assessUrl(u).verdict, 'ok', u);
+  assert.equal(P.brandOfHost('fonts.googleapis.com').id, 'google'); assert.equal(T.providerOf('accounts.google.com'), 'Google'); assert.equal(P.brandOfHost('signin.aws.amazon.com').id, 'amazon');
+  assert.equal(P.assessUrl('https://paypal-help.s3.amazonaws.com/x').verdict, 'danger');
+
+  const gate = 'Verify you\'re human\nSlide to verify\nCloudflare';
+  const bad = page({ url: 'https://storage.googleapis.com/b/lis', title: 'Verification Required', text: gate });
+  assert.equal(bad.verdict, 'danger'); assert.ok(codes(bad).includes('fakegate'));
+  assert.equal(page({ url: 'https://own-domain.example/', text: gate }).verdict, 'danger');
+  assert.equal(page({ url: 'https://x.pages.dev/', text: 'Please verify that you are not a robot' }).verdict, 'danger');
+  assert.equal(page({ url: 'https://own-domain.example/', text: 'Verify you are human\nCloudflare' }).verdict, 'suspicious');
+  // Cloudflare's real check, a shop's own slider, and an article that only quotes the words
+  assert.equal(page({ url: 'https://shop.example/', text: 'Verify you are human\nPerformance & security by Cloudflare', resHosts: ['shop.example/cdn-cgi/challenge-platform/h/g/orche'] }).verdict, 'ok');
+  assert.equal(page({ url: 'https://shop.example/', text: 'Slide to verify' }).verdict, 'ok');
+  assert.equal(page({ url: 'https://someone.github.io/blog', text: 'How to beat the Cloudflare "verify you are human" box. ' + 'word '.repeat(200) }).verdict, 'ok');
+});
+
+test('sites approved for passwords are told apart and stored only as fingerprints', () => {
+  const W = require('../src/pwsites'), s = {};
+  assert.equal(W.known(s, 'https://shop.example/login'), false);
+  W.remember(s, 'https://shop.example/login'); W.remember(s, 'https://shop.example/other'); W.remember(s, 'https://storage.googleapis.com/mine/login.html');
+  assert.equal(s.pwSites.list.length, 2); assert.ok(!JSON.stringify(s).includes('shop.example'));
+  assert.equal(W.known(s, 'https://shop.example/account?x=1'), true);
+  for (const u of ['http://shop.example/login', 'https://shop.example.evil.test/login', 'https://sh0p.example/login', 'https://shop.example:8443/login', 'https://storage.googleapis.com/theirs/login.html', 'file:///c/x.html']) assert.equal(W.known(s, u), false, u);
+  assert.equal(W.known(s, 'https://storage.googleapis.com/mine/other.html'), true);
+});
+
+test('a sign-in that would go to something outside Microsoft is recognised', () => {
+  const M = require('../src/m365'), a = 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=abc&scope=openid%20Mail.Read&redirect_uri=';
+  const r = M.appRequest(a + encodeURIComponent('https://app.example/cb'));
+  assert.equal(r.origin, 'https://app.example'); assert.equal(r.app, 'abc'); assert.deepEqual(r.scopes, ['openid', 'Mail.Read']);
+  assert.equal(M.appRequest('https://login.microsoftonline.com/common/oauth2/authorize', 'client_id=abc&redirect_uri=https%3A%2F%2Fapp.example%2Fcb').origin, 'https://app.example');
+  assert.ok(M.appRequest(a + encodeURIComponent('http://localhost:8400')));
+  assert.ok(M.appRequest(a + encodeURIComponent('msauth.com.thing://auth')).where.includes('app on this computer'));
+  assert.ok(M.appRequest(a + encodeURIComponent('https://office.com.evil.example/')));
+  assert.equal(M.appRequest('https://login.microsoftonline.com/x/wsfed?wa=wsignin1.0&wtrealm=urn%3Ax&wreply=https%3A%2F%2Fapp.example%2Fw').origin, 'https://app.example');
+  const saml = require('zlib').deflateRawSync('<samlp:AuthnRequest AssertionConsumerServiceURL="https://saas.example/acs"><saml:Issuer>saas</saml:Issuer></samlp:AuthnRequest>').toString('base64');
+  const s = M.appRequest('https://login.microsoftonline.com/t/saml2?SAMLRequest=' + encodeURIComponent(saml)); assert.equal(s.origin, 'https://saas.example'); assert.equal(s.app, 'saas');
+  for (const u of [a + encodeURIComponent('https://www.office.com/landingv2'), a + encodeURIComponent('https://outlook.office.com/mail/'), 'https://login.microsoftonline.com/', 'https://login.microsoftonline.com/common/oauth2/v2.0/token', 'https://app.example/authorize?redirect_uri=https%3A%2F%2Fapp.example']) assert.equal(M.appRequest(u), null, u);
+});
+
+test('a stopped leak is explained without showing the token', () => {
+  const M = require('../src/m365'), tok = 'abc/def+ghi1234567890abcd';
+  const t = M.redact('https://x.example/?t=' + encodeURIComponent(tok) + '&code=ZZZZZZZZZZ fetch("' + tok + '")', [tok]);
+  assert.ok(!t.includes(tok) && !t.includes(encodeURIComponent(tok)) && !t.includes('ZZZZZZZZZZ'));
+  assert.match(M.leakGoal('url-code', ['Mail.Read']), /one-time sign-in code.*Mail\.Read/); assert.match(M.leakGoal('cookie'), /cookie/);
+  assert.match(M.leakHow('image'), /picture/i); assert.ok(M.leakHow('other'));
+});

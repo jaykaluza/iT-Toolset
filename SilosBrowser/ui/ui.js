@@ -507,7 +507,7 @@ function drawCircles(body, title) {
   if (guardScroll) { guardScroll = false; setTimeout(() => { const t = body.querySelector(hlInfo ? '#guardinfo' : '.gentry.hl') || body.querySelector('#guardinfo'); if (t) t.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 60); }
   if (g.log.length) body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear log', onclick: () => call('guard:clear').then(loadCircles) })));
   body.append(sw('Protect Google sign-ins automatically', 'Moves Gmail and Google sign-in into their own "Google" container the moment they start, apart from your other tabs.', g.protectGoogle !== false, v2 => call('settings:set', { protectGoogle: v2 })));
-  body.append(sw('Protect Microsoft 365 sign-ins automatically', 'Moves any Office 365 / Outlook / SharePoint / Entra sign-in into its own "Microsoft 365" container the moment it starts.', g.protectM365, v2 => call('settings:set', { protectM365: v2 })));
+  body.append(sw('Protect Microsoft 365 sign-ins automatically', 'Moves any Office 365 / Outlook / SharePoint / Entra sign-in into its own "Microsoft 365" container the moment it starts, and asks you before an app outside Microsoft can sign in with it.', g.protectM365, v2 => call('settings:set', { protectM365: v2 })));
 }
 /* ---- Microsoft 365 tokens ---- */
 let tokData = null;
@@ -524,6 +524,13 @@ function tokenCard(t) {
   if (t.flags) c.append(kv([['HttpOnly', t.flags.httpOnly ? 'Yes (page scripts cannot read it)' : 'No'], ['Secure', t.flags.secure ? 'Yes' : 'No'], ['SameSite', t.flags.sameSite || 'not set'], ['Expires', t.flags.expires ? new Date(t.flags.expires).toLocaleString() : 'end of session']]));
   return c;
 }
+const whyOpen = new Set();   // which "Details" the reader has unfolded, kept while the panel redraws
+const whyBox = e => { const w = e.detail && e.detail.why; if (!w) return null;
+  return h('details', { class: 'cs', open: whyOpen.has(e.id), ontoggle: ev => { if (ev.target.isConnected) whyOpen[ev.target.open ? 'add' : 'delete'](e.id); } }, h('summary', { text: 'Details' }),
+    h('div', { class: 'sh', text: 'What tried it' }), h('div', { text: w.how }), kv(w.rows),
+    h('div', { class: 'sh', text: 'What it was trying to do' }), h('div', { text: w.goal }),
+    h('div', { class: 'sh', text: 'Script or code used' }), w.code.length ? w.code.map(c => [h('div', { class: 'hint', text: c.k + ':' }), h('pre', { class: 'src', tabindex: '0' }, c.text)]) : h('div', { class: 'hint', text: 'No code naming that address was found in the page. It was most likely a redirect sent by a server, or a script file that was not read.' }));
+};
 function drawM365(body, title) {
   title.textContent = 'Microsoft 365 protection';
   if (!tokData) { body.append(h('div', { class: 'hint', text: 'Loading…' })); return; }
@@ -535,7 +542,7 @@ function drawM365(body, title) {
     const d = e.detail || {}; const card = h('div', { class: 'warn ' + (e.level === 'high' ? 'high' : 'warn') }, h('b', { text: (e.level === 'high' ? 'Serious: ' : 'Warning: ') }), e.text, h('div', { class: 'hint', text: new Date(e.t).toLocaleTimeString() + (e.host ? ' · on ' + e.host : '') }));
     if (d.scopes && d.scopes.length) for (const sc of d.scopes) card.append(h('div', { class: 'hint', text: '• ' + sc.name + ': ' + sc.text }));
     if (d.redirectHost) card.append(h('div', { class: 'hint', text: 'Would send the result to: ' + d.redirectHost }));
-    body.append(card);
+    const why = whyBox(e); if (why) card.append(why); body.append(card);
   }
   const info = tokData.log.filter(x => x.level === 'info'); for (const e of info.slice(0, 3)) body.append(h('div', { class: 'hint', text: '• ' + e.text }));
   body.append(h('div', { class: 'sh big', text: 'Tokens seen' }));
@@ -967,6 +974,8 @@ function drawPanel() {
         sw('Speed dial: also add most visited sites', 'Off by default: Speed dial shows only the sites you pinned yourself. Turn this on to also fill it with your most visited sites (from your local history).', s.speedDialVisited === true, v => call('settings:set', { speedDialVisited: v })),
         sw('Hide empty ad boxes', 'Removes the blank “Advertisement” spaces left where ads and trackers were blocked, so the page closes up.', s.hideAds !== false, v => call('settings:set', { hideAds: v })),
         sw('Warn before risky links', 'Raw IP addresses, @ tricks, lookalike brand names and abused domain endings get a warning page first.', s.warnRiskyLinks, v => call('settings:set', { warnRiskyLinks: v })),
+        sw('Ask before the first password on a site', 'The first time you type a password on a site, Silos shows you the real address before anything is sent. Big well-known sign-in sites and your trusted sites are not asked about.', s.pwNewSite !== false, v => call('settings:set', { pwNewSite: v })),
+        h('div', { class: 'row' }, h('button', { class: 'btn sm', text: 'Forget sites I approved for passwords', onclick: () => call('pw:forget') })),
         sw('Scan the links on a page', 'Checks every link on the page you open. Risky ones get an amber outline, dangerous ones a red outline and a warning page when clicked. Right-click a link and choose \u201cWhere does this link go?\u201d to see every redirect.', s.linkScan !== false, v => call('settings:set', { linkScan: v })),
         sw('Look up where hidden links lead', 'For shortened, tracking and suspicious links to other sites, Silos follows the redirects itself, without cookies or signing in, so it can judge the real destination. That site then sees a request from your connection (through your VPN or proxy if one is on). Turn off to check addresses only.', s.linkResolve !== false, v => call('settings:set', { linkResolve: v }))),
       h('div', { class: 'sec' }, h('h3', { text: 'Search engine' }), seg([['duckduckgo', 'DuckDuckGo'], ['startpage', 'Startpage'], ['google', 'Google'], ['bing', 'Bing']], s.searchEngine, v => call('settings:set', { searchEngine: v }))),

@@ -315,7 +315,7 @@ async function followChain(start, auto) {
    2. Links that hide their target (shorteners, "click" and tracking redirectors, addresses that carry another address) and links that already look odd
       are followed the way the "Follow redirects" check does it: no cookies, no sign-in, public sites only, every step assessed.
    Dangerous links get a red outline and are stopped on the way (a warning page, with the path), suspicious ones get an amber outline. */
-const linkscan = require('./src/linkscan');
+const linkscan = require('./src/linkscan'), pwsites = require('./src/pwsites');
 const linkVerdicts = new Map();   // original link address -> { level, reasons: [text] }; used when ANY tab is about to open it
 const linkChains = new Map();     // address -> { r: {url, follow}, t }
 const LINK_WORLD = 1004, LINK_TTL = 10 * 60 * 1000;
@@ -445,6 +445,15 @@ function clickRecheck(tab, url) {
     return v.level !== 'danger';
   }).catch(() => true);
 }
+/* The first password on a site you have not approved is held until you have seen where it is going. This does not depend on recognising a scam. */
+const pwNew = tab => { const url = tab.url || '', key = pwsites.keyOf(url); return S().pwNewSite !== false && !!key && !policy.isPrivateHost(policy.hostOf(url)) && tab.pwNewOk !== key && !pwsites.known(S(), url); };
+async function askNewSite(tab, url, host) {
+  const detail = [policy.sharedHost(host) ? 'Anyone can publish a page on ' + host + ', so this is not the page of the company that runs it.' : 'The site belongs to: ' + (policy.registrable(host) || host), 'Full address: ' + url.slice(0, 200), 'This is the first time you are using a password here in Silos. Check the spelling. If you came from an email or a message, or expected a site you already use, leave and type its address yourself.'].join('\n\n');
+  const r = await dialog.showMessageBox(win, { type: 'question', buttons: ['Leave this page', 'Yes, remember this site', 'Just this once'], defaultId: 0, cancelId: 0, noLink: true, title: 'First password on this site', message: 'Is ' + host + ' where you meant to sign in?', detail });
+  if (r.response === 1 || r.response === 2) { tab.pwNewOk = pwsites.keyOf(url); if (r.response === 1 && pwsites.remember(S(), url) && store.save) store.save(); return true; }
+  if (!tab.wc.isDestroyed()) { tab.special = 'warn'; tab.wc.loadURL(warnPage(url, ['You chose not to use your password here. Silos stopped the page from sending anything after that.'])); }
+  return false;
+}
 /* Password guard. The page tells Silos only THAT a password field is being used, never what is typed. While Silos checks the page (and asks you, if it is risky) nothing leaves the tab. */
 const pageRisky = tab => { const t = tab.threat, h = policy.hostOf(tab.url || ''); return !knownGood(h) && (!!(t && t.verdict !== 'ok' && !t.trusted) || arrivalRisky(tab)); };
 function passwordGate(tab) {
@@ -453,7 +462,7 @@ function passwordGate(tab) {
   const g = tab.pwGate = (async () => {
     await Promise.race([Promise.resolve(checkTab(tab, true)).catch(() => {}), new Promise(r => setTimeout(r, 1500))]);
     if (tab.wc.isDestroyed() || tab.url !== url && policy.hostOf(tab.url) !== host) return true;
-    if (!pageRisky(tab)) { return true; }
+    if (!pageRisky(tab)) { return pwNew(tab) ? askNewSite(tab, tab.url, policy.hostOf(tab.url)) : true; }
     const a = tab.arrival || {}, why = [];
     if (a.flagged && arrivalRisky(tab)) why.push('You came here through a link Silos had flagged.');
     if (a.differs && arrivalRisky(tab)) why.push('The link brought you to a different site than the one Silos saw when it checked it (' + policy.hostOf(a.expected) + ').');
@@ -926,14 +935,65 @@ function addToken(tab, rec, secret) {
   if (tab) tab.m365 = true; pushState(); return rec;
 }
 const bodyTextOf = d => { try { return d.uploadData ? Buffer.concat(d.uploadData.filter(p => p && p.bytes).map(p => p.bytes)).subarray(0, 65536).toString('utf8') : ''; } catch (e) { return ''; } };
+/* The parts of a page that name an address: inline scripts, forms, links, frames, pictures. Read in a hidden world, at most 4 seconds. It goes through the engine's debugger
+   because the ordinary way waits for loading to finish, and here the page may be on its way out. */
+async function readHidden(wc, expression) {
+  const d = wc.debugger; if (!d.isAttached()) d.attach('1.3');
+  const { frameTree } = await d.sendCommand('Page.getFrameTree');
+  const { executionContextId } = await d.sendCommand('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'silo-why' });
+  const r = await d.sendCommand('Runtime.evaluate', { expression, contextId: executionContextId, returnByValue: true });
+  return r.result && r.result.value;
+}
+function pageCode(wc, names, leaving) {
+  const src = '(n=>{const out=[];const add=(k,s)=>{const low=String(s).toLowerCase();for(const x of n){const i=low.indexOf(x);if(i>=0){if(out.length<3)out.push({k,text:String(s).slice(Math.max(0,i-300),i+500)});return}}};' +
+    'for(const e of document.scripts){if(e.src)add("Script file the page loaded",e.src);else add("Script written in the page",e.textContent||"")}' +
+    'for(const [q,k] of [["form","Form on the page"],["meta[http-equiv=refresh i]","Automatic forward"],["a[href]","Link"],["iframe[src]","Frame"],["img[src]","Picture"]])for(const e of [...document.querySelectorAll(q)].slice(0,200))add(k,e.outerHTML.slice(0,4000));return out})(' + JSON.stringify(names.filter(Boolean).map(x => x.toLowerCase())) + ')';
+  if (!wc || wc.isDestroyed() || !/^https?:/i.test(wc.getURL() || '')) return Promise.resolve([]);
+  /* A page on its way to another address can only be asked directly, without the hidden world: its answer is then its own word. */
+  return Promise.race([(leaving ? wc.mainFrame.executeJavaScript(src) : readHidden(wc, src)).then(r => Array.isArray(r) ? r : []), new Promise(r => setTimeout(() => r([]), 4000))]).catch(() => []);
+}
+const redacted = t => m365.redact(t, [...secrets.keys()]);
+/* What tried it, with what, and why. Filled in just after the warning appears. */
+function explainLeak(entry, tab, d, where, id) {
+  const rec = tokens.find(x => x.id === id) || {}, a = tab && tab.lastAuth && Date.now() - tab.lastAuth.t < 120000 ? tab.lastAuth : null, host = policy.hostOf(d.url);
+  const page = tab && !tab.wc.isDestroyed() && /^https?:/i.test(tab.wc.getURL()) ? tab.wc.getURL() : '';
+  return Promise.all([pageCode(tab && tab.wc, [host], d.resourceType === 'mainFrame'), a ? a.code : [], tab && tab.askedFrom ? tab.askedFrom : null]).then(([here, atAsk, moved]) => {
+    const from = (moved && moved.url) || (a && a.from) || page, code = [...here, ...atAsk, ...((moved && moved.code) || [])];
+    const rows = [['Sent to', redacted(d.url).slice(0, 500)], ['Found', where], ['Request', (d.method || 'GET') + ' (' + d.resourceType + ')'], ['Started from', from ? redacted(from).slice(0, 300) : 'not known']];
+    if (a) rows.push(['Sign-in was requested for', a.req.where || 'not stated'], ['App ID', a.req.app || 'not stated']);
+    entry.detail.why = { how: m365.leakHow(d.resourceType), goal: m365.leakGoal(rec.kind, a && a.req.scopes), rows, code: code.filter((c, i) => code.findIndex(x => x.text === c.text) === i).slice(0, 3).map(c => ({ k: c.k, text: redacted(c.text) })) };
+    pushState();
+  }).catch(() => {});
+}
 function leakBlock(tab, d, where, id) {
   const t = tokens.find(x => x.id === id) || {}; const host = policy.hostOf(d.url);
   noteM365(tab, 'blocked-leak', 'high', 'STOPPED: something tried to send your Microsoft 365 ' + (t.title || 'token') + ' to ' + host + ' (' + where + '). Nothing was sent.', { host, where, tokenId: id }, true);
+  d.why = Promise.race([explainLeak(m365log[0], tab, d, where, id), new Promise(r => setTimeout(r, 300))]);   // the request is not held long: the read can finish after it is refused
   toUi('toast', 'Blocked an attempt to send your Microsoft 365 sign-in to ' + host + '.'); return true;
+}
+/* Apps outside Microsoft that you have allowed to sign you in, until Silos is closed. */
+const m365Apps = new Map(), m365Asking = new Map(), m365Refused = new Map();   // key -> return address / pending question / when refused
+/* The one-time code or token Microsoft returns may go to the app you allowed, and nowhere else. Cookies never. */
+function secretsFor(url) {
+  let o = ''; try { o = new URL(url).origin; } catch (e) { return secrets; }
+  if (![...m365Apps.values()].includes(o)) return secrets;
+  return new Map([...secrets].filter(([, id]) => !/^url-/.test((tokens.find(x => x.id === id) || {}).kind || '')));
+}
+function askApp(tab, req) {
+  if (m365Apps.has(req.key)) return Promise.resolve(true);
+  if (Date.now() - (m365Refused.get(req.key) || 0) < 15000) return Promise.resolve(false);   // a page that retries does not get to pester
+  if (m365Asking.has(req.key)) return m365Asking.get(req.key);
+  const from = policy.hostOf(tab.wc.getURL()), name = req.origin ? policy.hostOf(req.origin) : req.where || 'an app Silos cannot identify';
+  const detail = [req.where ? 'Microsoft is asked to send the sign-in to: ' + req.where : 'The request does not say where the sign-in goes.', from && !m365.isMicrosoftHost(from) ? 'Asked while you were on: ' + from : '', req.app ? 'App: ' + req.app : '', req.scopes.length ? 'It asks for: ' + req.scopes.join(', ') : '', 'If you did not just choose to sign in there, choose Don\u2019t allow. Nothing has been sent to Microsoft yet.'].filter(Boolean).join('\n\n');
+  const p = dialog.showMessageBox(win, { type: 'warning', buttons: ['Don\u2019t allow', 'Allow until I close Silos'], defaultId: 0, cancelId: 0, noLink: true, title: 'Use your Microsoft 365 sign-in?', message: 'Let ' + name + ' sign you in with your Microsoft 365 account?', detail }).then(r => {
+    const ok = r.response === 1; if (ok) m365Apps.set(req.key, req.origin); else m365Refused.set(req.key, Date.now());
+    noteM365(tab, ok ? 'app-allowed' : 'app-refused', ok ? 'info' : 'warn', (ok ? 'You let ' : 'You did not let ') + name + ' use your Microsoft 365 sign-in.', { app: req.app }); return ok;
+  }).catch(() => false).finally(() => m365Asking.delete(req.key));
+  m365Asking.set(req.key, p); return p;
 }
 function m365Request(d, tab, bodyText) {
   const host = policy.hostOf(d.url); if (m365.isMicrosoftHost(host)) return false;
-  if (secrets.size) { const id = m365.findLeak(d.url + '\n' + bodyText, secrets); if (id) return leakBlock(tab, d, 'in the request', id); }
+  if (secrets.size) { const id = m365.findLeak(d.url + '\n' + bodyText, secretsFor(d.url)); if (id) return leakBlock(tab, d, 'in the request', id); }
   if (tab && tab.threat && tab.threat.verdict === 'danger' && (tab.threat.claimed || []).some(c => /Microsoft/.test(c)) && (d.method || '').toUpperCase() === 'POST' && bodyText && m365.PASSWORD_FIELD.test(bodyText)) {
     noteM365(tab, 'blocked-password', 'high', 'STOPPED: this page pretends to be a Microsoft sign-in and tried to send what you typed (a password) to ' + host + '. Nothing was sent. Close this tab.', { host }, true); toUi('toast', 'Blocked your Microsoft password from being sent to ' + host + '.'); return true;
   }
@@ -945,7 +1005,7 @@ function m365Headers(d, tab, h) {
     if (/^Bearer\s+eyJ/.test(auth) && tab) { const tok = auth.replace(/^Bearer\s+/, ''); if (!secrets.has(tok)) { const j = m365.decodeJwt(tok); if (j && /windows\.net|microsoftonline|microsoft\.com/i.test(String(j.payload.iss || ''))) { const s = m365.summarizeJwt(j); addToken(tab, { kind: s.type, title: s.type === 'id' ? 'ID token' : 'Access token', via: 'sent to ' + host, summary: s, lines: m365.explainJwt(s) }, tok); } } }
     return false;
   }
-  if (secrets.size) { const id = m365.findLeak(Object.values(h).map(String).join('\n'), secrets); if (id) return leakBlock(tab, d, 'in the request headers', id); }
+  if (secrets.size) { const id = m365.findLeak(Object.values(h).map(String).join('\n'), secretsFor(d.url)); if (id) return leakBlock(tab, d, 'in the request headers', id); }
   return false;
 }
 function m365Cookies(d, tab) {
@@ -971,6 +1031,7 @@ function m365Protect(tab, url, e) {
   if (!dest || tab.container === dest || (ms && !S().protectM365) || (goog && S().protectGoogle === false)) return false;
   if (!store.data.containers.some(c => c.name === dest)) { store.data.containers.push({ name: dest, color: ms ? '#d83b01' : '#1a73e8', label: 'confidential' }); store.save(); }
   if (e) e.preventDefault(); const old = tab; const nt = createTab({ url, container: dest, force: true, proxied: old.proxied });
+  if (ms && /^https?:/i.test(old.wc.getURL() || '')) { const u = old.wc.getURL(); nt.askedFrom = pageCode(old.wc, ['login.microsoftonline'], true).then(code => ({ url: u, code })); }
   if (ms) noteM365(nt, 'protected', 'info', 'Microsoft sign-in detected. This tab was moved into the "' + M365C + '" container (label: ' + circles.LABELS[labelOf(M365C)].name + ') before you signed in, so your tokens are kept apart from every other tab.', {});
   else toUi('toast', 'Google sign-in detected. Opened in its own "' + GOOGLEC + '" container, apart from your other tabs.');
   /* The tab you typed the address into has shown nothing yet (a new tab, or one that never reached a web page): close it so no blank tab is left behind. A tab that already shows a site stays, so Back still works. */
@@ -1172,11 +1233,19 @@ function configure(ses) {
     const decide = held => {
     if (u.protocol === 'file:') return cb({ cancel: true });
     if (!/^(https?|wss?):$/.test(u.protocol)) return cb({});
-    if (tab && (secrets.size || (tab.threat && tab.threat.verdict === 'danger')) && m365Request(d, tab, bodyTextOf(d))) return cb({ cancel: true });
+    if (tab && (secrets.size || (tab.threat && tab.threat.verdict === 'danger')) && m365Request(d, tab, bodyTextOf(d))) return void Promise.resolve(d.why).then(() => cb({ cancel: true }));   // the page stays as it is until it has been read
     /* a password is being typed on a page that is still being checked, or a risky page is sending one: hold everything until that is settled */
     if (own && !own.probe && !held) {
       const gate = own.pwGate || ((d.method || 'GET') !== 'GET' && pageRisky(own) && own.pwOk !== policy.hostOf(own.url || '') && m365.PASSWORD_FIELD.test(bodyTextOf(d)) ? passwordGate(own) : null);
       if (gate) { cb = cb0; gate.then(ok => ok ? decide(true) : cb0({ cancel: true })); return; }
+    }
+    /* Your Microsoft session is about to sign you in to something outside Microsoft: you decide first. Only containers keep a session; Isolated tabs have none. */
+    if (!d.appAsked && S().protectM365 !== false && (d.resourceType === 'mainFrame' || d.resourceType === 'subFrame') && m365.isAuthHost(u.hostname)) {
+      const t = own || ownerTab(d, ses), req = t && !t.probe && t.container !== 'iso' ? m365.appRequest(d.url, bodyTextOf(d)) : null;
+      if (req) {
+        const from = t.wc.getURL(); t.lastAuth = { req, t: Date.now(), from: /^https?:/i.test(from) && !m365.isMicrosoftHost(policy.hostOf(from)) ? from : '', code: pageCode(t.wc, [req.origin && policy.hostOf(req.origin), 'login.microsoftonline'], d.resourceType === 'mainFrame') };
+        if (!m365Apps.has(req.key)) { cb = cb0; t.lastAuth.code.then(() => askApp(t, req)).then(ok => { if (!ok) return cb0({ cancel: true }); d.appAsked = true; decide(held); }); return; }
+      }
     }
     /* A page from the internet may not reach into your computer or local network. */
     const topOf = tab ? topHostOf(d.webContentsId, d) : own ? own.topHost : '';
@@ -2749,7 +2818,7 @@ handle('bookmark:remove', url => { store.data.bookmarks = store.data.bookmarks.f
 handle('settings:set', patch => {
   const s = S(); const p = patch || {};
   if (['all', 'third-party', 'none'].includes(p.cookieMode)) s.cookieMode = p.cookieMode;
-  for (const k of ['keepHistory', 'httpsOnly', 'blockTrackers', 'warnRiskyLinks', 'linkScan', 'linkResolve', 'threatCheck', 'threatFeeds', 'hideAds', 'protectM365', 'protectGoogle', 'speedDialVisited', 'updateNotify', 'freezeBackground', 'quic']) if (typeof p[k] === 'boolean') s[k] = p[k];
+  for (const k of ['keepHistory', 'httpsOnly', 'blockTrackers', 'warnRiskyLinks', 'linkScan', 'linkResolve', 'threatCheck', 'threatFeeds', 'hideAds', 'protectM365', 'protectGoogle', 'speedDialVisited', 'updateNotify', 'freezeBackground', 'quic', 'pwNewSite']) if (typeof p[k] === 'boolean') s[k] = p[k];
   if (typeof p.quic === 'boolean') s.quicChosen = true;
   if (p.freezeBackground === false) for (const t of tabs.values()) thaw(t);
   if (policy.SEARCH[p.searchEngine]) s.searchEngine = p.searchEngine;
@@ -3066,6 +3135,7 @@ handle('window:fullscreen', () => { toggleFullscreen(); return !!(win && win.isF
 handle('history:get', q => ({ days: hist ? hist.listDays(String(q || '').slice(0, 100), 800) : [], keep: S().keepHistory, keepDays: S().historyDays }));
 handle('history:remove', id => { if (hist) hist.removePage(+id); });
 handle('history:clearDay', day => { if (hist && /^\d{4}-\d{2}-\d{2}$/.test(day)) hist.clearPagesDay(day); });
+handle('pw:forget', () => { delete S().pwSites; if (store.save) store.save(); for (const t of tabs.values()) t.pwNewOk = ''; toUi('toast', 'Forgotten. Silos will ask again the first time you use a password on each site.'); return true; });
 handle('history:clearAll', () => { if (hist) hist.clearPages(); });
 const HISTORY_RANGES = [10, 30, 60, 90, 60 * 24, 60 * 24 * 3, 60 * 24 * 30];   // minutes: 10, 30, 60, 90 minutes, 24 hours, 3 days, a month
 handle('history:clearSince', min => { if (!hist) return 0; if (min === 'all') { const n = hist.pages.length; hist.clearPages(); return n; } return HISTORY_RANGES.includes(min) ? hist.clearPagesSince(min * 60000) : 0; });

@@ -135,4 +135,8 @@ function classifyMedia(url, contentType, size) {
   return kind;
 }
 
-module.exports = { cleanPasted, isPrivateHost, registrable, hostOf, isLocalHost, normalizeInput, TRACKERS, hostMatches, cookieDecision, upgradeUrl, trimReferrer, dangerousFile, urlRisk, classifyMedia, SEARCH };
+/* Hosts where anyone can publish a page, although the name underneath belongs to a big company. Such a page is never that company's own. */
+const SHARED_HOSTS = /(^|\.)(storage\.googleapis\.com|firebasestorage\.googleapis\.com|storage\.cloud\.google\.com|googleusercontent\.com|sites\.google\.com|script\.google\.com|amazonaws\.com|github\.io|githubusercontent\.com|dropboxusercontent\.com|cloudapp\.azure\.com)$/i;
+const sharedHost = h => SHARED_HOSTS.test(String(h || '').replace(/\.$/, ''));
+
+module.exports = { sharedHost, cleanPasted, isPrivateHost, registrable, hostOf, isLocalHost, normalizeInput, TRACKERS, hostMatches, cookieDecision, upgradeUrl, trimReferrer, dangerousFile, urlRisk, classifyMedia, SEARCH };

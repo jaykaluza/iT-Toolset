@@ -1,6 +1,7 @@
 'use strict';
 /* Well-known sign-in providers. Their own pages legitimately open sign-in windows and hand-offs between their own sites, so those are not treated as suspicious pop-ups.
    A host counts only if it IS the domain or a real sub-domain of it ("evilmicrosoft.com" and "microsoft.com.evil.example" do not match), and only over https. */
+const policy = require('./policy');
 const PROVIDERS = {
   Microsoft: ['microsoftonline.com', 'microsoftonline-p.com', 'microsoft.com', 'live.com', 'office.com', 'office365.com', 'microsoft365.com', 'sharepoint.com', 'outlook.com', 'msauth.net', 'msftauth.net', 'onmicrosoft.com'],
   Google: ['google.com', 'gstatic.com', 'googleapis.com'],
@@ -8,7 +9,7 @@ const PROVIDERS = {
 };
 function providerOf(host) {
   host = String(host || '').toLowerCase().replace(/\.$/, '');
-  if (!host) return '';
+  if (!host || policy.sharedHost(host)) return '';
   for (const name of Object.keys(PROVIDERS)) for (const d of PROVIDERS[name]) if (host === d || host.endsWith('.' + d)) return name;
   return '';
 }
