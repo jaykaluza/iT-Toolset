@@ -979,8 +979,35 @@ function secretsFor(url) {
   if (![...m365Apps.values()].includes(o)) return secrets;
   return new Map([...secrets].filter(([, id]) => !/^url-/.test((tokens.find(x => x.id === id) || {}).kind || '')));
 }
+/* Apps you have added to the Microsoft 365 silo: their pages open there, so single sign-on works, and they are not asked about again. */
+const ssoApps = () => (Array.isArray(S().ssoApps) ? S().ssoApps : []);
+const ssoHost = url => { const h = policy.hostOf(url); return !!h && ssoApps().some(a => (a.hosts || []).includes(h)); };
+const ssoKnown = req => ssoApps().find(a => a.key === req.key);
+function approve(key, origin) { m365Apps.set(key, origin); }
+/* A sign-in asked for from a tab outside the silo. Three ways on: add the app (single sign-on), sign in here without your session, or not at all. */
+function askOutside(tab, req, wc) {
+  const k = 'out|' + tab.id + '|' + req.key; if (m365Asking.has(k)) return m365Asking.get(k);
+  const name = req.origin ? policy.hostOf(req.origin) : req.where || 'an app Silos cannot identify';
+  const page = !tab.wc.isDestroyed() && /^https?:/i.test(tab.wc.getURL()) && !m365.isMicrosoftHost(policy.hostOf(tab.wc.getURL())) ? tab.wc.getURL() : '';
+  /* where to start the app again inside the silo: where this visit began, if it is the same company's site */
+  const reg = u => policy.registrable(policy.hostOf(u)), start = [tab.startUrl, page, req.origin].find(u => u && /^https?:/i.test(u) && !m365.isMicrosoftHost(policy.hostOf(u)) && reg(u) === reg(page || req.origin || u)) || req.origin;
+  const bad = [page, req.origin].filter(Boolean).map(assessUrlFull).find(a => a.verdict === 'danger' && !a.trusted) || (tab.threat && tab.threat.verdict === 'danger' && !tab.threat.trusted ? tab.threat : null);
+  if (bad) { noteM365(tab, 'app-refused', 'high', 'STOPPED: ' + name + ' looks dangerous and asked for a Microsoft sign-in. Nothing was sent.', { app: req.app }, true); return Promise.resolve(false); }
+  const detail = ['Add it only if this is an app you meant to open, such as one your company uses.', req.origin ? 'The sign-in goes back to: ' + req.origin : 'Where the sign-in goes: ' + (req.where || 'not stated'), req.scopes.length ? 'It asks for: ' + req.scopes.join(', ') : '', 'Add to Microsoft 365: the app restarts in your Microsoft 365 silo and can use your single sign-on, now and next time.\nSign in here instead: this tab stays apart from your session, and you type your password.'].filter(Boolean).join('\n\n');
+  const p = dialog.showMessageBox(win, { type: 'question', buttons: ['Cancel', 'Add to Microsoft 365', 'Sign in here instead'], defaultId: 0, cancelId: 0, noLink: true, title: 'Single sign-on', message: 'Use your Microsoft 365 single sign-on for ' + name + '?', detail }).then(r => {
+    if (r.response === 2) { approve(req.key, req.origin); tab.ssoHere = true; return true; }
+    if (r.response !== 1 || !start) return false;
+    const hosts = [...new Set([start, page, req.origin].filter(Boolean).map(u => policy.hostOf(u)).filter(h => h && !m365.isMicrosoftHost(h)))];
+    S().ssoApps = [...ssoApps().filter(a => a.key !== req.key), { key: req.key, origin: req.origin, hosts }].slice(-200); if (store.save) store.save(); approve(req.key, req.origin);
+    noteM365(tab, 'app-added', 'info', 'You added ' + name + ' to your Microsoft 365 silo.', { app: req.app });
+    setImmediate(() => { if (!tabs.has(tab.id)) return; createTab({ url: start, container: M365C, force: true, proxied: tab.proxied }); closeTab(tab.id); });
+    return false;   // the half-started sign-in is dropped: the app starts again inside the silo, with everything it needs
+  }).catch(() => false).finally(() => m365Asking.delete(k));
+  m365Asking.set(k, p); return p;
+}
 function askApp(tab, req) {
   if (m365Apps.has(req.key)) return Promise.resolve(true);
+  const known = ssoKnown(req); if (known) { approve(req.key, known.origin); return Promise.resolve(true); }
   if (Date.now() - (m365Refused.get(req.key) || 0) < 15000) return Promise.resolve(false);   // a page that retries does not get to pester
   if (m365Asking.has(req.key)) return m365Asking.get(req.key);
   const from = policy.hostOf(tab.wc.getURL()), name = req.origin ? policy.hostOf(req.origin) : req.where || 'an app Silos cannot identify';
@@ -1015,7 +1042,10 @@ function m365Cookies(d, tab) {
 }
 function m365Nav(tab, url) {
   if (!/^https?:/i.test(url)) return; const host = policy.hostOf(url);
+  /* Only what Microsoft handed out is treated as a Microsoft token: on a Microsoft address, or at the address a Microsoft sign-in request named as its return. Other sites' codes are their own business. */
+  const back = tab.lastAuth && Date.now() - tab.lastAuth.t < 600000 ? tab.lastAuth.req.origin : '';
   for (const t of m365.tokenInUrl(url)) { if (secrets.has(t.value)) continue; const ms = m365.isMicrosoftHost(host);
+    if (!ms && !(back && new URL(url).origin === back)) continue;
     addToken(tab, { kind: 'url-' + t.kind, title: t.kind === 'code' ? 'Sign-in code in the address' : t.kind === 'access_token' ? 'Access token in the address' : t.kind === 'id_token' ? 'ID token in the address' : 'Token in the address', via: 'returned to ' + host, lines: [t.kind === 'code' ? 'A one-time code an app swaps for tokens. Whoever has it can finish signing in as you.' : 'A token placed in the web address. Addresses end up in history and logs, so this is easy to leak.', ms ? 'It is going to a Microsoft address.' : 'It is being handed to ' + host + ', which is not a Microsoft address. That is normal only if you chose to sign in to that app.'] }, t.value);
     if (!ms) noteM365(tab, 'token-handoff', 'warn', 'A Microsoft sign-in ' + t.kind.replace('_', ' ') + ' was handed to ' + host + '. This is normal if you just signed in to that app, and exactly how a malicious app takes over an account if you did not.', { host }, true); }
   /* OAuth consent phishing: Microsoft, Google, GitHub, Slack and DocuSign consent pages are read for who is asking, what for, and where the result goes. */
@@ -1026,7 +1056,10 @@ function m365Nav(tab, url) {
 }
 function m365Protect(tab, url, e) {
   /* Microsoft 365 and Google sign-ins are moved, before the sign-in starts, into a container of their own ("Microsoft 365", "Google"). */
-  const ms = m365.isEntryUrl(url), goog = !ms && providers.isGoogleEntryUrl(url);
+  /* An app's own sign-in request is not moved here (the app would lose its place): the question is asked when it is sent. Apps you added open in the silo from the start. */
+  if (tab.ssoHere && m365.isEntryUrl(url)) return false;
+  if (S().protectM365 !== false && m365.appRequest(url)) return false;
+  const ms = m365.isEntryUrl(url) || ssoHost(url), goog = !ms && providers.isGoogleEntryUrl(url);
   const dest = ms ? M365C : goog ? GOOGLEC : '';
   if (!dest || tab.container === dest || (ms && !S().protectM365) || (goog && S().protectGoogle === false)) return false;
   if (!store.data.containers.some(c => c.name === dest)) { store.data.containers.push({ name: dest, color: ms ? '#d83b01' : '#1a73e8', label: 'confidential' }); store.save(); }
@@ -1241,8 +1274,9 @@ function configure(ses) {
     }
     /* Your Microsoft session is about to sign you in to something outside Microsoft: you decide first. Only containers keep a session; Isolated tabs have none. */
     if (!d.appAsked && S().protectM365 !== false && (d.resourceType === 'mainFrame' || d.resourceType === 'subFrame') && m365.isAuthHost(u.hostname)) {
-      const t = own || ownerTab(d, ses), req = t && !t.probe && t.container !== 'iso' ? m365.appRequest(d.url, bodyTextOf(d)) : null;
-      if (req) {
+      const t = own || ownerTab(d, ses), req = t && !t.probe ? m365.appRequest(d.url, bodyTextOf(d)) : null;
+      if (req && t.container !== M365C && !t.ssoHere && d.resourceType === 'mainFrame') { t.lastAuth = { req, t: Date.now(), from: '', code: Promise.resolve([]) }; cb = cb0; askOutside(t, req).then(ok => { if (!ok) return cb0({ cancel: true }); d.appAsked = true; decide(held); }); return; }
+      if (req && t.container !== 'iso') {
         const from = t.wc.getURL(); t.lastAuth = { req, t: Date.now(), from: /^https?:/i.test(from) && !m365.isMicrosoftHost(policy.hostOf(from)) ? from : '', code: pageCode(t.wc, [req.origin && policy.hostOf(req.origin), 'login.microsoftonline'], d.resourceType === 'mainFrame') };
         if (!m365Apps.has(req.key)) { cb = cb0; t.lastAuth.code.then(() => askApp(t, req)).then(ok => { if (!ok) return cb0({ cancel: true }); d.appAsked = true; decide(held); }); return; }
       }
@@ -1478,6 +1512,8 @@ function wireTab(tab) {
     /* a click just happened and the page opens a blank window, then points it somewhere (Outlook does this to open a message): let it, in a small window that shares this tab's silo */
     if ((!url || url === 'about:blank') && Date.now() - tab.lastInput < 2500 && !strict) return { action: 'allow', overrideBrowserWindowOptions: { width: 1100, height: 800, autoHideMenuBar: true, title: 'Silos Browser' } };
     if (!/^https?:/i.test(url)) return { action: 'deny' };
+    /* a sign-in pop-up you clicked for must stay linked to the app that opened it, or the app never hears the answer */
+    if (Date.now() - tab.lastInput < 5000 && !strict && (m365.appRequest(url) || m365.isAuthHost(policy.hostOf(url)))) return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 700, autoHideMenuBar: true, title: 'Sign in - Silos Browser' } };
     /* the same site opening one of its own pages shortly after a click (it may fetch something first, so allow longer than for other sites) */
     const sameSite = (() => { try { const a = policy.hostOf(url), b = tab.topHost || policy.hostOf(tab.url); return !!a && !!b && (policy.registrable(a) === policy.registrable(b) || (m365.isM365Host(a) && m365.isM365Host(b))); } catch (e) { return false; } })();
     const byUser = Date.now() - tab.lastInput < (sameSite ? 15000 : 2500);
@@ -1501,7 +1537,7 @@ function wireTab(tab) {
       }
     });
     cw.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url) && Date.now() - childInput < 2500) createTab({ url, container: tab.container, proxied: tab.proxied }); return { action: 'deny' }; });
-    cw.on('will-navigate', (e, url) => { try { if (!/^https?:/i.test(cw.getURL())) return;   // the first step out of the blank window is the page's own doing
+    cw.on('will-navigate', (e, url) => { try { if (!/^https?:/i.test(cw.getURL()) || m365.isAuthHost(policy.hostOf(url)) || m365.isAuthHost(policy.hostOf(cw.getURL()))) return;   // the first step out of the blank window is the page's own doing
       if (policy.registrable(policy.hostOf(url)) !== policy.registrable(policy.hostOf(cw.getURL())) && !(m365.isM365Host(policy.hostOf(url)) && m365.isM365Host(policy.hostOf(cw.getURL())))) { e.preventDefault(); if (/^https?:/i.test(url) && Date.now() - childInput < 2500) createTab({ url, container: tab.container, proxied: tab.proxied }); } } catch (er) { e.preventDefault(); } });
     const showPopupMenu = p => {
       const items = [];
@@ -1595,8 +1631,9 @@ function openUrl(tab, input) {
   if (!url) { toUi('toast', 'That kind of address cannot be opened from the address bar.'); return; }
   if (url === 'silo://newtab') return openUrl(tab, url);
   if (!/^https?:/i.test(url)) { toUi('toast', 'Only http and https addresses can be opened.'); return; }
+  tab.ssoHere = false;
   if (m365Protect(tab, url, null)) return;
-  tab.special = ''; tab.arrival = null;
+  tab.special = ''; tab.arrival = null; tab.startUrl = url;
   if (!riskCheck(tab, url)) { tab.special = 'warn'; tab.url = url; wc.loadURL(warnPage(url, linkBlockReasons(tab, url) || policy.urlRisk(url))); pushState(); return; }
   tab.upgradedFrom = ''; tab.url = url; wc.loadURL(url).catch(() => {}); pushState();
 }
@@ -3135,6 +3172,7 @@ handle('window:fullscreen', () => { toggleFullscreen(); return !!(win && win.isF
 handle('history:get', q => ({ days: hist ? hist.listDays(String(q || '').slice(0, 100), 800) : [], keep: S().keepHistory, keepDays: S().historyDays }));
 handle('history:remove', id => { if (hist) hist.removePage(+id); });
 handle('history:clearDay', day => { if (hist && /^\d{4}-\d{2}-\d{2}$/.test(day)) hist.clearPagesDay(day); });
+handle('sso:forget', () => { delete S().ssoApps; m365Apps.clear(); if (store.save) store.save(); toUi('toast', 'Forgotten. No app is added to your Microsoft 365 silo now.'); return true; });
 handle('pw:forget', () => { delete S().pwSites; if (store.save) store.save(); for (const t of tabs.values()) t.pwNewOk = ''; toUi('toast', 'Forgotten. Silos will ask again the first time you use a password on each site.'); return true; });
 handle('history:clearAll', () => { if (hist) hist.clearPages(); });
 const HISTORY_RANGES = [10, 30, 60, 90, 60 * 24, 60 * 24 * 3, 60 * 24 * 30];   // minutes: 10, 30, 60, 90 minutes, 24 hours, 3 days, a month

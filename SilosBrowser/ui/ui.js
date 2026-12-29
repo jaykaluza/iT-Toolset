@@ -508,6 +508,7 @@ function drawCircles(body, title) {
   if (g.log.length) body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear log', onclick: () => call('guard:clear').then(loadCircles) })));
   body.append(sw('Protect Google sign-ins automatically', 'Moves Gmail and Google sign-in into their own "Google" container the moment they start, apart from your other tabs.', g.protectGoogle !== false, v2 => call('settings:set', { protectGoogle: v2 })));
   body.append(sw('Protect Microsoft 365 sign-ins automatically', 'Moves any Office 365 / Outlook / SharePoint / Entra sign-in into its own "Microsoft 365" container the moment it starts, and asks you before an app outside Microsoft can sign in with it.', g.protectM365, v2 => call('settings:set', { protectM365: v2 })));
+  body.append(h('div', { class: 'row' }, h('button', { class: 'btn sm', text: 'Forget apps added to Microsoft 365', onclick: () => call('sso:forget') })));
 }
 /* ---- Microsoft 365 tokens ---- */
 let tokData = null;

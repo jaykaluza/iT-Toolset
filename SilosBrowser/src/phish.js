@@ -3,7 +3,7 @@
 const policy = require('./policy');
 
 const BRANDS = [
-  { id: 'microsoft', name: 'Microsoft 365 / Outlook', domains: ['microsoft.com', 'cloud.microsoft', 'azure.com', 'msauth.net', 'msftauth.net', 'microsoftonline.com', 'office.com', 'office365.com', 'live.com', 'outlook.com', 'microsoft365.com', 'sharepoint.com', 'onedrive.com', 'msn.com', 'azure.com', 'microsoftazuread-sso.com', 'windows.com', 'skype.com', 'bing.com'], names: ['microsoft', 'office365', 'office 365', 'microsoft 365', 'outlook', 'onedrive', 'sharepoint', 'azure'], cdn: /(msauth|msftauth|msecnd|msftstatic|aadcdn)\.net|logincdn\.msauth|aadcdn/i, label: /microsoft|office\s*365|outlook|onedrive|sharepoint/i },
+  { id: 'microsoft', name: 'Microsoft 365 / Outlook', domains: ['microsoft.com', 'cloud.microsoft', 'azure.com', 'msauth.net', 'msftauth.net', 'microsoftonline.com', 'office.com', 'office365.com', 'live.com', 'outlook.com', 'microsoft365.com', 'sharepoint.com', 'onedrive.com', 'msn.com', 'azure.com', 'microsoftazuread-sso.com', 'windows.com', 'skype.com', 'bing.com'], names: ['microsoft', 'office365', 'office 365', 'microsoft 365', 'outlook', 'onedrive', 'sharepoint', 'azure'], cdn: /(msauth|msftauth|msauthimages|msftstatic|aadcdn)\.net|logincdn\.msauth|aadcdn/i, label: /microsoft|office\s*365|outlook|onedrive|sharepoint/i },
   { id: 'google', name: 'Google', domains: ['google.com', 'gmail.com', 'googleusercontent.com', 'gstatic.com', 'youtube.com', 'google.co.uk', 'googleapis.com', 'withgoogle.com', 'goo.gl', 'g.co'], names: ['google', 'gmail', 'google drive', 'google docs', 'google workspace'], cdn: /ssl\.gstatic\.com\/accounts/i, label: /google|gmail/i },
   { id: 'docusign', name: 'DocuSign', domains: ['docusign.com', 'docusign.net'], names: ['docusign', 'docu sign'], cdn: /docusign/i, label: /docusign/i },
   { id: 'apple', name: 'Apple / iCloud', domains: ['apple.com', 'icloud.com', 'me.com', 'mzstatic.com'], names: ['apple id', 'icloud', 'apple'], cdn: /appleid\.cdn-apple\.com/i, label: /apple id|icloud/i },
@@ -95,7 +95,10 @@ function assessPage(info, ctx) {
     let strength = 0; const why = [];
     /* A brand name in the title alone is weak: a video, a news story or a blog post about Facebook is not Facebook. It counts fully only on a page that asks for a password or talks about signing in. */
     if (b.label.test(hay)) { strength += (info.hasPassword || info.loginWords) ? 2 : 1; why.push('page title / metadata'); }
-    if ((info.resHosts || []).some(h => b.cdn.test(h)) || b.cdn.test(info.favicon || '')) { strength += 2; why.push('its logo or sign-in files are loaded from ' + b.name + ' servers'); }
+    /* A page that calls itself by its own domain name ("Sophos" on sophos.com) and never shows this brand's name is not posing as it just because it loads a file from it: sign-in services, buttons and statistics scripts do that. */
+    const own_ = String(p.reg).split('.')[0], ownName = own_.length >= 3 && [hay, ...(info.imgAlts || [])].join(' ').toLowerCase().includes(own_);
+    const shows = b.label.test(hay) || (info.imgAlts || []).some(a => b.label.test(a)) || b.names.some(x => body.slice(0, 4000).toLowerCase().includes(x));
+    if ((shows || !ownName) && ((info.resHosts || []).some(h => b.cdn.test(h)) || b.cdn.test(info.favicon || ''))) { strength += 2; why.push('its logo or sign-in files are loaded from ' + b.name + ' servers'); }
     if (new RegExp('(sign\\s*in|log\\s*in|login|continue|verify|account).{0,40}(' + b.names.map(n => n.replace(/ /g, '\\s*')).join('|') + ')|(' + b.names.map(n => n.replace(/ /g, '\\s*')).join('|') + ').{0,30}(account|password|sign\\s*in|login|document|sign)', 'i').test(body.slice(0, 4000))) { strength += 1; why.push('page text'); }
     if (info.imgAlts && info.imgAlts.some(a => b.label.test(a))) { strength += 1; why.push('image labels'); }
     if (strength >= 2) claimed.push({ brand: b, strength, why });

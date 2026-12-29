@@ -692,3 +692,15 @@ test('a stopped leak is explained without showing the token', () => {
   assert.match(M.leakGoal('url-code', ['Mail.Read']), /one-time sign-in code.*Mail\.Read/); assert.match(M.leakGoal('cookie'), /cookie/);
   assert.match(M.leakHow('image'), /picture/i); assert.ok(M.leakHow('other'));
 });
+
+test('a company\'s own sign-in page that loads files from Microsoft is not called a fake', () => {
+  const P = require('../src/phish');
+  const page = o => P.assessPage(Object.assign({ text: '', hasPassword: false, loginWords: true, inputs: ['email'], resHosts: [], formActions: [], imgAlts: [] }, o));
+  const sophos = { url: 'https://login.sophos.com/login.sophos.com/oauth2/v2.0/authorize?p=B2C_1A_signup_signin', title: 'Sophos', imgAlts: ['Sophos Logo'], text: 'Sign in with your Sophos ID\nContinue\nCreate Sophos ID', resHosts: ['az416426.vo.msecnd.net/scripts/a/ai.0.js'] };
+  assert.equal(page(sophos).verdict, 'ok'); assert.deepEqual(page(sophos).claimed, []);
+  assert.equal(page(Object.assign({}, sophos, { hasPassword: true, resHosts: ['aadcdn.msftauth.net/shared/1.0/content/js/x.js'] })).verdict, 'ok');
+  // copies are still caught: they borrow the sign-in files and do not go by their own domain's name, or they show the brand's name
+  const fake = { url: 'https://docs-view.example.top/login', title: 'Sign in to your account', hasPassword: true, resHosts: ['aadcdn.msftauth.net/shared/1.0/content/images/logo.svg'] };
+  assert.equal(page(fake).verdict, 'danger');
+  assert.equal(page(Object.assign({}, fake, { url: 'https://sophos-files.example.top/', title: 'Example - Sign in to your Microsoft account' })).verdict, 'danger');
+});

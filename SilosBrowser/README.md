@@ -79,7 +79,9 @@ WebRTC (calls) is not listed. The lists are kept in memory only.
 - Any request carrying one of those tokens to a non-Microsoft address is cancelled and logged. A password typed into a fake Microsoft page is blocked. Consent-phishing permission requests and device-code pages are flagged.
 
 ## Apps that want your Microsoft 365 sign-in
-When something outside Microsoft asks to be signed in with your Microsoft 365 account (a "Sign in with Microsoft" button, a redirect, a pop-up or a hidden frame), Silos asks first and nothing is sent to Microsoft until you answer. **Don't allow** stops it. **Allow until I close Silos** lets the sign-in go back to that app's address, and nowhere else. It applies while "Protect Microsoft 365 sign-ins" is on; Google sign-ins are not covered.
+**From a tab outside the Microsoft 365 silo**, a "Sign in with Microsoft" request brings up three choices: **Add to Microsoft 365** (the app restarts in that silo and has single sign-on, now and next time), **Sign in here instead** (the tab stays apart from your session and you type your password), or **Cancel**. A page Silos judges dangerous is stopped and not offered. Settings in the key panel can forget all added apps.
+
+**Inside the silo**, an app you have not added is asked about before your session signs you in to it: **Don't allow** or **Allow until I close Silos**. The sign-in may go back to that app's address. Codes that other sites issue themselves are left alone. This applies while "Protect Microsoft 365 sign-ins" is on; Google sign-ins are not covered.
 
 When Silos stops something from sending your sign-in elsewhere, the warning in the key panel has a collapsed **Details** section: what tried it, where it was going, what it was after, and the code in the page that names that address. Token values are hidden there. Script files loaded by the page are not read, and on a page that is leaving, the code is as that page reports it.
 
