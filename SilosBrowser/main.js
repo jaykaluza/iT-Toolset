@@ -202,6 +202,16 @@ const PAGE_CODE = '(()=>{try{const q=s=>document.querySelector(s),meta=n=>{const
   'return {url:location.href,title:document.title,siteName:meta("og:site_name"),appName:meta("application-name"),ogTitle:meta("og:title"),desc:meta("description"),favicon:fav?fav.href:"",hasPassword:pw.length>0,pwFields:pw.length,formActions:forms,resHosts:[...res].slice(0,200),text,inputs,' +
   'loginWords:/(sign\\s*in|log\\s*in|password|verify your|enter your (email|account))/i.test(text.slice(0,2000))&&!!document.querySelector("input[type=email],input[type=password],input[name*=mail i],input[name*=user i]"),imgAlts:[...document.images].slice(0,40).map(i=>i.alt||"").filter(Boolean),hiddenIframes:hid,hiddenFrames:hf,obfuscated:ob.join(", "),noRightClick:/oncontextmenu\\s*=\\s*["\']?\\s*return\\s*false/i.test(document.documentElement.outerHTML.slice(0,50000))||/contextmenu[\\s\\S]{0,60}preventDefault/.test(src),devtoolsTrap:/devtools|debugger;/i.test(src)&&/F12|keyCode\\s*==\\s*123/.test(src),metaRefresh:mrh,emailInUrl:/[\\w.+-]+@[\\w-]+\\.[\\w.-]+/.test(decodeURIComponent(location.hash+location.search))}}catch(e){return null}})()';
 const feedFor = url => feeds ? feeds.check(url) : { hit: false };
+/* Is the server itself on a list of criminal networks? Returns true/false when already known, otherwise a promise. Behind a VPN or proxy the name is not looked up here (that would bypass it), so only addresses written as numbers are checked. */
+const netSeen = new Map();   // host -> { bad, t }
+function badNetwork(ses, host, proxied) {
+  if (!feeds || !S().threatFeeds || policy.isPrivateHost(host) || trusted(host)) return false;
+  const ip = host.replace(/^\[|\]$/g, ''); if (require('net').isIP(ip)) return !!feeds.checkIp(ip);
+  if (proxied) return false;
+  const c = netSeen.get(host); if (c && Date.now() - c.t < 10 * 60e3) return c.bad;
+  return ses.resolveHost(host).then(r => { const bad = (r.endpoints || []).some(e => feeds.checkIp(e.address)); if (netSeen.size > 5000) netSeen.clear(); netSeen.set(host, { bad, t: Date.now() }); return bad; }).catch(() => false);
+}
+const netTold = new Set();
 const trusted = host => (S().trustedSites || []).some(t => host === t || host.endsWith('.' + t));
 /* Press and hold / "Check something else": follow the redirects by itself (no cookies, only to public hosts), check every step, and keep the whole chain with the result.
    It lives in memory with the other results (never saved to disk) and is erased with "Clear" or when Silos closes. */
@@ -1286,6 +1296,12 @@ function configure(ses) {
     const topOf = tab ? topHostOf(d.webContentsId, d) : own ? own.topHost : '';
     if (own && d.resourceType !== 'mainFrame' && policy.isPrivateHost(u.hostname) && topOf && !policy.isPrivateHost(topOf)) { own.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'internet pages may not reach your own network'); return cb({ cancel: true }); }
     const proceed = () => {
+    if (!d.netOk) {
+      const block = () => { if (own) own.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'the server is on a list of criminal networks'); if (!netTold.has(u.hostname)) { netTold.add(u.hostname); toUi('toast', 'Blocked ' + u.hostname + ': its server is in a network Spamhaus lists as run by criminals.'); } cb({ cancel: true }); };
+      const bad = badNetwork(ses, u.hostname, proxiedFor(own));
+      if (bad === true) return void block();
+      if (bad) { cb = cb0; bad.then(b => { if (b) return block(); d.netOk = true; proceed(); }); return; }
+    }
     if (S().httpsOnly && !(tab && tab.httpOk.has(u.hostname))) {
       const up = policy.upgradeUrl(d.url);
       if (up) { if (tab && d.resourceType === 'mainFrame') tab.upgradedFrom = d.url; return cb({ redirectURL: up }); }
@@ -1377,6 +1393,11 @@ async function appSession(tab) {
   await ses.setProxy({ mode: 'fixed_servers', proxyRules: proxyRule(), proxyBypassRules: '<local>' });
   return ses;
 }
+/* Your own abuse.ch Auth-Key (optional) adds URLhaus straight from the source. It is stored encrypted for your Windows account, sent only to abuse.ch and never handed back to the window. */
+function abuseSources() {
+  try { const k = S().abuseKey ? safeStorage.decryptString(Buffer.from(S().abuseKey, 'base64')) : ''; return k ? [{ id: 'URLhaus (your key)', url: 'https://urlhaus-api.abuse.ch/v2/files/exports/' + k + '/recent.csv', kind: 'csv' }] : []; } catch (e) { return []; }
+}
+const updateFeeds = () => feeds.update(fetchFeed, abuseSources());
 async function fetchFeed(u) { const r = await (await appSession()).fetch(u, { credentials: 'omit', signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }
 function applyDns() {
   const m = S().secureDns; const servers = { cloudflare: ['https://cloudflare-dns.com/dns-query'], quad9: ['https://dns.quad9.net/dns-query'] }[m];
@@ -2503,7 +2524,7 @@ function stateForUi() {
     }),
     version: app.getVersion(), update: updNotice, parts, edition: DRM ? 'drm' : 'standard', drm: DRM ? widevineInfo() : null, drmSites: store.data.drmSites || [], drmAllowed: !!(active && drmAllowedFor(active.topHost)),
     media: active ? [...active.media.values()] : [],
-    settings: Object.assign({}, S(), { proxy: Object.assign({}, S().proxy, { pass: S().proxy.pass ? '••••' : '' }) }),
+    settings: Object.assign({}, S(), { proxy: Object.assign({}, S().proxy, { pass: S().proxy.pass ? '••••' : '' }), abuseKey: S().abuseKey ? '••••' : '' }),
     bookmarks: store.data.bookmarks, bmCounts: bmColumns().map(c => c.length), bmPrev: bmColumns().map(c => c.slice(0, 1).map(b => String(b.title || b.url).slice(0, 80))), bmPrevUrl: bmColumns().map(c => (c[0] && c[0].url) || ''), blockedSites: store.data.blockedSites, containers: store.data.containers, downloads: downloads.slice(0, 30).map(d => ({ id: d.id, name: d.name, state: d.state, received: d.received, total: d.total, path: d.path, error: d.error, kind: d.kind }))
   };
 }
@@ -3040,7 +3061,17 @@ handle('frames:remove', async () => { const t = tabs.get(activeId); if (!t) retu
 handle('frames:blockAll', rule => { const t = tabs.get(activeId); if (!t || !t.threat) return 0; const r = store.data.hostRules = store.data.hostRules || {}; let n = 0; for (const f of t.threat.frames || []) { if (!r[f.host]) { r[f.host] = rule === 'redirect' ? 'redirect' : 'block'; n++; } } store.save(); pushState(); return n; });
 handle('threat:trust', host => { host = String(host || '').toLowerCase(); if (!/^[a-z0-9.-]+$/.test(host)) { toUi('toast', 'There is no website address to trust on this page.'); return false; } const s = S(); s.trustedSites = [...new Set([...(s.trustedSites || []), host])].slice(-200); store.save && store.save(); const t = tabs.get(activeId); if (t && t.threat) t.threat.trusted = true; pushState(); return true; });
 handle('threat:leave', () => { const t = tabs.get(activeId); if (t) { t.threat = null; if (tabs.size > 1) closeTab(t.id); else { t.wc.loadURL('about:blank'); } } pushState(); });
-handle('threat:feeds:update', async () => { if (!feeds) return null; return feeds.update(fetchFeed); });
+handle('threat:feeds:update', async () => { if (!feeds) return null; return updateFeeds(); });
+handle('feeds:key', async key => {
+  const k = String(key || '').trim();
+  if (!k) { S().abuseKey = ''; store.save(); pushState(); if (feeds) updateFeeds().catch(() => {}); return { ok: true, msg: 'Key removed.' }; }
+  if (!/^[A-Za-z0-9_-]{16,200}$/.test(k)) return { ok: false, msg: 'That does not look like an abuse.ch Auth-Key.' };
+  if (!safeStorage.isEncryptionAvailable()) return { ok: false, msg: 'This computer cannot encrypt the key, so it was not saved.' };
+  S().abuseKey = safeStorage.encryptString(k).toString('base64'); store.save(); pushState();
+  if (!feeds) return { ok: true, msg: 'Key saved.' };
+  const r = await updateFeeds(), bad = r.failed['URLhaus (your key)'], n = (r.lists.find(l => l.id === 'URLhaus (your key)') || {}).count || 0;
+  return bad ? { ok: false, msg: 'Key saved, but abuse.ch did not accept the download (' + (/HTTP 40[13]/.test(bad) ? 'the key was refused' : bad.slice(0, 80)) + ').' } : { ok: true, msg: 'Key saved. URLhaus added ' + n + ' addresses.' };
+});
 handle('qr:page', async () => { const t = tabs.get(activeId); if (!t || t.wc.isDestroyed()) return []; scanResults.length = 0;   // every QR scan starts with an empty list
    const img = await t.wc.capturePage(); const f = await scanAsync(img, 'what is on this page'); if (!f.length) toUi('toast', 'No QR code found on the visible part of the page.'); return f.map(x => x.id); });
 handle('qr:clipboard', async () => { scanResults.length = 0; let buf = null; try { const items = await Promise.race([clipboard.read(), new Promise((_, rj) => setTimeout(() => rj(new Error('timeout')), 3000))]); for (const it of items || []) { const ty = (it.types || []).find(x => /^image\//.test(x)); if (ty) { buf = Buffer.from(await (await it.getType(ty)).arrayBuffer()); break; } } } catch (e) { /* none */ } if (!buf) { toUi('toast', 'There is no image on the clipboard.'); return null; } return imageReport(buf, 'clipboard image').id; });
@@ -3543,7 +3574,7 @@ app.whenReady().then(widevineGate).then(() => {
   hist = new History(app.getPath('userData')); hist.prune(S().historyDays);
   feeds = new Feeds(app.getPath('userData'));
   /* Threat lists are refreshed while Silos runs too, not only when it starts: fake sites are often only hours old. */
-  const freshFeeds = () => { if (S().threatFeeds && Date.now() - (feeds.d.updated || 0) > 2 * 3600e3) feeds.update(fetchFeed).catch(() => {}); };
+  const freshFeeds = () => { if (S().threatFeeds && (feeds.missing() || Date.now() - (feeds.d.updated || 0) > 2 * 3600e3)) updateFeeds().catch(() => {}); };
   if (!TEST) { setTimeout(freshFeeds, 4000); setInterval(freshFeeds, 15 * 60e3); }
   applyDns(); createWindow(); buildMenu();
   // Once per start, a few seconds after the window opens: look for a newer release of this edition (setting: Settings > Updates).

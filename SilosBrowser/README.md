@@ -45,7 +45,7 @@ secrets in addresses/Referer, unencrypted sends, pages reaching your local netwo
 ## Link, QR and page safety (toolbar QR-style button)
 - Reads QR codes on the page (screenshot scan), in an image file, or on the clipboard, and shows exactly what is inside, including links hidden in `?url=`/base64 values. "Follow redirects" reveals the final destination.
 - Right-click an image: "Analyze image" (format, tracking pixels, GPS/EXIF, data hidden after the picture, scripts in SVG, QR codes). Right-click a link: "Check this link's safety".
-- Checks addresses for look-alike brands, `@` tricks, punycode, shorteners, free-hosting abuse, and the published OpenPhish and URLhaus lists (downloaded and checked locally).
+- Checks addresses for look-alike brands, `@` tricks, punycode, shorteners, free-hosting abuse, and published phishing and malware lists from OpenPhish, URLhaus and the [malware-filter](https://gitlab.com/malware-filter) project (downloaded and checked locally). Servers inside networks published as run by criminals are blocked; behind a VPN or proxy only numeric addresses can be checked. If you have your own abuse.ch Auth-Key, you can save it (encrypted) in the Link, QR & page safety panel to add URLhaus straight from the source.
 - Detects fake Microsoft 365, Google, DocuSign, Apple, PayPal etc. sign-ins from the page title, metadata, hot-linked logos, where the password form posts, hidden frames and scrambled scripts. A suspicious page opens the panel by itself.
 - "Hide empty ad boxes" (Settings) removes the blank Advertisement spaces left by blocked ads.
 Heuristics, not a guarantee. The threat lists could not be downloaded in the build sandbox, so that part is untested against live data.

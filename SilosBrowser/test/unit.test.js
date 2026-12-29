@@ -710,7 +710,7 @@ test('a threat list that answers with an error page does not replace the saved l
   const f = new Feeds(fs.mkdtempSync(path.join(os.tmpdir(), 'silo-feeds-')));
   await f.update(async u => (u.includes('openphish') ? 'https://bad.example/login\n' : '0.0.0.0 evil.example\n'));
   const r = await f.update(async u => (u.includes('openphish') ? 'https://bad2.example/x\n' : '410 Gone: legacy file exports are no longer available at this URL.\n'));
-  assert.strictEqual(r.ok, 1);
+  assert.strictEqual(r.ok, 1);   // only OpenPhish answered
   assert.ok(f.check('https://evil.example/').hit);
 });
 
@@ -722,4 +722,21 @@ test('the engine check reports only a newer stable release, for both editions', 
   const drm = [{ tag_name: 'v46.0.0-alpha.15+wvcus' }, { tag_name: 'v45.5.0+wvcus' }];
   assert.strictEqual(newestEngine('45.5.0', drm), null);
   assert.strictEqual(newestEngine('45.2.1', drm).latest, '45.5.0');
+});
+
+test('server addresses in criminal networks are matched, and nothing else is', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), { Feeds } = require('../src/feeds');
+  const f = new Feeds(fs.mkdtempSync(path.join(os.tmpdir(), 'silo-feeds-')));
+  await f.update(async u => (u.includes('drop_v4') ? '{"cidr":"203.0.113.0/24","sblid":"x"}\n{"type":"metadata"}\n' : u.includes('drop_v6') ? '{"cidr":"2001:db8::/32"}\n' : 'nothing useful'));
+  assert.ok(f.checkIp('203.0.113.9')); assert.ok(f.checkIp('2001:db8::1'));
+  assert.strictEqual(f.checkIp('203.0.114.9'), ''); assert.strictEqual(f.checkIp('example.com'), '');
+});
+
+test('a list fetched with your own key blocks exact addresses only, and a refused key is reported', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), { Feeds } = require('../src/feeds');
+  const f = new Feeds(fs.mkdtempSync(path.join(os.tmpdir(), 'silo-feeds-'))), extra = [{ id: 'mine', url: 'x://mine', kind: 'csv' }];
+  await f.update(async u => (u === 'x://mine' ? '# id,dateadded,url\n"1","2026-01-01","https://shared.example/bad.exe","online"\n' : ''), extra);
+  assert.ok(f.check('https://shared.example/bad.exe').hit); assert.ok(!f.check('https://shared.example/').hit);
+  const r = await f.update(async u => { if (u === 'x://mine') throw new Error('HTTP 401'); return ''; }, extra);
+  assert.strictEqual(r.failed.mine, 'HTTP 401');
 });
