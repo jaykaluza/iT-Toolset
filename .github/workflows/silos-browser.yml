@@ -33,7 +33,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME:-manual-$(date +%s)}"
           if [ "$GITHUB_REF_TYPE" = branch ]; then TAG="browser-v$(node -p "require('./package.json').version")"; fi
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "Silos Browser $TAG" --notes "Unsigned builds. Check SHA256SUMS.txt against your download. See nesiam.com/browser for first-run steps."
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --latest=false --target "$GITHUB_SHA" --title "Silos Browser $TAG" --notes "Unsigned builds. Check SHA256SUMS.txt against your download. See nesiam.com/browser for first-run steps."
           gh release upload "$TAG" out/* --clobber
   windows-exe:
     needs: build
