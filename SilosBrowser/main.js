@@ -205,6 +205,9 @@ const PAGE_CODE = '(()=>{try{const q=s=>document.querySelector(s),meta=n=>{const
 const feedFor = url => feeds ? feeds.check(url) : { hit: false };
 /* Is the server itself on a list of criminal networks? Returns true/false when already known, otherwise a promise. Behind a VPN or proxy the name is not looked up here (that would bypass it), so only addresses written as numbers are checked. */
 const netSeen = new Map();   // host -> { bad, t }
+/* Pictures, fonts, styles and sound cannot run anything: they are not made to wait for the address lookup (it made pages visibly slow on some networks).
+   The lookup still runs, so later requests to a listed server are stopped. Pages, frames, scripts and anything that sends data still wait. */
+const NO_WAIT = new Set(['image', 'media', 'font', 'stylesheet']);
 function badNetwork(ses, host, proxied) {
   if (!feeds || !S().threatFeeds || policy.isPrivateHost(host) || trusted(host)) return false;
   const ip = host.replace(/^\[|\]$/g, ''); if (require('net').isIP(ip)) return !!feeds.checkIp(ip);
@@ -1272,7 +1275,7 @@ function configure(ses) {
       const block = () => { if (own) own.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'the server is on a list of criminal networks'); if (!netTold.has(u.hostname)) { netTold.add(u.hostname); note('Blocked a connection', u.hostname, 'server is in a network run by criminals'); toUi('toast', 'Blocked ' + u.hostname + ': its server is in a network Spamhaus lists as run by criminals.'); } cb({ cancel: true }); };
       const bad = badNetwork(ses, u.hostname, proxiedFor(own));
       if (bad === true) return void block();
-      if (bad) { cb = cb0; bad.then(b => { if (b) return block(); d.netOk = true; proceed(); }); return; }
+      if (bad && !NO_WAIT.has(d.resourceType)) { cb = cb0; bad.then(b => { if (b) return block(); d.netOk = true; proceed(); }); return; }
     }
     if (S().httpsOnly && !(tab && tab.httpOk.has(u.hostname))) {
       const up = policy.upgradeUrl(d.url);
@@ -1374,31 +1377,36 @@ function abuseSources() {
     return [{ id: 'URLhaus active (your key)', url: at + 'online.csv' }, { id: 'URLhaus 30 days (your key)', url: at + 'recent.csv' }];
   } catch (e) { return []; }
 }
-/* About 180 MB together, so: once a day, in the background, with no overall time limit (only a stall ends it). The last good copy stays if a download breaks off. */
-async function fetchBig(url, name) {
+/* About 180 MB together: enough to slow every page on an ordinary line. So on its own Silos only fetches them while the computer is not being used,
+   stops as soon as you are back, and tries at most once every 6 hours, also across restarts. Saving the key or Update lists now fetches them at once.
+   There is no overall time limit (only a stall ends it) and the last good copy stays if a download breaks off. */
+const idleSeconds = () => require('electron').powerMonitor.getSystemIdleTime();
+async function fetchBig(url, name, auto) {
   const ac = new AbortController(); let timer = null; const alive = () => { clearTimeout(timer); timer = setTimeout(() => ac.abort(), 90000); };
   try {
     alive(); const r = await (await appSession()).fetch(url, { credentials: 'omit', signal: ac.signal }); if (!r.ok) throw new Error('HTTP ' + r.status);
     const parts = [], reader = r.body.getReader(); let got = 0;
-    for (;;) { const c = await reader.read(); if (c.done) break; alive(); got += c.value.length; if (got > 600e6) throw new Error('the file is far larger than expected'); parts.push(c.value); feeds.note = 'Getting ' + name + ': ' + Math.round(got / 1e6) + ' MB so far\u2026'; }
+    for (;;) { const c = await reader.read(); if (c.done) break; if (auto && idleSeconds() < 30) { ac.abort(); throw new Error('paused'); } alive(); got += c.value.length; if (got > 600e6) throw new Error('the file is far larger than expected'); parts.push(c.value); feeds.note = 'Getting ' + name + ': ' + Math.round(got / 1e6) + ' MB so far\u2026'; }
     return Buffer.concat(parts).toString('utf8');
   } finally { clearTimeout(timer); }
 }
-let mineRun = null, mineTried = 0;
+let mineRun = null;
 function syncMine(force) {
   if (!feeds.loaded) return feeds.loadMine().then(() => { feeds.loaded = true; return syncMine(force); });   // know what is saved before deciding what to fetch
   if (mineRun) return force ? mineRun.then(() => syncMine(true)) : mineRun;
   if (!abuseSources().length) return feeds.drop().then(() => { feeds.note = ''; return null; });
   const due = abuseSources().filter(s => force || feeds.age(s.id) > 24 * 3600e3);
-  if (!due.length || (!force && Date.now() - mineTried < 3600e3)) return Promise.resolve(null);
-  mineTried = Date.now();
+  if (!due.length || (!force && (idleSeconds() < 300 || Date.now() - (S().mineTriedAt || 0) < 6 * 3600e3))) return Promise.resolve(null);
+  S().mineTriedAt = Date.now(); store.save();
   mineRun = (async () => {
     await feeds.loadMine(); let bad = '';
     for (const s of due) {
-      try { await feeds.add(u => fetchBig(u, s.id), s); } catch (e) { bad = /HTTP 40[13]/.test(String(e.message)) ? 'abuse.ch refused the key' : /abort/i.test(String(e.message)) ? 'the download stalled' : String(e.message || e).slice(0, 80); }
+      try { await feeds.add(u => fetchBig(u, s.id, !force), s); } catch (e) {
+        if (e.message === 'paused') { S().mineTriedAt = 0; store.save(); break; }   // you came back: wait for the next quiet spell
+        bad = /HTTP 40[13]/.test(String(e.message)) ? 'abuse.ch refused the key' : /abort/i.test(String(e.message)) ? 'the download stalled' : String(e.message || e).slice(0, 80); }
       if (!abuseSources().some(x => x.url === s.url)) { await feeds.drop(); break; }   // the key was changed or removed meanwhile
     }
-    feeds.note = bad ? 'Your abuse.ch list could not be downloaded (' + bad + '). The last good copy is kept and Silos tries again within a few hours.' : '';
+    feeds.note = bad ? 'Your abuse.ch list could not be downloaded (' + bad + '). Any earlier copy is kept. Silos tries again when the computer is not in use, or click Update lists now.' : '';
     return { bad, count: due.reduce((n, s) => n + ((feeds.mine[s.id] || {}).keys || []).length, 0) };
   })().finally(() => { mineRun = null; });
   return mineRun;
@@ -3665,7 +3673,7 @@ app.whenReady().then(widevineGate).then(() => {
   if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { checkParts().then(p => { if (!updNotice && (p.ytdlp || p.engine)) toUi('toast', p.ytdlp ? 'A yt-dlp update is available. Open Settings > Updates.' : 'A newer browser engine is out. It arrives with the next Silos release; see Settings > Updates.'); }).catch(() => {}); try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { liveGet, liveLog, probeSite, probeView, followChain, checkTab, scanLinks, linkVerdicts, linkVerdictFor, openLinkPopup, lnkData, tabs, setAllMuted, perfBundle, perfS, cleanUA, makeShortcut, shortcutUrl, cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (TEST) global.__silo = { syncMine, liveGet, liveLog, probeSite, probeView, followChain, checkTab, scanLinks, linkVerdicts, linkVerdictFor, openLinkPopup, lnkData, tabs, setAllMuted, perfBundle, perfS, cleanUA, makeShortcut, shortcutUrl, cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', (e, argv) => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); const u = shortcutUrl(argv); if (u && shortcutAllowed()) createTab({ url: u }); } });

@@ -122,7 +122,7 @@ The Theme button (and View > Theme) switches between light, dark and match-my-PC
 2. Create an Auth-Key and copy it. Keep it private.
 3. In Silos, open **Link, QR & page safety**, unfold **Settings and threat lists**, paste the key and click **Save key**.
 
-The lists then download by themselves (they are large) and update daily; **Update lists now** fetches them again. abuse.ch gives free access under its fair use policy; commercial use may need a paid plan.
+The lists then download (they are large, so pages may load slowly meanwhile). After that they update daily, only while the computer is not in use; **Update lists now** fetches them at once. abuse.ch gives free access under its fair use policy; commercial use may need a paid plan.
 
 ## Activity log
 
