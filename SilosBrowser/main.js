@@ -8,6 +8,7 @@ const media = require('./src/media');
 const report = require('./src/report');
 const tools = require('./src/tools');
 const engine = require('./src/engine');
+const { Audit } = require('./src/audit');
 const { History } = require('./src/history');
 const inspect = require('./src/inspect');
 require('electron').protocol.registerSchemesAsPrivileged([{ scheme: 'silo-empty', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, bypassCSP: true } }, { scheme: 'silo-app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }, { scheme: 'silo-pdf', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
@@ -239,7 +240,7 @@ async function autoFollow(r, auto) {
 }
 function assessUrlFull(url) { const a = phish.assessUrl(url, { feed: feedFor(url) }); if (a.host && trusted(a.host)) { a.trusted = true; } return a; }
 function setThreat(tab, a, showPanel) {
-  const prev = tab.threat; tab.threat = a;
+  const prev = tab.threat; tab.threat = a; if (a && a.verdict === 'danger' && (!prev || prev.verdict !== 'danger')) note('Warned about a dangerous page', a.host || policy.hostOf(tab.url), a.trusted ? 'you had marked it trusted' : 'warned');
   const bad = a && a.verdict !== 'ok' && !a.trusted; const key = a ? a.url + '|' + a.verdict : '';
   if (bad && showPanel && tab.threatShown !== key) { tab.threatShown = key; if (tab.id === activeId) toUi('open-panel', 'threat'); else tab.threatPending = true; }
   if (!prev || !a || prev.verdict !== a.verdict) pushState();
@@ -932,6 +933,7 @@ function noteGuard(tab, kind, detail, extra) {
 // (window.open is left out: when it is blocked the popup rule reports it, with the address, right after)
 const CROSS_TAB = new Set(['popup', 'popup-restricted', 'popup-trusted', 'broadcast', 'sharedworker']);
 function noteM365(tab, kind, level, text, detail, open) {
+  note('Microsoft 365: ' + kind, tab ? (tab.topHost || policy.hostOf(tab.url)) : '', text);
   const e = { id: ++logSeq, t: Date.now(), tabId: tab ? tab.id : 0, host: tab ? (tab.topHost || policy.hostOf(tab.url)) : '', kind, level, text, detail: detail || {} };
   m365log.unshift(e); if (m365log.length > 80) m365log.pop(); if (tab) tab.m365 = true; pushState();
   if (open && level !== 'info') { toUi('open-panel', 'm365'); }
@@ -1297,7 +1299,7 @@ function configure(ses) {
     if (own && d.resourceType !== 'mainFrame' && policy.isPrivateHost(u.hostname) && topOf && !policy.isPrivateHost(topOf)) { own.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'internet pages may not reach your own network'); return cb({ cancel: true }); }
     const proceed = () => {
     if (!d.netOk) {
-      const block = () => { if (own) own.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'the server is on a list of criminal networks'); if (!netTold.has(u.hostname)) { netTold.add(u.hostname); toUi('toast', 'Blocked ' + u.hostname + ': its server is in a network Spamhaus lists as run by criminals.'); } cb({ cancel: true }); };
+      const block = () => { if (own) own.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'the server is on a list of criminal networks'); if (!netTold.has(u.hostname)) { netTold.add(u.hostname); note('Blocked a connection', u.hostname, 'server is in a network run by criminals'); toUi('toast', 'Blocked ' + u.hostname + ': its server is in a network Spamhaus lists as run by criminals.'); } cb({ cancel: true }); };
       const bad = badNetwork(ses, u.hostname, proxiedFor(own));
       if (bad === true) return void block();
       if (bad) { cb = cb0; bad.then(b => { if (b) return block(); d.netOk = true; proceed(); }); return; }
@@ -1395,9 +1397,43 @@ async function appSession(tab) {
 }
 /* Your own abuse.ch Auth-Key (optional) adds URLhaus straight from the source. It is stored encrypted for your Windows account, sent only to abuse.ch and never handed back to the window. */
 function abuseSources() {
-  try { const k = S().abuseKey ? safeStorage.decryptString(Buffer.from(S().abuseKey, 'base64')) : ''; return k ? [{ id: 'URLhaus (your key)', url: 'https://urlhaus-api.abuse.ch/v2/files/exports/' + k + '/recent.csv', kind: 'csv' }] : []; } catch (e) { return []; }
+  try {
+    const k = S().abuseKey ? safeStorage.decryptString(Buffer.from(S().abuseKey, 'base64')) : ''; if (!k) return [];
+    const at = 'https://urlhaus-api.abuse.ch/v2/files/exports/' + k + '/';
+    /* everything active now, whatever its age, and everything added in the last 30 days */
+    return [{ id: 'URLhaus active (your key)', url: at + 'online.csv' }, { id: 'URLhaus 30 days (your key)', url: at + 'recent.csv' }];
+  } catch (e) { return []; }
 }
-const updateFeeds = () => feeds.update(fetchFeed, abuseSources());
+/* About 180 MB together, so: once a day, in the background, with no overall time limit (only a stall ends it). The last good copy stays if a download breaks off. */
+async function fetchBig(url, name) {
+  const ac = new AbortController(); let timer = null; const alive = () => { clearTimeout(timer); timer = setTimeout(() => ac.abort(), 90000); };
+  try {
+    alive(); const r = await (await appSession()).fetch(url, { credentials: 'omit', signal: ac.signal }); if (!r.ok) throw new Error('HTTP ' + r.status);
+    const parts = [], reader = r.body.getReader(); let got = 0;
+    for (;;) { const c = await reader.read(); if (c.done) break; alive(); got += c.value.length; if (got > 600e6) throw new Error('the file is far larger than expected'); parts.push(c.value); feeds.note = 'Getting ' + name + ': ' + Math.round(got / 1e6) + ' MB so far\u2026'; }
+    return Buffer.concat(parts).toString('utf8');
+  } finally { clearTimeout(timer); }
+}
+let mineRun = null, mineTried = 0;
+function syncMine(force) {
+  if (!feeds.loaded) return feeds.loadMine().then(() => { feeds.loaded = true; return syncMine(force); });   // know what is saved before deciding what to fetch
+  if (mineRun) return force ? mineRun.then(() => syncMine(true)) : mineRun;
+  if (!abuseSources().length) return feeds.drop().then(() => { feeds.note = ''; return null; });
+  const due = abuseSources().filter(s => force || feeds.age(s.id) > 24 * 3600e3);
+  if (!due.length || (!force && Date.now() - mineTried < 3600e3)) return Promise.resolve(null);
+  mineTried = Date.now();
+  mineRun = (async () => {
+    await feeds.loadMine(); let bad = '';
+    for (const s of due) {
+      try { await feeds.add(u => fetchBig(u, s.id), s); } catch (e) { bad = /HTTP 40[13]/.test(String(e.message)) ? 'abuse.ch refused the key' : /abort/i.test(String(e.message)) ? 'the download stalled' : String(e.message || e).slice(0, 80); }
+      if (!abuseSources().some(x => x.url === s.url)) { await feeds.drop(); break; }   // the key was changed or removed meanwhile
+    }
+    feeds.note = bad ? 'Your abuse.ch list could not be downloaded (' + bad + '). The last good copy is kept and Silos tries again within a few hours.' : '';
+    return { bad, count: due.reduce((n, s) => n + ((feeds.mine[s.id] || {}).keys || []).length, 0) };
+  })().finally(() => { mineRun = null; });
+  return mineRun;
+}
+const updateFeeds = () => { syncMine(false).catch(() => {}); return feeds.update(fetchFeed); };
 async function fetchFeed(u) { const r = await (await appSession()).fetch(u, { credentials: 'omit', signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }
 function applyDns() {
   const m = S().secureDns; const servers = { cloudflare: ['https://cloudflare-dns.com/dns-query'], quad9: ['https://dns.quad9.net/dns-query'] }[m];
@@ -1487,7 +1523,7 @@ function titleGuard(wc) {
   return () => {
     const now = Date.now(); if (now - since > 1000) { since = now; n = 0; stopped = false; }
     if (++n <= TITLE_LIMIT) return false;
-    if (!stopped) { stopped = true; wc.siloFlooded = true; try { wc.forcefullyCrashRenderer(); } catch (e) { /* already gone */ } toUi('toast', 'Stopped a page that was flooding Silos with title changes, which freezes a browser. Close its tab.'); }
+    if (!stopped) { stopped = true; wc.siloFlooded = true; note('Stopped a page', policy.hostOf(wc.getURL()), 'it was flooding the browser with title changes'); try { wc.forcefullyCrashRenderer(); } catch (e) { /* already gone */ } toUi('toast', 'Stopped a page that was flooding Silos with title changes, which freezes a browser. Close its tab.'); }
     return true;
   };
 }
@@ -2273,7 +2309,7 @@ function onDownload(ses, e, item, wc) {
     rec.received = item.getReceivedBytes();
     if (rec.swap && !rec.cancelled) { rec.swap = false; removeAll(out); again(); return; }
     if (st === 'interrupted' && !rec.cancelled && !rec.retried && /^https?:/i.test(srcUrl)) { rec.retried = true; removeAll(out); again(); return; }
-    if (!rec.cancelled) rec.state = st; if (st !== 'completed') removeAll(out); rec.kill = null; pushState(); if (st === 'completed' && !rec.cancelled) toUi('dl-done');
+    if (!rec.cancelled) rec.state = st; note('Download', rec.name, rec.cancelled ? 'cancelled' : st); if (st !== 'completed') removeAll(out); rec.kill = null; pushState(); if (st === 'completed' && !rec.cancelled) toUi('dl-done');
   });
   pushState();
 }
@@ -2532,7 +2568,51 @@ function pushState() { if (pushTimer) return; pushTimer = setTimeout(() => { pus
 function toUi(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
 
 /* ---------- IPC: only the toolbar UI may call these ---------- */
-function handle(ch, fn) { ipcMain.handle(ch, (e, ...a) => { if (!win || e.sender !== win.webContents) throw new Error('forbidden'); return fn(...a); }); }
+function handle(ch, fn) { ipcMain.handle(ch, (e, ...a) => { if (!win || e.sender !== win.webContents) throw new Error('forbidden'); return AUDITED[ch] ? audited(ch, fn, a) : fn(...a); }); }
+
+/* ---------- activity log: actions you take, questions you answer, and what Silos stopped ---------- */
+let audit = null;
+const note = (action, target, result, always) => { if (audit && (always || S().auditLog !== false)) audit.add(action, target, result); };
+const AUDITED = { 'settings:set': 'Changed settings', 'feeds:key': 'abuse.ch key', 'drm:site': 'Protected video setting', 'site:rule': 'Site rule', 'host:rule': 'Host rule', 'site:block': 'Blocked a site', 'site:unblock': 'Unblocked a site', 'site:clear': 'Cleared a site\'s data', 'frames:blockAll': 'Blocked hidden hosts', 'threat:trust': 'Marked a site as trusted', 'threat:clear': 'Cleared safety results', 'sso:forget': 'Forgot added sign-in apps', 'pw:forget': 'Forgot password sites', 'history:remove': 'Removed a history entry', 'history:clearDay': 'Cleared a day of history', 'history:clearAll': 'Cleared all history', 'history:clearSince': 'Cleared recent history', 'report:clear': 'Cleared reports', 'report:export': 'Exported a report', 'm365:clear': 'Cleared the Microsoft 365 log', 'guard:set': 'Guard setting', 'guard:clear': 'Cleared guard records', 'inspect:clear': 'Cleared inspector records', 'container:add': 'Added a silo', 'container:rename': 'Renamed a silo', 'container:delete': 'Deleted a silo', 'bm:export': 'Exported bookmarks', 'bm:import': 'Imported bookmarks', 'update:download': 'Downloaded a Silos update', 'update:run': 'Started the update installer', 'update:ytdlp': 'Updated yt-dlp', 'tools:install': 'Installed video tools', 'media:download': 'Asked to save media', 'rec:begin': 'Started recording', 'page:screenshot': 'Took a screenshot', 'vault:get': 'Opened the vault', 'vault:putSelection': 'Added to the vault', 'vault:putText': 'Added to the vault', 'vault:paste': 'Pasted from the vault', 'vault:remove': 'Removed from the vault', 'app:restart': 'Restarted Silos' };
+/* what the action was about: never passwords, keys or vault contents */
+function auditTarget(ch, a) {
+  if (ch === 'feeds:key') return a[0] ? 'saved' : 'removed';
+  if (ch.startsWith('vault:')) return '';
+  if (ch === 'settings:set') return Object.entries(a[0] || {}).map(([k, v]) => k + (['boolean', 'number'].includes(typeof v) || (typeof v === 'string' && /^[a-z-]{1,20}$/i.test(v) && k !== 'searchUrl') ? '=' + v : '')).join(', ');
+  return a.filter(v => ['string', 'number', 'boolean'].includes(typeof v)).join(' ');
+}
+function audited(ch, fn, a) {
+  const what = AUDITED[ch], target = auditTarget(ch, a), always = ch === 'settings:set' && a[0] && 'auditLog' in a[0];   // turning the log off is itself recorded
+  if (always) note(what, target, 'done', true);
+  const done = r => { if (!always) note(what, target, r && r.ok === false ? 'failed: ' + (r.msg || r.error || '') : r === false ? 'not done' : 'done'); return r; };
+  const failed = err => { note(what, target, 'error: ' + String((err && err.message) || err)); throw err; };
+  let r; try { r = fn(...a); } catch (err) { return failed(err); }
+  return r && typeof r.then === 'function' ? r.then(done, failed) : done(r);
+}
+function startAudit() {
+  const dir = app.getPath('userData'), keyFile = path.join(dir, 'silo-audit.key'), sealed = safeStorage.isEncryptionAvailable(); let key = null;
+  try { const b = fs.readFileSync(keyFile); key = Buffer.from(sealed ? safeStorage.decryptString(b) : b.toString(), 'hex'); } catch (e) { /* first start */ }
+  if (!key || key.length !== 32) { key = require('crypto').randomBytes(32); try { fs.writeFileSync(keyFile, sealed ? safeStorage.encryptString(key.toString('hex')) : key.toString('hex'), { mode: 0o600 }); } catch (e) { /* ignore */ } }
+  let user = ''; try { user = require('os').userInfo().username; } catch (e) { user = 'unknown'; }
+  audit = new Audit(dir, key, { user, computer: require('os').hostname() });
+  /* every question Silos asks, with the answer given */
+  for (const fnName of ['showMessageBox', 'showMessageBoxSync']) {
+    const orig = dialog[fnName].bind(dialog), record = (o, i) => note('Asked: ' + (o.message || o.title || ''), '', 'answered: ' + ((o.buttons || ['OK'])[i] || 'closed'));
+    dialog[fnName] = fnName === 'showMessageBox' ? (...a) => orig(...a).then(r => { record(a[a.length - 1], r.response); return r; }) : (...a) => { const i = orig(...a); record(a[a.length - 1], i); return i; };
+  }
+  note('Silos started', 'version ' + app.getVersion() + (DRM ? ' (DRM edition)' : ''), 'ok');
+}
+handle('audit:get', () => ({ entries: audit ? audit.recent(100) : [], on: S().auditLog !== false }));
+handle('audit:verify', () => (audit ? audit.verify() : { ok: false, entries: 0, problem: 'the log is not available' }));
+handle('audit:export', async () => {
+  if (!audit) return { ok: false, msg: 'The log is not available.' };
+  const r = await dialog.showSaveDialog(win, { title: 'Export the activity log', defaultPath: path.join(app.getPath('documents'), 'silos-activity-' + new Date().toISOString().slice(0, 10) + '.jsonl') });
+  if (r.canceled || !r.filePath) return { ok: false, msg: 'Nothing was exported.' };
+  const v = audit.verify();
+  fs.writeFileSync(r.filePath, audit.files().map(f => fs.readFileSync(f, 'utf8')).join(''));
+  note('Exported the activity log', path.basename(r.filePath), v.ok ? 'check passed' : 'check failed: ' + v.problem);
+  return { ok: true, msg: 'Exported ' + v.entries + ' entries. ' + (v.ok ? 'The log check passed.' : 'The log check FAILED: ' + v.problem + '.') };
+});
 const act = () => tabs.get(activeId);
 handle('state', () => stateForUi());
 handle('tab:new', o => { createTab({ container: o && o.container, proxied: o && o.proxied, url: o && o.url }); });
@@ -2907,7 +2987,7 @@ handle('bookmark:remove', url => { store.data.bookmarks = store.data.bookmarks.f
 handle('settings:set', patch => {
   const s = S(); const p = patch || {};
   if (['all', 'third-party', 'none'].includes(p.cookieMode)) s.cookieMode = p.cookieMode;
-  for (const k of ['keepHistory', 'httpsOnly', 'blockTrackers', 'warnRiskyLinks', 'linkScan', 'linkResolve', 'threatCheck', 'threatFeeds', 'hideAds', 'protectM365', 'protectGoogle', 'speedDialVisited', 'updateNotify', 'freezeBackground', 'quic', 'pwNewSite']) if (typeof p[k] === 'boolean') s[k] = p[k];
+  for (const k of ['keepHistory', 'httpsOnly', 'blockTrackers', 'warnRiskyLinks', 'linkScan', 'linkResolve', 'threatCheck', 'threatFeeds', 'hideAds', 'protectM365', 'protectGoogle', 'speedDialVisited', 'auditLog', 'updateNotify', 'freezeBackground', 'quic', 'pwNewSite']) if (typeof p[k] === 'boolean') s[k] = p[k];
   if (typeof p.quic === 'boolean') s.quicChosen = true;
   if (p.freezeBackground === false) for (const t of tabs.values()) thaw(t);
   if (policy.SEARCH[p.searchEngine]) s.searchEngine = p.searchEngine;
@@ -3061,16 +3141,16 @@ handle('frames:remove', async () => { const t = tabs.get(activeId); if (!t) retu
 handle('frames:blockAll', rule => { const t = tabs.get(activeId); if (!t || !t.threat) return 0; const r = store.data.hostRules = store.data.hostRules || {}; let n = 0; for (const f of t.threat.frames || []) { if (!r[f.host]) { r[f.host] = rule === 'redirect' ? 'redirect' : 'block'; n++; } } store.save(); pushState(); return n; });
 handle('threat:trust', host => { host = String(host || '').toLowerCase(); if (!/^[a-z0-9.-]+$/.test(host)) { toUi('toast', 'There is no website address to trust on this page.'); return false; } const s = S(); s.trustedSites = [...new Set([...(s.trustedSites || []), host])].slice(-200); store.save && store.save(); const t = tabs.get(activeId); if (t && t.threat) t.threat.trusted = true; pushState(); return true; });
 handle('threat:leave', () => { const t = tabs.get(activeId); if (t) { t.threat = null; if (tabs.size > 1) closeTab(t.id); else { t.wc.loadURL('about:blank'); } } pushState(); });
-handle('threat:feeds:update', async () => { if (!feeds) return null; return updateFeeds(); });
+handle('threat:feeds:update', async () => { if (!feeds) return null; const r = await updateFeeds(); feeds.loadMine().then(() => { if (abuseSources().some(s => feeds.age(s.id) > 3600e3)) return syncMine(true); }).catch(() => {}); return r; });   // your own lists follow in the background, at most hourly
 handle('feeds:key', async key => {
   const k = String(key || '').trim();
-  if (!k) { S().abuseKey = ''; store.save(); pushState(); if (feeds) updateFeeds().catch(() => {}); return { ok: true, msg: 'Key removed.' }; }
+  if (!k) { S().abuseKey = ''; store.save(); pushState(); if (feeds) syncMine(false).catch(() => {}); return { ok: true, msg: 'Key removed.' }; }
   if (!/^[A-Za-z0-9_-]{16,200}$/.test(k)) return { ok: false, msg: 'That does not look like an abuse.ch Auth-Key.' };
   if (!safeStorage.isEncryptionAvailable()) return { ok: false, msg: 'This computer cannot encrypt the key, so it was not saved.' };
   S().abuseKey = safeStorage.encryptString(k).toString('base64'); store.save(); pushState();
   if (!feeds) return { ok: true, msg: 'Key saved.' };
-  const r = await updateFeeds(), bad = r.failed['URLhaus (your key)'], n = (r.lists.find(l => l.id === 'URLhaus (your key)') || {}).count || 0;
-  return bad ? { ok: false, msg: 'Key saved, but abuse.ch did not accept the download (' + (/HTTP 40[13]/.test(bad) ? 'the key was refused' : bad.slice(0, 80)) + ').' } : { ok: true, msg: 'Key saved. URLhaus added ' + n + ' addresses.' };
+  syncMine(true).then(r => { if (r) toUi('toast', r.bad ? 'abuse.ch list: ' + r.bad + '.' : 'Your abuse.ch lists are in: ' + r.count + ' addresses.'); }).catch(() => {});
+  return { ok: true, msg: 'Key saved. Getting the full lists from abuse.ch. They are large, so this can take many minutes; keep Silos open.' };
 });
 handle('qr:page', async () => { const t = tabs.get(activeId); if (!t || t.wc.isDestroyed()) return []; scanResults.length = 0;   // every QR scan starts with an empty list
    const img = await t.wc.capturePage(); const f = await scanAsync(img, 'what is on this page'); if (!f.length) toUi('toast', 'No QR code found on the visible part of the page.'); return f.map(x => x.id); });
@@ -3572,9 +3652,10 @@ app.whenReady().then(widevineGate).then(() => {
   if ('strictIsolation' in store.data.settings) { delete store.data.settings.strictIsolation; store.save(); }
   applyTheme(); setupCapture();
   hist = new History(app.getPath('userData')); hist.prune(S().historyDays);
-  feeds = new Feeds(app.getPath('userData'));
+  startAudit();
+  feeds = new Feeds(app.getPath('userData')); setTimeout(() => feeds.loadMine(), 1500);
   /* Threat lists are refreshed while Silos runs too, not only when it starts: fake sites are often only hours old. */
-  const freshFeeds = () => { if (S().threatFeeds && (feeds.missing() || Date.now() - (feeds.d.updated || 0) > 2 * 3600e3)) updateFeeds().catch(() => {}); };
+  const freshFeeds = () => { if (S().threatFeeds && (feeds.missing() || Date.now() - (feeds.d.updated || 0) > 2 * 3600e3)) updateFeeds().catch(() => {}); else if (S().threatFeeds) syncMine(false).catch(() => {}); };
   if (!TEST) { setTimeout(freshFeeds, 4000); setInterval(freshFeeds, 15 * 60e3); }
   applyDns(); createWindow(); buildMenu();
   // Once per start, a few seconds after the window opens: look for a newer release of this edition (setting: Settings > Updates).
@@ -3586,6 +3667,7 @@ app.whenReady().then(widevineGate).then(() => {
 });
 app.on('second-instance', (e, argv) => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); const u = shortcutUrl(argv); if (u && shortcutAllowed()) createTab({ url: u }); } });
 app.on('before-quit', () => { if (hist) hist.flush(); });
+app.on('will-quit', () => note('Silos closed', '', 'ok'));
 app.on('window-all-closed', () => { app.quit(); });
 /* Containers keep their storage between runs; isolated tabs never do. */
 app.on('web-contents-created', (e, wc) => { wc.on('will-attach-webview', ev => ev.preventDefault()); });

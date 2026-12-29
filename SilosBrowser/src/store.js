@@ -13,6 +13,7 @@ const DEFAULTS = {
     hideAds: true,
     updateNotify: true,
     speedDialVisited: false,
+    auditLog: true,
     recVideoFormat: 'webm',
     dlVideoFormat: 'auto',
     recSoundFormat: 'webm',

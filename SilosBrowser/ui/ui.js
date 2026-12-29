@@ -18,6 +18,17 @@ const upd = { current: '', latest: '', newer: false, canDownload: false, busy: f
 function checkUpdates() { upd.busy = true; upd.msg = ''; drawPanel(); call('update:check').then(r => { upd.busy = false; Object.assign(upd, { newer: false, canDownload: false }, r); upd.msg = r.error ? r.error : r.note ? r.note : r.newer ? 'Version ' + r.latest + ' is available.' + (r.canDownload ? ' The download is checked against the release checksum before you run it.' : '') : 'You have the latest version (' + r.current + ').'; drawPanel(); }); }
 const SVGA = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">';
 const RELOAD_ICON = SVGA + '<path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.8"/><path d="M13.4 2.2v3.2H10.2"/></svg>', RELOAD_STOP = SVGA + '<path d="M4 4l8 8M12 4l-8 8"/></svg>';
+let auditView = null, auditMsg = '';
+function auditSection(s) {
+  return h('div', { class: 'sec' }, h('h3', { text: 'Activity log' }),
+    sw('Keep an activity log', 'Records who did what and when, with the result: your actions, your answers to Silos\u2019s questions and what it stopped. Kept only on this computer; addresses are cut to the site name; no passwords or keys.', s.auditLog !== false, v => call('settings:set', { auditLog: v })),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn sm', text: auditView ? 'Hide' : 'Show', onclick: () => { if (auditView) { auditView = null; drawPanel(); } else call('audit:get').then(r => { if (r) { auditView = r.entries; drawPanel(); } }); } }),
+      h('button', { class: 'btn sm', text: 'Check the log', onclick: () => call('audit:verify').then(r => { if (r) { auditMsg = r.ok ? 'Check passed: ' + r.entries + ' entries, none changed or missing.' : 'CHECK FAILED: ' + r.problem + '.'; drawPanel(); } }) }),
+      h('button', { class: 'btn sm', text: 'Export a copy\u2026', onclick: () => call('audit:export').then(r => { if (r) { auditMsg = r.msg; drawPanel(); } }) })),
+    auditMsg ? h('div', { class: 'hint', text: auditMsg }) : null,
+    auditView ? auditView.map(e => h('div', { class: 'hint', style: 'user-select:text;word-break:break-word', text: new Date(e.time).toLocaleString() + ' \u00b7 ' + e.user + ' on ' + e.computer + ' \u00b7 ' + e.action + (e.target ? ' \u00b7 ' + e.target : '') + ' \u2192 ' + e.result })) : null);
+}
 function verifyFile() { call('sha:verify').then(r => { if (r && r.msg) { upd.verify = r; drawPanel(); } }); }
 function downloadUpdate() { upd.msg = 'Downloading…'; upd.canDownload = false; drawPanel(); call('update:download').then(r => { upd.msg = r.msg; if (r.ok && r.file) upd.file = r.file; drawPanel(); }); }
 const call = (ch, ...a) => window.silo.invoke(ch, ...a).catch(err => toast(String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '')));
@@ -446,7 +457,9 @@ function drawThreat(body, title) {
     sw('Download public threat lists', 'Fetches public lists of phishing and malware sites (OpenPhish, URLhaus, the malware-filter project, and Spamhaus DROP for criminal server networks) when Silos starts and every couple of hours while it is open. Pages are checked on your computer; the sites you visit are never sent anywhere.', set.threatFeeds !== false, v => call('settings:set', { threatFeeds: v })));
   const keyIn = h('input', { type: 'password', id: 'abkey', autocomplete: 'off', placeholder: S.settings.abuseKey ? 'A key is saved' : 'Paste your Auth-Key' });
   const keySend = v => call('feeds:key', v).then(r => { keyIn.value = ''; if (r) toast(r.msg); loadThreat(); });
-  body.append(h('div', { class: 'field' }, h('label', { for: 'abkey', text: 'abuse.ch Auth-Key (optional)' }), keyIn), h('div', { class: 'row' }, h('button', { class: 'btn sm', text: 'Save key', onclick: () => { if (keyIn.value.trim()) keySend(keyIn.value); } }), S.settings.abuseKey ? h('button', { class: 'btn sm', text: 'Remove key', onclick: () => keySend('') }) : null), h('div', { class: 'hint', text: 'Adds URLhaus straight from abuse.ch. Stored encrypted on this computer and sent only to abuse.ch.' }));
+  body.append(h('div', { class: 'field' }, h('label', { for: 'abkey', text: 'abuse.ch Auth-Key (optional)' }), keyIn), h('div', { class: 'row' }, h('button', { class: 'btn sm', text: 'Save key', onclick: () => { if (keyIn.value.trim()) keySend(keyIn.value); } }), S.settings.abuseKey ? h('button', { class: 'btn sm', text: 'Remove key', onclick: () => keySend('') }) : null), h('div', { class: 'hint', text: 'Adds URLhaus straight from abuse.ch: everything active now and everything from the last 30 days (about 180 MB a day). The key is stored encrypted on this computer and sent only to abuse.ch.' }));
+  body.append(h('div', { class: 'hint', text: 'To get a key (free): 1. Open auth.abuse.ch and sign in. 2. Create an Auth-Key and copy it. 3. Paste it above and click Save key. The lists then download by themselves (large, so allow several minutes) and update daily. To update the lists now, click Update lists now below.' }), h('div', { class: 'row' }, h('button', { class: 'btn sm', text: 'Open auth.abuse.ch', onclick: () => call('tab:new', { url: 'https://auth.abuse.ch/' }) })));
+  if (thrData.feeds.note) body.append(h('div', { class: 'hint', text: thrData.feeds.note }));
   const fs_ = thrData.feeds; body.append(h('div', { class: 'hint', text: fs_.updated ? 'Lists updated ' + new Date(fs_.updated).toLocaleString() + ': ' + fs_.lists.map(l => l.id + ' (' + l.count + ')').join(', ') : 'Lists not downloaded yet.' }), h('div', { class: 'row' }, h('button', { class: 'btn', text: thrBusy ? 'Updating…' : 'Update lists now', onclick: () => { thrBusy = true; drawPanel(); call('threat:feeds:update').then(r => { thrBusy = false; if (r && r.error) toast('Could not update: ' + r.error); loadThreat(); }); } })));
 }
 let thrBusy = false, thrHl = false;
@@ -977,6 +990,7 @@ function drawPanel() {
         upd.verify && upd.verify.sha ? h('div', { class: 'hint', style: 'user-select:text;word-break:break-all', text: 'SHA-256: ' + upd.verify.sha }) : null,
         upd.file ? h('div', { class: 'row' }, h('button', { class: 'ibtn', type: 'button', title: 'Show in folder', 'aria-label': 'Show the downloaded file in its folder', text: '\u{1F4C1}', onclick: () => call('update:reveal') }), h('b', { text: upd.file }), h('button', { class: 'btn pri', type: 'button', text: 'Run installer', onclick: () => call('update:run').then(r => { upd.msg = r.msg; drawPanel(); }) })) : null),
       h('div', { class: 'sec' }, h('h3', { text: 'Cookies' }), seg([['all', 'Allow all'], ['third-party', 'Block third-party'], ['none', 'Block all']], s.cookieMode, v => call('settings:set', { cookieMode: v })), h('div', { class: 'hint', text: 'Third-party cookies are the ones ad and tracking sites set from inside other pages. Per-site exceptions are under the shield button.' })),
+      auditSection(s),
       h('div', { class: 'sec' }, h('h3', { text: 'Security' }),
         sw('HTTPS only', 'Upgrade plain http to https. If the secure version fails you are asked before using http. Local addresses are exempt.', s.httpsOnly, v => call('settings:set', { httpsOnly: v })),
         sw('Block known trackers', 'Stops requests to common ad and tracking hosts.', s.blockTrackers, v => call('settings:set', { blockTrackers: v })),

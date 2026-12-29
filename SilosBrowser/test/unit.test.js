@@ -732,11 +732,27 @@ test('server addresses in criminal networks are matched, and nothing else is', a
   assert.strictEqual(f.checkIp('203.0.114.9'), ''); assert.strictEqual(f.checkIp('example.com'), '');
 });
 
-test('a list fetched with your own key blocks exact addresses only, and a refused key is reported', async () => {
+test('lists fetched with your own key block exact addresses, survive updates and restarts, and are kept when a download fails', async () => {
   const fs = require('fs'), os = require('os'), path = require('path'), { Feeds } = require('../src/feeds');
-  const f = new Feeds(fs.mkdtempSync(path.join(os.tmpdir(), 'silo-feeds-'))), extra = [{ id: 'mine', url: 'x://mine', kind: 'csv' }];
-  await f.update(async u => (u === 'x://mine' ? '# id,dateadded,url\n"1","2026-01-01","https://shared.example/bad.exe","online"\n' : ''), extra);
-  assert.ok(f.check('https://shared.example/bad.exe').hit); assert.ok(!f.check('https://shared.example/').hit);
-  const r = await f.update(async u => { if (u === 'x://mine') throw new Error('HTTP 401'); return ''; }, extra);
-  assert.strictEqual(r.failed.mine, 'HTTP 401');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'silo-feeds-')), f = new Feeds(dir), s = { id: 'mine', url: 'x://mine' };
+  assert.strictEqual(await f.add(async () => '# id,dateadded,url\n"1","2026-01-01","https://shared.example/bad.exe","online"\r\n', s), 1);
+  await f.update(async () => '0.0.0.0 evil.example\n');
+  await assert.rejects(f.add(async () => { throw new Error('HTTP 401'); }, s));
+  for (const x of [f, new Feeds(dir)]) { await x.loadMine(); assert.ok(x.check('https://shared.example/bad.exe').hit); assert.ok(!x.check('https://shared.example/').hit); }
+  await f.drop(); assert.ok(!f.check('https://shared.example/bad.exe').hit);
 });
+
+test('the activity log records entries, hides secrets, and shows any tampering', () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), { Audit } = require('../src/audit');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'silo-audit-')), key = Buffer.alloc(32, 7), who = { user: 'you', computer: 'Temp-PC' };
+  const a = new Audit(dir, key, who);
+  a.add('Opened', 'https://user:pw@site.example/path?token=secret', 'ok'); a.add('Key', 'abcdefghij0123456789abcdefghij0123456789', 'ok'); a.add('Third', '', 'done');
+  const text = () => fs.readFileSync(path.join(dir, 'silo-audit.log'), 'utf8'), put = t => fs.writeFileSync(path.join(dir, 'silo-audit.log'), t), good = text();
+  assert.ok(!/secret|path\?|user:pw|abcdefghij0123456789abc/.test(good)); assert.ok(a.verify().ok);
+  put(good.replace('Third', 'Nothing')); assert.match(a.verify().problem, /changed/);
+  put(good.split('\n').filter((l, i) => i !== 1).join('\n')); assert.match(a.verify().problem, /missing/);
+  put(good.split('\n').slice(0, 2).join('\n') + '\n'); assert.match(a.verify().problem, /cut off/);
+  const b = new Audit(dir, key, who); b.add('After', '', 'ok'); assert.ok(!b.verify().ok, 'a shortened log stays detectable after a restart');
+  put(good); assert.ok(new Audit(path.join(dir), key, who).recent(2).length === 2);
+});
+

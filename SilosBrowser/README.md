@@ -116,6 +116,18 @@ The standard build cannot play protected (Widevine) video such as Netflix. A sec
 ## Theme colors
 The Theme button (and View > Theme) switches between light, dark and match-my-PC, and offers 11 accent colors. The colors and their names are original. They are inspired by the translucent, candy-colored look of late-1990s consumer electronics, and are not copies of any company's palette, product names, logos or patterned designs. Silos by nesiam.com is not affiliated with or endorsed by any manufacturer.
 
+## Your own abuse.ch key (optional)
+
+1. Open https://auth.abuse.ch/ and sign in.
+2. Create an Auth-Key and copy it. Keep it private.
+3. In Silos, open **Link, QR & page safety**, unfold **Settings and threat lists**, paste the key and click **Save key**.
+
+The lists then download by themselves (they are large) and update daily; **Update lists now** fetches them again. abuse.ch gives free access under its fair use policy; commercial use may need a paid plan.
+
+## Activity log
+
+Settings > Activity log records who did what and when, with the result: your actions, your answers to Silos's questions and what it stopped. It stays on this computer, keeps site names rather than full addresses, and never holds passwords or keys. **Check the log** shows whether an entry was changed or removed, and **Export a copy** saves it elsewhere. It is evidence of tampering, not protection against it: whoever controls the Windows account can delete or rebuild it, so export copies if you need them as proof.
+
 ## Patches for parts inside Silos
 
 At start (and with **Check for updates**) Silos also looks for a newer browser engine and, if it installed yt-dlp, a newer yt-dlp. yt-dlp can be updated with one button in Settings > Updates. A newer engine is only reported: it cannot be swapped into a sealed app, so it arrives with a Silos update.
