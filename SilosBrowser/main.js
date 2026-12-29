@@ -1489,7 +1489,8 @@ async function scanVisible(tab, popupWc) {
 }
 function showFallbackMenu(tab) {
   const wc = tab.wc, open = () => { startupLog('safety panel from the right-click menu'); toUi('open-panel', 'threat'); };
-  fallbackMenu = Menu.buildFromTemplate([{ label: 'Scan this page for QR codes', click: () => { startupLog('scan from the right-click menu'); scanVisible(tab); } }, { label: 'Check this page\u2019s safety', click: open }, { type: 'separator' }, { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }]);
+  const out = win.isFullScreen() ? [{ label: 'Exit full screen', click: exitFullScreen }, { type: 'separator' }] : [{ label: 'Full screen', click: toggleFullscreen }, { type: 'separator' }];
+  fallbackMenu = Menu.buildFromTemplate([...out, { label: 'Scan this page for QR codes', click: () => { startupLog('scan from the right-click menu'); scanVisible(tab); } }, { label: 'Check this page\u2019s safety', click: open }, { type: 'separator' }, { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }]);
   startupLog('right-click menu shown (the page blocked its own)');
   fallbackMenu.popup({ window: win, callback: () => { try { if (!wc.isDestroyed()) wc.focus(); } catch (e) { /* gone */ } } });   // hand the keyboard and mouse back to the page afterwards
 }
@@ -1622,6 +1623,7 @@ function wireTab(tab) {
   wc.on('context-menu', (e, p) => {
     tab.ctxSeen = Date.now(); if ((global.__ctxLog = (global.__ctxLog || 0) + 1) <= 12) startupLog('context-menu event: ' + (p.mediaType || 'none') + (p.frameURL ? ' frame ' + String(p.frameURL).slice(0, 80) : '') + (tab.isPdf ? ' [pdf tab]' : ''));
     const items = [];
+    if (htmlFs || (win && win.isFullScreen())) items.push({ label: 'Exit full screen', click: exitFullScreen }, { type: 'separator' });
     if (p.linkURL) {
       items.push({ label: 'Open link in new tab', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied, background: true }) },
         { label: 'Open link in new tab and switch to it', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied }) });
@@ -1648,7 +1650,7 @@ function wireTab(tab) {
     if (p.isEditable) items.push({ role: 'paste' });
     const zl = wc.getZoomLevel(), zp = Math.round(Math.pow(1.2, zl) * 100);
     items.push({ label: 'Scan this page for QR codes', click: () => scanVisible(tab) }, { label: 'Check this page\u2019s safety', click: () => toUi('open-panel', 'threat') }, { label: 'Live connections and site test\u2026', click: () => toUi('open-panel', 'live') }, { label: tab.linkFlagged ? 'Links on this page (' + tab.linkFlagged + ' flagged)\u2026' : 'Links on this page\u2026', click: () => openLinkPopup(tab, { mode: 'page' }) }, { type: 'separator' });
-    items.push({ label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }, { type: 'separator' },
+    items.push({ label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'Reload', click: () => wc.reload() }, ...(htmlFs || (win && win.isFullScreen()) ? [] : [{ label: 'Full screen', click: toggleFullscreen }]), { type: 'separator' },
       { label: 'Zoom in', click: () => wc.setZoomLevel(Math.min(5, wc.getZoomLevel() + .5)) }, { label: 'Zoom out', click: () => wc.setZoomLevel(Math.max(-5, wc.getZoomLevel() - .5)) }, { label: 'Reset zoom (' + zp + '%)', enabled: zl !== 0, click: () => wc.setZoomLevel(0) },
       { type: 'separator' }, { label: 'Print\u2026', click: () => printPage(tab) }, { label: 'Save page as PDF\u2026', click: () => savePagePdf(tab) }, { label: 'Screenshot', submenu: screenshotMenuTemplate(() => tab) }, { label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
     Menu.buildFromTemplate(items).popup({ window: win });
@@ -2246,9 +2248,17 @@ function closeTab(id) {
 let htmlFs = false, winWasFs = false;
 function toggleFullscreen() { if (win && !htmlFs) win.setFullScreen(!win.isFullScreen()); }
 /* Full screen: only the current tab shows (no top bar). A small x in the top-right corner, visible on hover, leaves full screen. */
-let fsxView = null;
+let fsxView = null, fsxWatch = null, fsxAt = '';
+const fsxPeek = () => { if (fsxView && !fsxView.webContents.isDestroyed()) fsxView.webContents.executeJavaScript('window.peek && window.peek()').catch(() => {}); };
+/* The x comes up whenever the mouse moves. The cursor position is watched directly: a video player inside a frame does not report its mouse events. */
+function fsxFollow(on) {
+  if (!on) { clearInterval(fsxWatch); fsxWatch = null; return; }
+  if (fsxWatch) return; const at = () => { const p = require('electron').screen.getCursorScreenPoint(); return p.x + ',' + p.y; };
+  fsxAt = at(); fsxWatch = setInterval(() => { if (!win || win.isDestroyed()) return fsxFollow(false); const now = at(); if (now !== fsxAt) { fsxAt = now; if (win.isFocused()) fsxPeek(); } }, 200);
+}
 function fsxSet(on, w) {
   try {
+    fsxFollow(on);
     if (!on) { if (fsxView && win.contentView.children.includes(fsxView)) win.contentView.removeChildView(fsxView); return; }
     if (!fsxView) {
       fsxView = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'ui', 'fsx-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
@@ -2256,15 +2266,20 @@ function fsxSet(on, w) {
       fsxView.webContents.on('will-navigate', e => e.preventDefault()); fsxView.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       fsxView.webContents.loadFile(path.join(__dirname, 'ui', 'fsx.html'));
     }
-    const ch = win.contentView.children; if (ch[ch.length - 1] !== fsxView) win.contentView.addChildView(fsxView);   // keep it above the page
+    const ch = win.contentView.children, fresh = !ch.includes(fsxView); if (ch[ch.length - 1] !== fsxView) win.contentView.addChildView(fsxView);   // keep it above the page
+    if (fresh) fsxPeek();   // show it for a few seconds as full screen starts
     fsxView.setBounds({ x: Math.max(0, Math.round((w - 44) / 2)), y: 0, width: 44, height: 44 });   // the exit x sits at the top middle of the screen
   } catch (e) { /* the x is a convenience; Esc and F11 still leave full screen */ }
 }
 ipcMain.on('fsx:exit', e => {
   if (!fsxView || fsxView.webContents.isDestroyed() || e.sender !== fsxView.webContents || !win) return;
+  exitFullScreen();
+});
+function exitFullScreen() {
+  if (!win) return;
   if (htmlFs) { const t = tabs.get(activeId); if (t && !t.wc.isDestroyed()) t.wc.executeJavaScript('document.exitFullscreen && document.exitFullscreen()').catch(() => {}); }
   else win.setFullScreen(false);
-});
+}
 function layout() {
   if (!win) return; const [w, h] = win.getContentSize(); const pw = panelOpen ? PANEL_W : 0;
   const full = htmlFs || win.isFullScreen(); fsxSet(full, w);
