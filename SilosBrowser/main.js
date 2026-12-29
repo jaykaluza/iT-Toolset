@@ -844,11 +844,13 @@ async function saveImageAs(tab, url) {
     const filters = [{ name: 'Original (' + orig.toUpperCase() + ')', extensions: [orig] }];
     for (const [n, e] of [['JPEG', 'jpg'], ['PNG', 'png'], ['WebP', 'webp'], ['GIF', 'gif']]) if (e !== orig) filters.push({ name: n + (e === 'gif' ? ' (256 colours, still picture)' : ''), extensions: [e] });
     filters.push({ name: 'All files', extensions: ['*'] });
-    const r = await dialog.showSaveDialog(win, { title: 'Save image as', defaultPath: path.join(app.getPath('downloads'), base + '.' + orig), filters });
+    let dir = store.data.lastImageDir; try { if (!fs.statSync(dir).isDirectory()) dir = ''; } catch (e) { dir = ''; }   // start where the last picture was saved, if that folder is still there
+    const r = await dialog.showSaveDialog(win, { title: 'Save image as', defaultPath: path.join(dir || app.getPath('downloads'), base + '.' + orig), filters });
     if (r.canceled || !r.filePath) return;
     let ext = path.extname(r.filePath).slice(1).toLowerCase(); if (ext === 'jpeg') ext = 'jpg';
     const data = ['jpg', 'png', 'webp', 'gif'].includes(ext) && ext !== orig ? await convertImage(buf, ext) : buf;
     fs.writeFileSync(r.filePath, data);
+    store.data.lastImageDir = path.dirname(r.filePath); store.save();
     listSaved(r.filePath);
   } catch (er) { toUi('toast', 'Could not save that image: ' + er.message); }
 }
@@ -1479,7 +1481,8 @@ function createTab(opts) {
   wc.on('audio-state-changed', () => pushState());
   win.contentView.addChildView(view);
   if (opts.background && activeId && tabs.has(activeId)) { view.setVisible(false); pushState(); } else activate(id);   // opened behind the tab you are on
-  openUrl(tab, opts.url || 'silo://newtab');
+  if (opts.defer) { tab.pending = tab.url = String(opts.url); tab.topHost = policy.hostOf(tab.url); tab.title = String(opts.title || tab.topHost).slice(0, 200); waiting.push(tab); pushState(); }
+  else openUrl(tab, opts.url || 'silo://newtab');
   return tab;
 }
 
@@ -1665,7 +1668,7 @@ function runAction(tab, raw) {
 }
 
 function openUrl(tab, input) {
-  const wc = tab.wc;
+  const wc = tab.wc; tab.pending = '';
   if (input === 'silo://newtab') { tab.special = 'newtab'; tab.url = ''; tab.topHost = ''; tab.title = 'New tab'; wc.loadURL(newTabPage()); pushState(); return; }
   if (/^silo-pdf:\/\/doc\/[0-9a-f]{24}\//.test(String(input)) && pdfDocs.has(String(input).split('/')[3])) { tab.special = ''; tab.upgradedFrom = ''; tab.url = String(input); wc.loadURL(String(input)).catch(() => {}); pushState(); return; }   // a PDF chosen with Open PDF file
   const url = policy.normalizeInput(input, S().searchEngine);
@@ -2202,6 +2205,21 @@ function activate(id) {
   activeId = id;
   tabs.forEach(x => x.view.setVisible(x.id === id));
   layout(); t.wc.focus && 0; pushState();
+  loadPending(t);   // a tab still waiting its turn loads the moment you open it
+}
+/* Opening a saved group: the tab in front loads first, the others two at a time, so they do not all compete for the connection at once. */
+const waiting = []; let loadingNow = 0;
+function loadPending(t) { if (!t || !t.pending || t.wc.isDestroyed()) return false; const u = t.pending; t.pending = ''; thaw(t); openUrl(t, u); return true; }
+function pumpWaiting() {
+  while (loadingNow < 2 && waiting.length) {
+    const t = waiting.shift(); if (!t.pending || !tabs.has(t.id)) continue;
+    loadingNow++; afterLoad(t, 8000, () => { loadingNow--; pumpWaiting(); }); loadPending(t);
+  }
+}
+/* once, when the tab has finished loading, or after the time limit (a page that never finishes must not hold up the rest) */
+function afterLoad(t, ms, fn) {
+  let done = false; const wc = t.wc, go = () => { if (done) return; done = true; clearTimeout(timer); if (!wc.isDestroyed()) wc.removeListener('did-stop-loading', go); fn(); };
+  const timer = setTimeout(go, ms); wc.once('did-stop-loading', go); wc.once('destroyed', go);
 }
 function closeTab(id) {
   const t = tabs.get(id); if (!t) return;
@@ -3230,8 +3248,9 @@ handle('groups:delete', id => { const l = groupList(); const i = l.findIndex(x =
 handle('groups:rename', p => { const g = p && groupList().find(x => x.id === String(p.id)); if (!g) return false; g.name = groupName(p.name); store.save(); pushState(); return true; });
 handle('groups:open', id => {
   const g = groupList().find(x => x.id === String(id)); if (!g) return { ok: false }; let n = 0, first = 0;
-  for (const x of g.tabs) { if (!/^https?:/i.test(x.url)) continue; const c = x.container === 'iso' || store.data.containers.some(k => k.name === x.container) ? x.container : 'iso'; createTab({ url: x.url, container: c, background: n > 0 }); if (!n) first = activeId; n++; }
-  if (n) toUi('toast', 'Opened ' + n + ' tab' + (n === 1 ? '' : 's') + ' from "' + g.name + '".'); return { ok: n > 0, n };
+  for (const x of g.tabs) { if (!/^https?:/i.test(x.url)) continue; const c = x.container === 'iso' || store.data.containers.some(k => k.name === x.container) ? x.container : 'iso'; createTab({ url: x.url, container: c, background: n > 0, defer: n > 0, title: x.title }); if (!n) first = activeId; n++; }
+  if (n) toUi('toast', 'Opened ' + n + ' tab' + (n === 1 ? '' : 's') + ' from "' + g.name + '".'); const front = tabs.get(first); if (front) afterLoad(front, 6000, pumpWaiting);
+  return { ok: n > 0, n };
 });
 /* Mute (or unmute) every open tab at once. Tabs opened afterwards start with sound, as always. */
 function setAllMuted(on) { for (const t of tabs.values()) { try { if (!t.wc.isDestroyed()) t.wc.setAudioMuted(!!on); } catch (e) { /* tab is closing */ } } pushState(); }
