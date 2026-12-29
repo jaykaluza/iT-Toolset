@@ -1620,7 +1620,7 @@ function wireTab(tab) {
     if (p.mediaType === 'video' || p.mediaType === 'audio') {
       /* Same as the download-arrow pane: the page is handed to the video tool, which fetches the best picture and sound and joins them. A plain link to the file is only the fallback. */
       const pageOk = /^https?:/i.test(tab.url || ''), isV = p.mediaType === 'video', hasSound = !p.mediaFlags || p.mediaFlags.hasAudio !== false;
-      const fall = () => { if (/^https?:/i.test(p.srcURL || '')) tab.ses.downloadURL(p.srcURL); else toUi('toast', 'This ' + p.mediaType + ' has no address Silos can download.'); };
+      const fall = () => { if (/^https?:/i.test(p.srcURL || '')) startMedia(tab.id, { mode: 'direct', url: p.srcURL, audioOnly: !isV }); else toUi('toast', 'This ' + p.mediaType + ' has no address Silos can download.'); };
       if (isV) items.push({ label: 'Download video with sound', click: () => { if (pageOk) startMedia(tab.id, { mode: 'page', url: tab.url, audioOnly: false }); else fall(); } });
       if (hasSound && pageOk) items.push({ label: isV ? 'Download sound only (mp3)' : 'Download this audio (mp3)', click: () => startMedia(tab.id, { mode: 'page', url: tab.url, audioOnly: true }) });
       if (!isV && !pageOk) items.push({ label: 'Download this audio', click: fall });
@@ -2282,6 +2282,33 @@ function layout() {
 }
 
 /* ---------- downloads ---------- */
+/* Saving video or sound: ask where first, starting in the folder used last. The file is built in a private temporary folder and moved
+   to the chosen place only when it is finished, so nothing half written lands there and no tidy-up can remove the finished file. */
+const MEDIA_EXT = /\.(mp4|m4v|mov|mkv|webm|avi|ts|ogv|mp3|m4a|aac|ogg|opus|wav|flac)$/i;
+const wantSave = new Map();   // address -> where the next plain download of it goes
+async function askMediaPath(base, ext, audio) {
+  let dir = store.data.lastMediaDir; try { if (!fs.statSync(dir).isDirectory()) dir = ''; } catch (e) { dir = ''; }
+  let file = media.uniquePath(dir || app.getPath('downloads'), base, ext, fs.existsSync);
+  if (!TEST || process.env.SILO_MEDIA_ASK) {
+    const r = await dialog.showSaveDialog(win, { title: audio ? 'Save sound as' : 'Save video as', defaultPath: file, filters: [{ name: ext.slice(1).toUpperCase(), extensions: [ext.slice(1)] }, { name: 'All files', extensions: ['*'] }] });
+    if (r.canceled || !r.filePath) return null;
+    file = r.filePath;
+  }
+  store.data.lastMediaDir = path.dirname(file); store.save();
+  return { file, dir: path.dirname(file), base: path.basename(file).replace(MEDIA_EXT, ''), stage: fs.mkdtempSync(path.join(app.getPath('temp'), 'silo-dl-')) };
+}
+/* Moves a finished file from the temporary folder to the chosen place. A file type that differs from the chosen one keeps its own ending, and never overwrites anything. */
+async function placeMedia(rec) {
+  const w = rec.where; if (!w || !rec.path || path.resolve(path.dirname(rec.path)).toLowerCase() !== path.resolve(w.stage).toLowerCase() || !fs.existsSync(rec.path)) return;
+  const ext = path.extname(rec.path); let to = path.join(w.dir, w.base + ext);
+  if (to.toLowerCase() !== w.file.toLowerCase() && fs.existsSync(to)) to = media.uniquePath(w.dir, w.base, ext, fs.existsSync);
+  try {
+    try { await fs.promises.rename(rec.path, to); } catch (e) { await fs.promises.copyFile(rec.path, to); removeAll(rec.path); }   // another drive: copy
+  } catch (e) { w.keep = true; throw new Error('Could not save to the chosen folder (' + e.code + '). The finished file is in ' + rec.path); }
+  rec.path = to; removeAll(w.stage); rec.where = null;
+}
+const mediaDir = rec => rec.where ? rec.where.stage : app.getPath('downloads');
+const mediaBase = (rec, tab) => rec.where ? rec.where.base : media.safeName(tab.title && tab.title !== 'New tab' ? tab.title : policy.hostOf(tab.url)).slice(0, 60);
 /* A file that can run code is held (paused) while the question is on screen. The question never blocks the browser, and only one is shown at a time:
    a page that fires several of these downloads gets the extra ones refused instead of a pile of dialogs. */
 let dangerAsk = false, dangerLast = 0;
@@ -2291,17 +2318,18 @@ function onDownload(ses, e, item, wc) {
   const danger = policy.dangerousFile(name);
   if (danger && (dangerAsk || Date.now() - dangerLast < 3000 || !win || win.isDestroyed())) { e.preventDefault(); return; }
   if (danger) { dangerAsk = true; dangerLast = Date.now(); }
-  const dir = app.getPath('downloads');
-  const ext = path.extname(name); const out = media.uniquePath(dir, path.basename(name, ext), ext, fs.existsSync);
+  const first = (item.getURLChain && item.getURLChain()[0]) || item.getURL(), where = wantSave.get(first) || null; if (where) wantSave.delete(first);
+  const dir = where ? where.stage : app.getPath('downloads');
+  const ext = path.extname(name); const out = media.uniquePath(dir, where ? where.base : path.basename(name, ext), where && !ext ? path.extname(where.file) : ext, fs.existsSync);
   item.setSavePath(out);
-  const rec = { id: ++dlSeq, name: path.basename(out), kind: 'file', state: 'progressing', received: 0, total: item.getTotalBytes(), path: out, error: '' };
+  const rec = { id: ++dlSeq, name: path.basename(where ? where.file : out), kind: 'file', state: 'progressing', received: 0, total: item.getTotalBytes(), path: out, error: '', where };
   downloads.unshift(rec);
   item.on('updated', (ev, st) => { rec.received = item.getReceivedBytes(); rec.total = item.getTotalBytes(); if (st === 'interrupted' && !rec.cancelled && !rec.retried && /^https?:/i.test(item.getURL())) { rec.retried = true; rec.swap = true; rec.name = path.basename(out) + ' · trying again'; pushState(); try { item.cancel(); } catch (e) { /* done fires either way */ } return; }
     rec.state = st === 'interrupted' ? 'interrupted' : item.isPaused() ? 'paused' : 'progressing'; pushState(); });
   rec.kill = () => item.cancel();
   rec.cleanup = () => removeAll(out);
   if (danger) {
-    const drop = () => { rec.cancelled = true; const i = downloads.indexOf(rec); if (i >= 0) downloads.splice(i, 1); try { item.cancel(); } catch (x) { /* already stopped */ } removeAll(out); pushState(); };
+    const drop = () => { rec.cancelled = true; const i = downloads.indexOf(rec); if (i >= 0) downloads.splice(i, 1); try { item.cancel(); } catch (x) { /* already stopped */ } removeAll(out); if (where) removeAll(where.stage); pushState(); };
     try { item.pause(); } catch (x) { drop(); dangerAsk = false; return; }
     dialog.showMessageBox(win, { type: 'warning', buttons: ['Cancel', 'Download anyway'], defaultId: 0, cancelId: 0, title: 'File can run code', message: name + ' can run code on your computer.', detail: 'Only keep it if you trust the site and expected this file. Scan it with Silos by nesiam.com’s analyzer first if unsure.' })
       .then(r => { dangerAsk = false; if (r.response === 0) drop(); else { try { item.resume(); } catch (x) { drop(); } } })
@@ -2312,13 +2340,14 @@ function onDownload(ses, e, item, wc) {
   const again = () => {
     const ac = new AbortController(); rec.kill = () => ac.abort(); rec.state = 'progressing'; rec.error = ''; rec.received = 0; rec.total = 100; rec.name = path.basename(out) + ' · trying again'; pushState();
     fetchToFile(ses, media.safeHttpUrl(srcUrl), out, f => { rec.received = Math.round(f * 100); pushState(); }, ac.signal, refUrl, '')
-      .then(() => { if (rec.cancelled) { removeAll(out); return; } rec.state = 'completed'; rec.received = rec.total = 100; rec.name = path.basename(out); rec.kill = null; pushState(); toUi('dl-done'); })
+      .then(async () => { if (rec.cancelled) { removeAll(out); return; } await placeMedia(rec); rec.state = 'completed'; rec.received = rec.total = 100; rec.name = path.basename(rec.path); rec.kill = null; pushState(); toUi('dl-done'); })
       .catch(err => { removeAll(out); if (rec.cancelled) return; rec.state = 'failed'; rec.error = String((err && err.message) || err).slice(0, 160); rec.name = path.basename(out); rec.kill = null; pushState(); });
   };
-  item.once('done', (ev, st) => {
+  item.once('done', async (ev, st) => {
     rec.received = item.getReceivedBytes();
     if (rec.swap && !rec.cancelled) { rec.swap = false; removeAll(out); again(); return; }
     if (st === 'interrupted' && !rec.cancelled && !rec.retried && /^https?:/i.test(srcUrl)) { rec.retried = true; removeAll(out); again(); return; }
+    if (st === 'completed' && !rec.cancelled && rec.where) { try { await placeMedia(rec); rec.name = path.basename(rec.path); } catch (e) { rec.state = 'failed'; rec.error = e.message; rec.kill = null; note('Download', rec.name, 'failed'); pushState(); return; } }
     if (!rec.cancelled) rec.state = st; note('Download', rec.name, rec.cancelled ? 'cancelled' : st); if (st !== 'completed') removeAll(out); rec.kill = null; pushState(); if (st === 'completed' && !rec.cancelled) toUi('dl-done');
   });
   pushState();
@@ -2343,7 +2372,7 @@ function runTool(rec, cmd, args, onLine) {
   const feed = buf => String(buf).split(/\r?\n|\r/).forEach(l => l && !rec.cancelled && onLine && onLine(l));
   child.stdout.on('data', feed); child.stderr.on('data', feed);
   child.on('error', err => { if (rec.cancelled) return; rec.state = 'failed'; rec.error = err.code === 'ENOENT' ? cmd + ' was not found. Install it and set its path in Settings, Downloads.' : err.message; pushState(); });
-  child.on('close', code => {
+  child.on('close', async code => {
     if (rec.cancelled) { try { rec.cleanup && rec.cleanup(); } catch (e) { /* ignore */ } rec.kill = null; pushState(); return; }
     if (code !== 0 && rec.failover) {   // the first way failed: try the other ways before giving up
       const fo = rec.failover; rec.failover = null; rec.kill = null; rec.name = 'Trying another way…'; pushState();
@@ -2351,6 +2380,7 @@ function runTool(rec, cmd, args, onLine) {
       return;
     }
     try { if (rec.finish) rec.finish(code); } catch (e) { /* keep going */ }
+    if (code === 0 && rec.state !== 'failed') { try { await placeMedia(rec); if (rec.path) rec.name = path.basename(rec.path); } catch (e) { rec.state = 'failed'; rec.error = e.message; } if (rec.cancelled) return; }
     if (rec.state !== 'failed') { rec.state = code === 0 ? 'completed' : 'failed'; if (code !== 0 && !rec.error) rec.error = 'The tool stopped with code ' + code + '. DRM-protected or login-only media cannot be saved.'; rec.received = rec.total = 100; }
     if (rec.cleanup && rec.state === 'completed') { try { rec.cleanup(); } catch (e) { /* ignore */ } }
     rec.kill = null; pushState();
@@ -2389,8 +2419,7 @@ async function runTogether(rec, tab, req, ffPath, spoofIp, chain) {
     const probe = f => { const r = spawnSync(ffPath, ['-hide_banner', '-i', f], { timeout: 15000, windowsHide: true, shell: false, encoding: 'utf8' }); return media.parseProbe(String(r.stderr || '')); };
     const pv = probe(vf), pa = probe(af);
     if (!pv.hasVideo) throw new Error('The video file has no picture in it.');
-    const base = media.safeName(tab.title && tab.title !== 'New tab' ? tab.title : policy.hostOf(tab.url)).slice(0, 60);
-    const out = media.uniquePath(app.getPath('downloads'), base, media.mixExt(vf), fs.existsSync); let note = '';
+    const out = media.uniquePath(mediaDir(rec), mediaBase(rec, tab), media.mixExt(vf), fs.existsSync); let note = '';
     if (pv.hasAudio) { fs.copyFileSync(vf, out); note = ' (the video already had sound)'; }
     else {
       if (!pa.hasAudio) throw new Error('The audio file has no sound in it.');
@@ -2399,7 +2428,7 @@ async function runTogether(rec, tab, req, ffPath, spoofIp, chain) {
       await runWait(ffPath, media.buildMixArgs(vf, af, out, { mode: 'replace' }), l => { const t = media.parseClock(l); if (t !== null && total) { rec.received = 92 + Math.min(7, Math.round(t / total * 7)); pushState(); } });
     }
     if (rec.cancelled) { removeAll(out); return; }
-    rec.path = out; rec.name = path.basename(out) + note; rec.received = rec.total = 100; rec.state = 'completed';
+    rec.path = out; await placeMedia(rec); rec.name = path.basename(rec.path) + note; rec.received = rec.total = 100; rec.state = 'completed';
   } catch (err) { if (chain && !rec.cancelled) { removeAll(tmp); throw err; } if (!rec.cancelled) { rec.state = 'failed'; rec.error = String(err.message || err); } }
   finally { removeAll(tmp); if (rec.cancelled && rec.path) removeAll(rec.path); rec.kill = null; pushState(); }
 }
@@ -2431,7 +2460,7 @@ async function builtinStream(rec, tab, url, ctx, ac, ref) {
     const v = await hls.saveMedia(get, r.pl, vf, { signal: ac.signal, onProgress: p => { rec.received = 10 + Math.round(p * span); pushState(); } });
     let hasA = false;
     if (r.audioUrl && ctx.ffOk) { const ar = await hls.resolve(get, r.audioUrl, { signal: ac.signal }); await hls.saveMedia(get, ar.pl, af, { signal: ac.signal, onProgress: p => { rec.received = 50 + Math.round(p * 40); pushState(); } }); hasA = true; }
-    const base = media.safeName(tab.title && tab.title !== 'New tab' ? tab.title : policy.hostOf(tab.url)).slice(0, 60), dir = app.getPath('downloads');
+    const base = mediaBase(rec, tab), dir = mediaDir(rec);
     if (ctx.ffOk) {
       const out = media.uniquePath(dir, base, ctx.audioOnly ? '.m4a' : '.mp4', fs.existsSync);
       const inFile = path.join(tmp, 'v.' + v.container), aFile = path.join(tmp, 'a.' + (hasA ? 'ts' : 'bin')); fs.renameSync(vf, inFile); if (hasA) fs.renameSync(af, aFile);
@@ -2449,7 +2478,7 @@ async function builtinStream(rec, tab, url, ctx, ac, ref) {
 async function mediaFailover(rec, tabId, ctx, firstError) {
   const tried = []; const why = (what, err) => tried.push(what + ': ' + String((err && err.message) || err).replace(/^(ffmpeg|yt-dlp) stopped: /, '').replace(/\s+/g, ' ').slice(0, 80));
   const gone = () => rec.cancelled; const ac = new AbortController(); rec.kill = () => { ac.abort(); if (rec.ffchild) killTree(rec.ffchild); };
-  const ok = (p, note) => { rec.path = p; rec.name = path.basename(p) + (note || ''); rec.received = rec.total = 100; rec.state = 'completed'; rec.error = ''; pushState(); };
+  const ok = async (p, note) => { rec.path = p; await placeMedia(rec); rec.name = path.basename(rec.path) + (note || ''); rec.received = rec.total = 100; rec.state = 'completed'; rec.error = ''; pushState(); };
   const exists = p => { try { return fs.statSync(p).size > 20000; } catch (e) { return false; } };
   why('first try', firstError || 'failed');
   if (ctx.ytManaged && !ctx.seed && !ctx.onProxy && Date.now() - (store.data.ytUpdated || 0) > 864e5) {
@@ -2462,7 +2491,7 @@ async function mediaFailover(rec, tabId, ctx, firstError) {
   let found = ctx.seed ? ctx.seed.slice() : [...tab.media.values()]; if (!ctx.seed) { const have = new Set(found.map(m => m.url)); for (const m of await scanPageMedia(tab)) if (!have.has(m.url)) found.push(m); }
   if (gone()) return;
   const ref = /^https?:/i.test(tab.url) ? tab.url : '', origin = ref ? new URL(ref).origin : '';
-  const base = media.safeName(tab.title && tab.title !== 'New tab' ? tab.title : policy.hostOf(tab.url)).slice(0, 60), dir = app.getPath('downloads'), ua = ctx.ua;
+  const base = mediaBase(rec, tab), dir = mediaDir(rec), ua = ctx.ua;
   const bump = p => { rec.received = 10 + Math.round(p * 85); pushState(); };
   const streams = found.filter(m => m.kind === 'hls' || m.kind === 'dash').sort((x, y) => (x.scanned ? 1 : 0) - (y.scanned ? 1 : 0)).slice(0, 3);
   for (const m of streams) {
@@ -2500,10 +2529,18 @@ async function mediaFailover(rec, tabId, ctx, firstError) {
   if (!streams.length && !bv && !ba) why('page', 'no video file was seen on the page yet (press play, then try again)');
   throw new Error('Could not save it. ' + tried.join(' · ') + '. You can also use "Record this tab".');
 }
-function startMedia(tabId, req) {
-  const tab = tabs.get(tabId); const dir = app.getPath('downloads');
+/* true: started. false: refused (a message was shown). null: you closed the Save window. */
+async function startMedia(tabId, req) {
+  const tab = tabs.get(tabId); if (!tab) return false;
   const audioOnly = !!req.audioOnly;
-  if (req.mode === 'direct') { tab.ses.downloadURL(media.safeHttpUrl(req.url)); return true; }
+  const title = media.safeName(tab.title && tab.title !== 'New tab' ? tab.title : policy.hostOf(tab.url)).slice(0, 60);
+  const urlExt = u => { try { return path.extname(new URL(u).pathname); } catch (e) { return ''; } };
+  if (req.mode === 'direct') {
+    const u = media.safeHttpUrl(req.url), e = urlExt(u).toLowerCase();
+    let base = ''; try { base = decodeURIComponent(path.basename(new URL(u).pathname, urlExt(u))); } catch (x) { /* use the title */ }
+    const where = await askMediaPath(title || base, MEDIA_EXT.test(e) ? e : (audioOnly ? '.m4a' : '.mp4'), audioOnly || /\.(mp3|m4a|aac|ogg|opus|wav|flac)$/i.test(e)); if (!where) return null;
+    wantSave.set(u, where); tab.ses.downloadURL(u); return true;
+  }
   /* Hide the real address on downloads: route yt-dlp through the VPN/proxy so the site sees
      the proxy and not you; give every tool the browser's own User-Agent (ffmpeg otherwise
      announces itself as "Lavf/..."); and add a random decoy X-Forwarded-For. The decoy only
@@ -2516,17 +2553,22 @@ function startMedia(tabId, req) {
   if (req.mode === 'stream' && onProxy) { toUi('toast', 'The streaming (ffmpeg) download cannot be guaranteed to go through your VPN/proxy, so it is blocked while the proxy is on. Use the standard "Download video/audio" option to stay hidden.'); return false; }
   const toolDir = path.join(app.getPath('userData'), 'tools');
   const ff = tools.resolve('ffmpeg', S().ffmpegPath, toolDir), yt = tools.resolve('yt-dlp', S().ytdlpPath, toolDir);
+  const need = req.mode === 'hlsq' ? null : (req.mode === 'stream' || req.mode === 'together') ? (ff.ok ? null : 'ffmpeg') : (yt.ok ? null : 'yt-dlp');
+  if (need) { toUi('toast', need + ' is not installed yet. Press “Install video tools” in this panel.'); toUi('open-panel', 'media'); return false; }
+  const format = S().dlVideoFormat;
+  const ext = req.mode === 'together' ? media.mixExt(urlExt(req.videoUrl)) : audioOnly ? (req.mode === 'page' ? '.mp3' : '.m4a') : req.mode === 'page' && format && format !== 'auto' ? '.' + format : '.mp4';
+  const where = await askMediaPath(title, ext, audioOnly); if (!where) return null;
+  if (!tabs.has(tabId)) { removeAll(where.stage); return false; }
+  const dir = where.stage;
   if (req.mode === 'hlsq') {   // one quality of a stream, saved by the built-in downloader (no other program needed; goes through the tab's own connection)
-    const rec = { id: ++dlSeq, name: 'Preparing…', kind: 'media', state: 'progressing', received: 0, total: 100, path: '', error: '' }; downloads.unshift(rec); pushState();
+    const rec = { id: ++dlSeq, name: 'Preparing…', kind: 'media', state: 'progressing', received: 0, total: 100, path: '', error: '', where }; downloads.unshift(rec); pushState();
     const ac = new AbortController(); rec.kill = () => { ac.abort(); if (rec.ffchild) killTree(rec.ffchild); };
     builtinStream(rec, tab, media.safeHttpUrl(req.url), { audioOnly, ffOk: ff.ok, ffPath: ff.path, spoofIp, maxHeight: req.maxHeight }, ac, tab.url)
-      .then(o => { if (rec.cancelled) { removeAll(o.path); return; } rec.path = o.path; rec.name = path.basename(o.path) + (o.note || ''); rec.state = 'completed'; rec.received = rec.total = 100; rec.kill = null; pushState(); })
+      .then(async o => { if (rec.cancelled) { removeAll(o.path); return; } rec.path = o.path; await placeMedia(rec); rec.name = path.basename(rec.path) + (o.note || ''); rec.state = 'completed'; rec.received = rec.total = 100; rec.kill = null; pushState(); })
       .catch(err => { if (rec.cancelled) return; rec.state = 'failed'; rec.error = err && err.code === 'drm' ? 'This video is protected by DRM, which Silos does not get around.' : String((err && err.message) || err).slice(0, 200); rec.kill = null; pushState(); });
     return true;
   }
-  const need = (req.mode === 'stream' || req.mode === 'together') ? (ff.ok ? null : 'ffmpeg') : (yt.ok ? null : 'yt-dlp');
-  if (need) { toUi('toast', need + ' is not installed yet. Press “Install video tools” in this panel.'); toUi('open-panel', 'media'); return false; }
-  const rec = { id: ++dlSeq, name: 'Preparing…', kind: 'media', state: 'progressing', received: 0, total: 100, path: '', error: '' }; downloads.unshift(rec);
+  const rec = { id: ++dlSeq, name: 'Preparing…', kind: 'media', state: 'progressing', received: 0, total: 100, path: '', error: '', where }; downloads.unshift(rec);
   if (req.mode === 'together') { rec.name = 'Preparing…'; pushState(); runTogether(rec, tab, req, ff.path, spoofIp); return true; }
   try {
     if (req.mode === 'stream') {
@@ -2574,7 +2616,7 @@ function stateForUi() {
     bookmarks: store.data.bookmarks, bmCounts: bmColumns().map(c => c.length), bmPrev: bmColumns().map(c => c.slice(0, 1).map(b => String(b.title || b.url).slice(0, 80))), bmPrevUrl: bmColumns().map(c => (c[0] && c[0].url) || ''), blockedSites: store.data.blockedSites, containers: store.data.containers, downloads: downloads.slice(0, 30).map(d => ({ id: d.id, name: d.name, state: d.state, received: d.received, total: d.total, path: d.path, error: d.error, kind: d.kind }))
   };
 }
-function pushState() { if (pushTimer) return; pushTimer = setTimeout(() => { pushTimer = null; toUi('state', stateForUi()); }, 40); }
+function pushState() { if (pushTimer) return; pushTimer = setTimeout(() => { pushTimer = null; for (const d of downloads) if (d.where && !d.where.keep && !d.kill && ['failed', 'cancelled', 'interrupted'].includes(d.state)) { removeAll(d.where.stage); d.where = null; } toUi('state', stateForUi()); }, 40); }
 function toUi(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
 
 /* ---------- IPC: only the toolbar UI may call these ---------- */
@@ -3035,7 +3077,7 @@ handle('site:block', host => { const h = policy.registrable(host); if (h && !sto
 handle('site:unblock', host => { store.data.blockedSites = store.data.blockedSites.filter(x => x !== host); store.save(); pushState(); });
 handle('site:clear', () => { const t = act(); if (t) { t.ses.clearStorageData().catch(() => {}); t.wc.reload(); } });
 handle('container:add', (name, color) => { name = String(name || '').trim().slice(0, 24); if (!name || ['isolated', 'iso'].includes(name.toLowerCase()) || store.data.containers.some(c => c.name.toLowerCase() === name.toLowerCase())) throw new Error('Pick a different name'); store.data.containers.push({ name, color: COLORS.includes(color) ? color : COLORS[2] }); store.save(); pushState(); });
-handle('media:download', req => { const t = act(); if (!t) return { ok: false }; return { ok: startMedia(t.id, { maxHeight: +req.maxHeight || 0, mode: ['direct', 'stream', 'page', 'together', 'hlsq'].includes(req.mode) ? req.mode : 'page', url: String(req.url || ''), videoUrl: String(req.videoUrl || ''), audioUrl: String(req.audioUrl || ''), audioOnly: !!req.audioOnly }) }; });
+handle('media:download', async req => { const t = act(); if (!t) return { ok: false }; const ok = await startMedia(t.id, { maxHeight: +req.maxHeight || 0, mode: ['direct', 'stream', 'page', 'together', 'hlsq'].includes(req.mode) ? req.mode : 'page', url: String(req.url || ''), videoUrl: String(req.videoUrl || ''), audioUrl: String(req.audioUrl || ''), audioOnly: !!req.audioOnly }); return ok ? { ok: true } : { ok: false, msg: ok === null ? 'cancelled' : '' }; });
 /* Video Helper: everything the page offers, with the qualities of each stream */
 async function helperScan(tab) {
   const seen = new Map(); for (const m of tab.media.values()) seen.set(m.url, Object.assign({}, m)); for (const m of await scanPageMedia(tab)) if (!seen.has(m.url)) seen.set(m.url, Object.assign({}, m, { size: m.size || 0 }));
@@ -3087,9 +3129,9 @@ ipcMain.handle('vh:list', async (e, site) => {
   if (!vhOk(e)) return null; const t = act(); if (!t || t.special || !/^https?:/i.test(t.url || '')) return { rows: [], error: 'Open a web page with a video first.' };
   const r = await vhBuild(t, !!site); vhRows = r.rows; return { rows: r.rows.map(x => ({ id: x.id, h: x.h, label: x.label, name: x.name, size: x.size, est: x.est, audio: x.audio, note: x.note })), error: r.error };
 });
-ipcMain.handle('vh:get', (e, id) => {
+ipcMain.handle('vh:get', async (e, id) => {
   if (!vhOk(e) || !Number.isInteger(id)) return { ok: false }; const row = vhRows[id], t = act(); if (!row || !t) return { ok: false, msg: 'Scan again.' };
-  vhStart = dlSeq; const a = row.act; const ok = startMedia(t.id, { maxHeight: +a.maxHeight || 0, mode: a.mode, url: String(a.url || ''), videoUrl: String(a.videoUrl || ''), audioUrl: String(a.audioUrl || ''), audioOnly: !!a.audioOnly }); return { ok };
+  vhStart = dlSeq; const a = row.act; const ok = await startMedia(t.id, { maxHeight: +a.maxHeight || 0, mode: a.mode, url: String(a.url || ''), videoUrl: String(a.videoUrl || ''), audioUrl: String(a.audioUrl || ''), audioOnly: !!a.audioOnly }); return ok ? { ok: true } : { ok: false, msg: ok === null ? 'Cancelled.' : '' };
 });
 ipcMain.handle('vh:status', e => { if (!vhOk(e)) return []; return downloads.filter(d => d.id > vhStart && (d.kind === 'file' || d.kind === 'media')).slice(0, 1).map(d => ({ id: d.id, name: d.name, state: d.state, error: String(d.error || '').slice(0, 200), pct: d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0 })); });
 ipcMain.handle('vh:cancel', (e, id) => { if (vhOk(e) && Number.isInteger(id)) cancelRecord(downloads.find(x => x.id === id)); });
@@ -3406,7 +3448,7 @@ handle('media:mix', req => {
   return { ok: true };
 });
 handle('page:screenshot', () => { Menu.buildFromTemplate(screenshotMenuTemplate(() => tabs.get(activeId), false)).popup({ window: win }); return true; });
-handle('media:page', audioOnly => { const t = act(); if (t && /^https?:/i.test(t.url)) return { ok: startMedia(t.id, { mode: 'page', url: t.url, audioOnly: !!audioOnly }) }; throw new Error('Open a web page first, then try again.'); });
+handle('media:page', async audioOnly => { const t = act(); if (t && /^https?:/i.test(t.url)) return { ok: !!await startMedia(t.id, { mode: 'page', url: t.url, audioOnly: !!audioOnly }) }; throw new Error('Open a web page first, then try again.'); });
 handle('download:cancel', id => { cancelRecord(downloads.find(x => x.id === id)); });
 
 /* ---------- record what a tab shows and plays ----------
