@@ -2544,12 +2544,13 @@ const newer = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; i 
 const ENGINE_URL = TEST && process.env.SILO_ENGINE_API ? process.env.SILO_ENGINE_API : DRM ? 'https://api.github.com/repos/castlabs/electron-releases/releases?per_page=40' : 'https://releases.electronjs.org/releases.json';
 let parts = { engine: null, ytdlp: false, checked: 0, error: '' };
 async function checkParts() {
-  const out = { engine: null, ytdlp: false, checked: Date.now(), error: '' }, ses = await appSession();
+  const out = { engine: null, ytdlp: false, ytInstalled: false, checked: Date.now(), error: '' }, ses = await appSession();
   const get = async url => { const r = await ses.fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); };
   try { out.engine = engine.newestEngine(process.versions.electron.replace(/\+.*$/, ''), JSON.parse(await get(ENGINE_URL))); } catch (e) { out.error = 'Could not check the engine: ' + String(e.message || e).slice(0, 120); }
   try {
     const a = tools.assetFor(process.platform, process.arch), file = a && path.join(app.getPath('userData'), 'tools', a.ytOut);
-    if (file && fs.existsSync(file) && (!TEST || process.env.SILO_ENGINE_API)) { const want = tools.parseSums(await get('https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS')).get(a.yt); out.ytdlp = !!want && want !== await tools.sha256File(file); }
+    out.ytInstalled = !!file && fs.existsSync(file);
+    if (out.ytInstalled && (!TEST || process.env.SILO_ENGINE_API)) { const want = tools.parseSums(await get('https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS')).get(a.yt); out.ytdlp = !!want && want !== await tools.sha256File(file); }
   } catch (e) { out.error = out.error || 'Could not check yt-dlp: ' + String(e.message || e).slice(0, 120); }
   parts = out; pushState(); return out;
 }
@@ -2573,7 +2574,7 @@ async function doUpdateCheck() {
 handle('update:check', async () => { const [r] = await Promise.all([doUpdateCheck(), checkParts().catch(() => null)]); pushState(); return r; });
 handle('update:ytdlp', async () => {
   if (proxiedFor(tabs.get(activeId))) return { ok: false, msg: 'Blocked: this download would bypass your VPN/proxy. Turn it off, update, then turn it back on.' };
-  try { await tools.installYtdlp(path.join(app.getPath('userData'), 'tools')); parts = Object.assign({}, parts, { ytdlp: false }); pushState(); return { ok: true, msg: 'yt-dlp is up to date.' }; } catch (e) { return { ok: false, msg: 'Could not update yt-dlp: ' + String(e.message || e).slice(0, 160) }; }
+  try { await tools.installYtdlp(path.join(app.getPath('userData'), 'tools')); parts = Object.assign({}, parts, { ytdlp: false, ytInstalled: true }); pushState(); return { ok: true, msg: 'yt-dlp is up to date.' }; } catch (e) { return { ok: false, msg: 'Could not update yt-dlp: ' + String(e.message || e).slice(0, 160) }; }
 });
 /* Verify a file you downloaded earlier: fingerprint it (SHA-256) and compare with what GitHub publishes for the official releases (the digest GitHub records for each file, confirmed
    against the checksum file shipped with that release). Nothing is uploaded; only the public release list is read. */

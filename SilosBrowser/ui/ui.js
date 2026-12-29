@@ -968,6 +968,7 @@ function drawPanel() {
         S.parts && S.parts.checked && !S.parts.engine && !S.parts.error ? h('div', { class: 'hint', text: 'The browser engine is the newest available for this edition.' }) : null,
         S.parts && S.parts.error ? h('div', { class: 'hint', text: S.parts.error }) : null,
         S.parts && S.parts.ytdlp ? h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Update yt-dlp', onclick: () => call('update:ytdlp').then(r => { if (r) toast(r.msg); }) })) : null,
+        S.parts && S.parts.checked && !S.parts.error ? h('div', { class: 'hint', text: S.parts.ytdlp ? 'A newer yt-dlp is out.' : S.parts.ytInstalled ? 'yt-dlp is up to date.' : 'yt-dlp: not installed by Silos, so there is nothing to update.' }) : null,
         h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Verify a downloaded file…', title: 'Pick a Silos download and compare its SHA-256 with the official one on GitHub', onclick: verifyFile })),
         upd.verify ? h('div', { class: 'hint', style: 'color:' + (upd.verify.verdict === 'match' ? 'var(--ok)' : upd.verify.verdict === 'nomatch' ? 'var(--bad)' : 'inherit') + ';font-weight:600;user-select:text', text: (upd.verify.verdict === 'match' ? 'OK: ' : upd.verify.verdict === 'nomatch' ? 'WARNING: ' : '') + upd.verify.file + ' — ' + upd.verify.msg }) : null,
         upd.verify && upd.verify.sha ? h('div', { class: 'hint', style: 'user-select:text;word-break:break-all', text: 'SHA-256: ' + upd.verify.sha }) : null,
