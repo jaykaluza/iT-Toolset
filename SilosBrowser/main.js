@@ -3660,11 +3660,13 @@ function buildMenu() {
 }
 
 /* Right-click menu for the toolbar: cut / copy / paste in text boxes, plus "Paste and go" in the address bar. */
-function toolbarMenuTemplate(params) {
+function toolbarMenuTemplate(params, inAddress) {
   const items = [];
   if (params.isEditable) {
-    items.push({ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' },
-      { label: 'Paste and go', click: async () => { const text = await Promise.resolve(clipboard.readText()); const t = act(); if (t && String(text).trim()) openUrl(t, String(text)); } }, { role: 'selectAll' });
+    items.push({ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' });
+    if (inAddress) items.push(
+      { label: 'Paste and go', click: async () => { const text = await Promise.resolve(clipboard.readText()); const t = act(); if (t && String(text).trim()) { try { await win.webContents.executeJavaScript('document.querySelector("#addr").blur()'); } catch (e) { /* the page still opens */ } openUrl(t, String(text)); pushState(); } } });   /* leave the box first: it only shows the tab's address while you are not in it */
+    items.push({ role: 'selectAll' });
   } else if (params.selectionText) items.push({ role: 'copy' });
   return items;
 }
@@ -3678,7 +3680,7 @@ function createWindow() {
   win.once('ready-to-show', () => { if (win && !win.isVisible()) win.show(); });
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('context-menu', (e, params) => { const tpl = toolbarMenuTemplate(params); if (tpl.length) Menu.buildFromTemplate(tpl).popup({ window: win }); });
+  win.webContents.on('context-menu', async (e, params) => { let inAddress = false; if (params.isEditable) { try { inAddress = await win.webContents.executeJavaScript('!!document.activeElement && document.activeElement.id === "addr"'); } catch (x) { /* plain menu */ } } const tpl = toolbarMenuTemplate(params, inAddress); if (tpl.length) Menu.buildFromTemplate(tpl).popup({ window: win }); });
   win.on('resize', layout);
   win.on('enter-full-screen', () => { layout(); pushState(); }); win.on('leave-full-screen', () => { layout(); pushState(); });
   win.on('closed', () => { win = null; });
