@@ -414,9 +414,26 @@ const foldSection = (key, name, verdict, ...kids) => {
       h('span', { class: 'vp ' + cls, text: word }), h('span', { text: name }), h('span', { class: 'ch', text: '\u203a' })),
     open ? h('div', { class: 'fb' }, ...kids) : null);
 };
+/* the short how-to, folded at the top of the safety panel (the same as HOW-TO.md) */
+function howTo() {
+  const open = !!thrOpen.howto;
+  const rows = [['A link', 'Click and hold it.', '\u201cYour parcel is waiting\u201d: see where it really goes.'],
+    ['A short or strange link', 'Right-click \u2192 Where does this link go?', 'A bit.ly link: every stop on the way, without opening the page.'],
+    ['An image', 'Click and hold it.', 'A \u201cYou won!\u201d banner: is it safe, does it hide a QR code?'],
+    ['An email address', 'Click and hold it.', 'support@paypa1-help.com: spot the fake.'],
+    ['The site you\u2019re on', 'Right-click \u2192 Check this page\u2019s safety.', 'A sign-in page that feels off.'],
+    ['A QR code on screen', 'Right-click \u2192 Scan this page for QR codes.', 'A \u201cscan to pay\u201d code: read it before your phone does.']];
+  return h('div', { class: 'fold' + (open ? ' open' : '') },
+    h('button', { type: 'button', class: 'fh', 'aria-expanded': String(open), onclick: () => { thrOpen.howto = !open; drawPanel(); } }, h('span', { text: 'How to check: not sure? Check before you click.' }), h('span', { class: 'ch', text: '\u203a' })),
+    open ? h('div', { class: 'fb' },
+      rows.map(r => h('div', { style: 'margin:0 0 8px' }, h('b', { text: r[0] }), h('div', { text: r[1] }), h('div', { class: 'hint', text: r[2] }))),
+      h('div', { class: 'hint', text: 'Dangerous: leave, and type nothing. Be careful: check the address letter by letter. No warning signs: nothing was found, which is not a guarantee.' }),
+      h('div', { class: 'hint', text: 'Asked for a password you didn\u2019t expect? Close the tab and go to the site yourself.' })) : null);
+}
 function drawThreat(body, title) {
   title.textContent = 'Link, QR & page safety';
   if (!thrData) { body.append(h('div', { class: 'hint', text: 'Loading…' })); return; }
+  body.append(howTo());
   const set = S.settings || {}; const pg = thrData.page;
   const outer = body; body = h('div', {});   // the page checks are collected here and folded below
   if (pg && !pg.trusted) {
@@ -451,7 +468,7 @@ function drawThreat(body, title) {
   block('links', 'Links checked', '', links, r => r.verdict || 'ok');
   block('qr', 'QR codes found', 'Only square QR codes can be read, not ordinary striped barcodes.', qrs, r => r.verdict || 'ok');
   block('pics', 'Pictures analyzed', '', pics, imgVerdict);
-  if (!res.length) body.append(h('div', { class: 'hint', text: 'No links, QR codes or pictures checked yet. Press and hold the left mouse button on a link or picture, or on any part of the page to look for a QR code on screen.' }));
+  if (!res.length) body.append(h('div', { class: 'hint', text: 'No links, QR codes or pictures checked yet. Click and hold a link, picture or email address to check it. For a QR code on screen, right-click the page and choose \u201cScan this page for QR codes\u201d.' }));
   if (res.length) body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear results', onclick: () => { call('threat:clear').then(loadThreat); } })));
   body.append(h('div', { class: 'sh big', text: 'Settings and threat lists' }), sw('Check pages automatically', 'Looks for fake sign-in pages, look-alike addresses and hidden tricks, and opens this panel when something looks wrong.', set.threatCheck !== false, v => call('settings:set', { threatCheck: v })),
     sw('Download public threat lists', 'Fetches public lists of phishing and malware sites (OpenPhish, URLhaus, the malware-filter project, and Spamhaus DROP for criminal server networks) when Silos starts and every couple of hours while it is open. Pages are checked on your computer; the sites you visit are never sent anywhere.', set.threatFeeds !== false, v => call('settings:set', { threatFeeds: v })));

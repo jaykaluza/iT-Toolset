@@ -1596,14 +1596,16 @@ function wireTab(tab) {
         { label: 'Open link in new tab and switch to it', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied }) });
       if (/^https?:/i.test(p.linkURL)) items.push({ label: 'Open link in new window (separate, nothing shared)', click: () => openNewWindow(p.linkURL) });
       if (tab.container !== 'iso') items.push({ label: 'Open link in a new isolated silo tab', click: () => createTab({ url: p.linkURL, container: 'iso', proxied: tab.proxied }) });
-      items.push({ label: 'Copy link address', click: () => require('electron').clipboard.writeText(p.linkURL) }, { type: 'separator' });
+      items.push({ label: 'Copy link address', click: () => require('electron').clipboard.writeText(p.linkURL) });
     }
+    if (p.mediaType === 'image' && p.srcURL) items.push({ label: 'Save image as\u2026', click: () => saveImageAs(tab, p.srcURL) });   // first section, with the link's own items
+    if (p.linkURL || (p.mediaType === 'image' && p.srcURL)) items.push({ type: 'separator' });
     if (tab.container !== 'iso') { const lab = labelOf(tab.container);
       if (p.selectionText) items.push({ label: 'Send selection to ' + tab.container + ' vault', click: () => { vault.put(tab.container, lab, p.selectionText, { from: tab.topHost }); toUi('toast', 'Stored encrypted in the ' + tab.container + ' vault. Only tabs in this container can paste it.'); } });
       const its = vault.list(tab.container); if (p.isEditable && its.length) items.push({ label: 'Paste from ' + tab.container + ' vault', submenu: its.slice(0, 8).map(i => ({ label: i.preview.slice(0, 40) || '(empty)', click: () => { const v = vault.get(tab.container, i.id); if (v != null) tab.wc.insertText(v); } })) }); }
     if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Where does this link go?\u2026', click: () => openLinkPopup(tab, { mode: 'link', url: p.linkURL }) });
     if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Check this link\u2019s safety', click: () => { const lr = analyzeText(p.linkURL, 'link you right-clicked'); autoFollow(lr); toUi('hold-result', { ids: [lr.id], text: p.linkURL }); } });
-    if (p.mediaType === 'image' && p.srcURL) items.push({ label: 'Save image as\u2026', click: () => saveImageAs(tab, p.srcURL) }, { label: 'Analyze image / read QR code', click: async () => { try { const ir = imageReport(await fetchImageBuf(tab, p.srcURL), 'image on ' + (tab.topHost || 'page')); toUi('hold-result', { ids: [ir.id], text: /^https?:/i.test(p.srcURL) ? p.srcURL : '' }); } catch (er) { toUi('toast', 'Could not read that image: ' + er.message); } } }, { type: 'separator' });
+    if (p.mediaType === 'image' && p.srcURL) items.push({ label: 'Analyze image / read QR code', click: async () => { try { const ir = imageReport(await fetchImageBuf(tab, p.srcURL), 'image on ' + (tab.topHost || 'page')); toUi('hold-result', { ids: [ir.id], text: /^https?:/i.test(p.srcURL) ? p.srcURL : '' }); } catch (er) { toUi('toast', 'Could not read that image: ' + er.message); } } }, { type: 'separator' });
     if (p.mediaType === 'video' || p.mediaType === 'audio') {
       /* Same as the download-arrow pane: the page is handed to the video tool, which fetches the best picture and sound and joins them. A plain link to the file is only the fallback. */
       const pageOk = /^https?:/i.test(tab.url || ''), isV = p.mediaType === 'video', hasSound = !p.mediaFlags || p.mediaFlags.hasAudio !== false;
