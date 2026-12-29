@@ -30,4 +30,3 @@ ol.path li.last{font-weight:600}
 .back{border:0;background:none;color:var(--accent);cursor:pointer;font:inherit;padding:0;margin-bottom:4px}.back:hover{text-decoration:underline}
 .mut{color:var(--mut)}
 button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.why-l{margin:0 0 4px;color:var(--bad)}

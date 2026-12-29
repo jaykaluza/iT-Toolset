@@ -56,19 +56,7 @@ function drawPage(d) {
   }
   return f;
 }
-const HOVER = location.hash === '#hover';
-function drawHover(d) {
-  const f = document.createDocumentFragment();
-  const h = mk('h1'); h.append(pill(d.level), d.level === 'danger' ? ' This link is blocked' : ' This link looks odd'); f.append(h);
-  if (d.text) f.append(mk('p', 'start', 'Shown as: \u201c' + d.text.slice(0, 80) + '\u201d'));
-  for (const r of d.reasons) f.append(mk('p', 'why-l', r));
-  if (d.final) f.append(mk('p', 'start', 'Ends up at: ' + d.final.slice(0, 160) + (d.hops > 2 ? ' (' + d.hops + ' steps)' : '')));
-  else if (d.busy) f.append(mk('p', 'busy', 'Following it'));
-  f.append(mk('p', 'mut', 'Right-click the link and choose \u201cWhere does this link go?\u201d for every step.'));
-  return f;
-}
 async function tick() {
-  if (HOVER) { let d; try { d = await window.lnkApi.hover(); } catch (e) { return; } if (!d) return; const s = JSON.stringify(d); if (s === sig) return; sig = s; root.textContent = ''; root.append(drawHover(d)); window.lnkApi.hoverSize(Math.ceil(document.body.getBoundingClientRect().height) + 2); return; }
   let d; try { d = await window.lnkApi.get(); } catch (e) { return; } if (!d) return;
   const s = JSON.stringify(d); if (s === sig) return; sig = s;
   root.textContent = ''; root.append(d.mode === 'link' ? drawLink(d) : drawPage(d));

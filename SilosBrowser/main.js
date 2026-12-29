@@ -723,38 +723,6 @@ ipcMain.handle('lnkpop:open', (e, u) => { if (!lnkOk(e) || !lnkAllowed(u)) retur
 ipcMain.handle('lnkpop:copy', (e, u) => { if (!lnkOk(e) || !lnkAllowed(u)) return false; require('electron').clipboard.writeText(u); return true; });
 ipcMain.on('lnkpop:size', (e, h) => { if (!lnkOk(e)) return; h = Number(h); if (!isFinite(h)) return; const [w] = lnkWin.getSize(); lnkWin.setSize(w, Math.max(80, Math.min(520, Math.round(h)))); });
 ipcMain.on('lnkpop:close', e => { if (lnkOk(e)) lnkWin.close(); });
-/* Hover note: pointing at a flagged link shows a small note drawn by Silos (never inside the page, where the page could fake it). It ignores the mouse, so it can never get in the way. */
-let hovWin = null, hovTimer = null, hovHide = null, hovHref = '', hovTab = null;
-const hovOk = e => !!hovWin && !hovWin.isDestroyed() && e.sender === hovWin.webContents;
-function hideHover() { clearTimeout(hovTimer); clearTimeout(hovHide); hovHref = ''; if (hovWin && !hovWin.isDestroyed()) hovWin.close(); }
-function linkHover(tab, u) {
-  clearTimeout(hovTimer); if (!u) { hideHover(); return; }
-  const e = S().linkScan && tab.links && tab.links.get(u);
-  if (!e || e.level === 'ok' || tab.id !== activeId || (lnkWin && !lnkWin.isDestroyed())) { if (hovHref !== u) hideHover(); return; }
-  if (hovHref === u && hovWin && !hovWin.isDestroyed()) return;
-  hovTimer = setTimeout(() => showHover(tab, u), TEST ? 50 : 350);
-}
-function hovData() {
-  const tab = hovTab, e = tab && !tab.wc.isDestroyed() && tab.links && tab.links.get(hovHref); if (!e) return null;
-  const f = ((linkChains.get(hovHref) || {}).r || {}).follow;
-  return { level: e.level, text: e.text, href: e.href, reasons: e.reasons.filter(t => !/^Path:/.test(t)).slice(0, 2), final: f && !f.busy && f.redirected ? f.final : '', hops: f && !f.busy ? f.hops.length : 0, busy: !!(f && f.busy) };
-}
-function showHover(tab, u) {
-  if (!win || tab.id !== activeId) return;
-  if (hovWin && !hovWin.isDestroyed()) hovWin.close();
-  hovHref = u; hovTab = tab;
-  const pt = screen.getCursorScreenPoint(), wa = screen.getDisplayNearestPoint(pt).workArea, W = 360;
-  const x = Math.max(wa.x, Math.min(pt.x + 16, wa.x + wa.width - W - 8)), y = Math.max(wa.y, Math.min(pt.y + 22, wa.y + wa.height - 140));
-  const z = hovWin = new BrowserWindow({ parent: win, x, y, width: W, height: 90, frame: false, resizable: false, minimizable: false, maximizable: false, focusable: false, skipTaskbar: true, show: false, backgroundColor: '#ffffff',
-    webPreferences: { preload: path.join(__dirname, 'ui', 'lnkpop-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
-  z.setMenuBarVisibility(false); z.setIgnoreMouseEvents(true); z.webContents.on('will-navigate', ev => ev.preventDefault()); z.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  z.once('ready-to-show', () => { if (!z.isDestroyed() && !(TEST && process.env.MTL_SHOW !== '1')) z.showInactive(); });
-  z.on('closed', () => { if (hovWin === z) hovWin = null; });
-  clearTimeout(hovHide); hovHide = setTimeout(hideHover, 9000);
-  z.loadFile(path.join(__dirname, 'ui', 'lnkpop.html'), { hash: 'hover' });
-}
-ipcMain.handle('hov:get', e => hovOk(e) ? hovData() : null);
-ipcMain.on('hov:size', (e, h) => { if (!hovOk(e)) return; h = Number(h); if (!isFinite(h)) return; const [w] = hovWin.getSize(); hovWin.setSize(w, Math.max(40, Math.min(300, Math.round(h)))); });
 function analyzeText(text, source, extra) {
   const c = qr.classify(text); const r = { id: ++resSeq, t: Date.now(), source, text: String(text).slice(0, 2000), kind: c.kind, detail: c.detail, notes: [], box: extra && extra.box || null };
   if (c.kind === 'url') { const u = /^https?:\/\//i.test(text.trim()) ? text.trim() : 'http://' + text.trim(); r.url = u; r.assess = assessUrlFull(u); }
@@ -1546,7 +1514,6 @@ function wireTab(tab) {
   wc.on('did-finish-load', () => { hideAds(tab); setTimeout(() => inspectScan(tab), 400); setTimeout(() => checkTab(tab, true), 500); setTimeout(() => scanLinks(tab), 900); setTimeout(() => scanLinks(tab), 5000); });   // the second pass catches links a page adds after it loads
   wc.on('did-frame-finish-load', () => updPdf(tab)); wc.on('did-navigate', () => updPdf(tab));
   wc.on('did-navigate', (e, u) => { liveLog.page(tab.id); tab.off = []; tab.offAt = 0; arrivalLanded(tab, String(u)); tab.pwCount = 0; tab.pwOk = tab.pwOk === policy.hostOf(u) ? tab.pwOk : ''; tab.threat = null; tab.threatShown = ''; setTimeout(() => checkTab(tab, false), 0); });
-  wc.on('update-target-url', (e, u) => linkHover(tab, u));
   wc.on('did-navigate-in-page', (e, u, isMain) => { if (isMain) { setTimeout(() => checkTab(tab, true), 600); setTimeout(() => scanLinks(tab), 1500); } });
   /* some pages (Outlook, Gmail) swallow the right-click so no menu appears at all: if none came, show a small one of our own */
   wc.on('before-mouse-event', (e, mouse) => { if (mouse.type === 'mouseDown' && mouse.button === 'right') {
@@ -3677,7 +3644,7 @@ app.whenReady().then(widevineGate).then(() => {
   if (S().updateNotify !== false && (!TEST || process.env.SILO_UPDATE_API)) setTimeout(async () => { checkParts().then(p => { if (!updNotice && (p.ytdlp || p.engine)) toUi('toast', p.ytdlp ? 'A yt-dlp update is available. Open Settings > Updates.' : 'A newer browser engine is out. It arrives with the next Silos release; see Settings > Updates.'); }).catch(() => {}); try { const r = await doUpdateCheck(); if (r && r.newer) { pushState(); toUi('toast', 'Silos ' + r.latest + ' is available. Open Settings > Updates to get it.'); } } catch (e) { /* stay quiet */ } }, 6000);
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { liveGet, liveLog, probeSite, probeView, followChain, checkTab, hovData, showHover, linkHover, scanLinks, linkVerdicts, linkVerdictFor, openLinkPopup, lnkData, tabs, setAllMuted, perfBundle, perfS, cleanUA, makeShortcut, shortcutUrl, cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (TEST) global.__silo = { liveGet, liveLog, probeSite, probeView, followChain, checkTab, scanLinks, linkVerdicts, linkVerdictFor, openLinkPopup, lnkData, tabs, setAllMuted, perfBundle, perfS, cleanUA, makeShortcut, shortcutUrl, cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', (e, argv) => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); const u = shortcutUrl(argv); if (u && shortcutAllowed()) createTab({ url: u }); } });

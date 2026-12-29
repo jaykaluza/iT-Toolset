@@ -7,8 +7,6 @@ contextBridge.exposeInMainWorld('lnkApi', {
   back: () => ipcRenderer.invoke('lnkpop:back'),
   open: url => ipcRenderer.invoke('lnkpop:open', url),
   copy: url => ipcRenderer.invoke('lnkpop:copy', url),
-  hover: () => ipcRenderer.invoke('hov:get'),
-  hoverSize: h => ipcRenderer.send('hov:size', h),
   size: h => ipcRenderer.send('lnkpop:size', h),
   close: () => ipcRenderer.send('lnkpop:close')
 });
