@@ -3370,7 +3370,7 @@ handle('inspect:clear', () => { insp.clear(); pushState(); });
 handle('window:fullscreen', () => { toggleFullscreen(); return !!(win && win.isFullScreen()); });
 handle('history:get', q => ({ days: hist ? hist.listDays(String(q || '').slice(0, 100), 800) : [], keep: S().keepHistory, keepDays: S().historyDays }));
 handle('history:remove', id => { if (hist) hist.removePage(+id); });
-handle('history:clearDay', day => { if (hist && /^\d{4}-\d{2}-\d{2}$/.test(day)) hist.clearPagesDay(day); });
+handle('history:clearDay', day => { return hist && /^\d{4}-\d{2}-\d{2}$/.test(day) ? hist.clearPagesDay(day) : 0; });
 handle('sso:forget', () => { delete S().ssoApps; m365Apps.clear(); if (store.save) store.save(); toUi('toast', 'Forgotten. No app is added to your Microsoft 365 silo now.'); return true; });
 handle('pw:forget', () => { delete S().pwSites; if (store.save) store.save(); for (const t of tabs.values()) t.pwNewOk = ''; toUi('toast', 'Forgotten. Silos will ask again the first time you use a password on each site.'); return true; });
 handle('history:clearAll', () => { if (hist) hist.clearPages(); });

@@ -54,7 +54,7 @@ class History {
     return [...by.values()].sort((a, b) => b.count - a.count || b.last - a.last).slice(0, limit || 12).map(r => ({ url: r.origin + '/', title: r.title, count: r.count }));
   }
   removePage(id) { const n = this.pages.length; this.pages = this.pages.filter(p => p.id !== id); if (this.pages.length !== n) this.save(); }
-  clearPagesDay(day) { this.pages = this.pages.filter(p => dayKey(p.t) !== day); this.save(); }
+  clearPagesDay(day) { const n = this.pages.length; this.pages = this.pages.filter(p => dayKey(p.t) !== day); this.save(); return n - this.pages.length; }
   clearPages() { this.pages = []; this.save(); }
   clearPagesSince(ms) { const cutoff = this.now() - ms; const n = this.pages.length; this.pages = this.pages.filter(p => p.t < cutoff); if (this.pages.length !== n) this.save(); return n - this.pages.length; }
 

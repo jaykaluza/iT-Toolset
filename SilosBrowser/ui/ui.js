@@ -706,6 +706,8 @@ function hostRow(x) {
     h('div', { class: 'hint', text: x.requests + ' sent (' + fmt(x.sent) + ')' + (x.cookies ? ', ' + x.cookies + ' with cookies' : '') + (x.referer ? ', ' + x.referer + ' told it the previous site' : '') + (x.blocked ? ', ' + x.blocked + ' blocked' : '') + (x.insecure ? ', NOT encrypted' : '') }), acts, tip);
 }
 let histRange = '10';
+/* says what a Clear button did: with nothing in the chosen time, the list looks exactly as before */
+function historyCleared(n, when) { if (typeof n === 'number') toast(n ? 'Cleared ' + n + (n === 1 ? ' page' : ' pages') + when : 'Nothing to clear' + when.replace(' from ', ' in ')); }
 function loadHistory() { call('history:get', histQuery).then(r => { if (r && panel === 'history') { histData = r; drawPanel(); } }); }
 let reportScope = 'tab', reportData = null, reportTimer = null;
 function loadReport() { if (reportScope === 'days') call('report:days').then(r => { if (r && panel === 'privacy') { repDays = r; drawPanel(); } }); else call('report:get', reportScope).then(r => { if (r && panel === 'privacy') { reportData = r; drawPanel(); } }); }
@@ -946,12 +948,12 @@ function drawPanel() {
       if (!histData.days.length) body.append(h('div', { class: 'hint', style: 'margin-top:12px', text: histQuery ? 'No matches.' : 'No history yet.' }));
       histData.days.forEach((d, i) => body.append(dayGroup('his:' + d.day, dayLabel(d.day), d.entries.length + (d.entries.length === 1 ? ' page' : ' pages'), histQuery ? true : i === 0,
         [d.entries.map(e => h('div', { class: 'hrow' }, h('a', { title: e.url, onclick: () => call('nav:go', S.activeId, e.url) }, h('span', { class: 'ht', text: new Date(e.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }), h('span', { class: 'hn', text: e.title || hostOfUrl(e.url) }), h('span', { class: 'hu', text: hostOfUrl(e.url) })), h('button', { class: 'x', 'aria-label': 'Remove from history', title: 'Remove', text: '×', onclick: () => call('history:remove', e.id).then(loadHistory) }))),
-          confirmBtn('Clear this day', 'hd:' + d.day, () => call('history:clearDay', d.day).then(loadHistory))])));
+          confirmBtn('Clear this day', 'hd:' + d.day, () => call('history:clearDay', d.day).then(n => { historyCleared(n, ' from ' + dayLabel(d.day).replace(/^(Today|Yesterday)$/, w => w.toLowerCase())); loadHistory(); }))])));
       if (histData.days.length) {
         const rng = [[10, 'Last 10 minutes'], [30, 'Last 30 minutes'], [60, 'Last 60 minutes'], [90, 'Last 90 minutes'], [1440, 'Last 24 hours'], [4320, 'Last 3 days'], [43200, 'Last month'], ['all', 'Everything']];
         body.append(h('div', { class: 'hint', style: 'margin-top:10px', text: 'Clear history for' }),
           h('div', { class: 'row' }, h('select', { class: 'f', id: 'hrange', 'aria-label': 'Time range to clear', onchange: e => { histRange = e.target.value; } }, rng.map(([v, l]) => h('option', { value: String(v), text: l, selected: String(v) === histRange }))),
-            confirmBtn('Clear', 'hrng', () => call('history:clearSince', histRange === 'all' ? 'all' : +histRange).then(loadHistory), 'btn dng')));
+            confirmBtn('Clear', 'hrng', () => call('history:clearSince', histRange === 'all' ? 'all' : +histRange).then(n => { historyCleared(n, histRange === 'all' ? '' : ' from the ' + rng.find(r => String(r[0]) === histRange)[1].toLowerCase()); loadHistory(); }), 'btn dng')));
       }
     }
   } else if (panel === 'downloads') {
