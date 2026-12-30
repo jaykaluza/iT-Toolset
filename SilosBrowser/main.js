@@ -724,7 +724,11 @@ ipcMain.handle('lnkpop:back', e => { if (!lnkOk(e) || !lnkState) return false; l
 const lnkAllowed = u => { const st = lnkState; if (!st || st.mode !== 'link' || typeof u !== 'string' || !/^https?:\/\//i.test(u)) return false; const f = st.r.follow; return u === st.url || !!(f && f.hops && f.hops.some(h => h.url === u)); };
 ipcMain.handle('lnkpop:open', (e, u) => { if (!lnkOk(e) || !lnkAllowed(u)) return false; const tab = lnkState.tab; createTab({ url: u, container: tab && !tab.wc.isDestroyed() ? tab.container : 'iso', proxied: tab ? tab.proxied : false }); if (lnkWin && !lnkWin.isDestroyed()) lnkWin.close(); return true; });
 ipcMain.handle('lnkpop:copy', (e, u) => { if (!lnkOk(e) || !lnkAllowed(u)) return false; require('electron').clipboard.writeText(u); return true; });
-ipcMain.on('lnkpop:size', (e, h) => { if (!lnkOk(e)) return; h = Number(h); if (!isFinite(h)) return; const [w] = lnkWin.getSize(); lnkWin.setSize(w, Math.max(80, Math.min(520, Math.round(h)))); });
+ipcMain.on('lnkpop:size', (e, h) => { if (!lnkOk(e)) return; h = Number(h); if (!isFinite(h)) return;
+  /* never taller than the screen and never past its edge (the rest scrolls); moved up only when it would hang off */
+  const b = lnkWin.getBounds(), wa = screen.getDisplayMatching(b).workArea, height = Math.max(80, Math.min(520, wa.height - 16, Math.round(h)));
+  const within = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
+  lnkWin.setBounds({ x: within(b.x, wa.x, wa.x + wa.width - LNKW), y: within(b.y, wa.y, wa.y + wa.height - height - 8), width: LNKW, height }); });
 ipcMain.on('lnkpop:close', e => { if (lnkOk(e)) lnkWin.close(); });
 function analyzeText(text, source, extra) {
   const c = qr.classify(text); const r = { id: ++resSeq, t: Date.now(), source, text: String(text).slice(0, 2000), kind: c.kind, detail: c.detail, notes: [], box: extra && extra.box || null };

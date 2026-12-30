@@ -1,9 +1,10 @@
 :root{color-scheme:light dark;--bg:#fff;--ink:#16202e;--mut:#5b6877;--line:#d3dce6;--accent:#0d6a8c;--bad:#b3261e;--warn:#9a5b00;--ok:#1b7a3a}
 @media (prefers-color-scheme:dark){:root{--bg:#17212c;--ink:#e4ebf3;--mut:#9aa8b8;--line:#2a3748;--accent:#4cb3d4;--bad:#ff8a80;--warn:#ffc266;--ok:#6fd08c}}
-html,body{margin:0;overflow:hidden}
+html,body{margin:0}html{overflow-x:hidden;overflow-y:auto;background:var(--bg);scrollbar-width:thin}
 body{box-sizing:border-box;background:var(--bg);color:var(--ink);font:12px/1.4 system-ui,"Segoe UI",sans-serif;border:1px solid var(--line);padding:8px 10px}
-h1{font-size:13px;margin:0 0 6px;display:flex;align-items:center;gap:6px}
-h1 .x{margin-left:auto;border:0;background:none;color:var(--mut);font-size:15px;cursor:pointer;border-radius:6px;padding:0 6px}h1 .x:hover{background:var(--line)}
+/* the title stays in view while the list scrolls, and drags the window */
+h1{font-size:13px;margin:-8px -10px 6px;padding:8px 10px 6px;display:flex;align-items:center;gap:6px;position:sticky;top:0;z-index:1;background:var(--bg);-webkit-app-region:drag;user-select:none}
+h1 .x{-webkit-app-region:no-drag;margin-left:auto;border:0;background:none;color:var(--mut);font-size:15px;cursor:pointer;border-radius:6px;padding:0 6px}h1 .x:hover{background:var(--line)}
 .pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:11px;font-weight:700;color:#fff}
 .pill.ok{background:var(--ok)}.pill.suspicious{background:#b36b00}.pill.danger{background:var(--bad)}
 .start{color:var(--mut);word-break:break-all;margin:0 0 6px}
