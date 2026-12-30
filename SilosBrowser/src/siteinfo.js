@@ -79,17 +79,42 @@ const DB = {
   'optimizely.com': T('Optimizely', 'Testing', 'Shows different versions of pages to different visitors.', 'low', 'Assigns you to a test group.'),
   'appsflyer.com': T('AppsFlyer', 'Advertising', 'Ad attribution.', 'high', 'Links ad clicks to what you do afterwards.'),
   'msauth.net': T('Microsoft sign-in', 'Sign-in', 'Files for Microsoft sign-in pages.', 'low', 'Only used by Microsoft-style login pages. Seeing it on a non-Microsoft site is suspicious.'),
-  'microsoftonline.com': T('Microsoft sign-in', 'Sign-in', 'Microsoft account login.', 'low', 'Normal when you sign in to Microsoft 365.')
+  'microsoftonline.com': T('Microsoft sign-in', 'Sign-in', 'Microsoft account login.', 'low', 'Normal when you sign in to Microsoft 365.'),
+  /* Microsoft's own names. An exact name is looked for first, then the wider one. */
+  'accounts.google.com': T('Google sign-in', 'Sign-in', 'Google account login.', 'low', 'Used by "Sign in with Google" buttons. Google can see which site shows the button.'),
+  'google.com': T('Google', 'Google\u2019s own services', 'A server of Google.', 'med', 'Google can link requests to your Google account if you are signed in.'),
+  'graph.microsoft.com': T('Microsoft Graph', 'Microsoft 365 data', 'The service Microsoft 365 apps use to read your mail, calendar, files and contacts.', 'low', 'Normal in Outlook, Teams and Office. On a site outside Microsoft it means that site is using your Microsoft 365 data.'),
+  'events.data.microsoft.com': T('Microsoft', 'Usage statistics', 'Collects how Microsoft apps are used and what errors happen.', 'med', 'Microsoft\u2019s own usage tracking. Blocking it does not normally stop the app from working.'),
+  'safelinks.protection.outlook.com': T('Microsoft Safe Links', 'Email security', 'Checks links in your email before they open.', 'low', 'Microsoft sees which links are checked or opened. Blocking it stops those links from opening.'),
+  'protection.sophos.com': T('Sophos', 'Email security', 'Checks links in your email before they open.', 'low', 'Your email security service sees which links you open. Blocking it stops those links from opening.'),
+  'arc.msn.com': T('Microsoft (MSN)', 'Suggestions and promotions', 'A Microsoft server that supplies suggested content and promotions to Microsoft products.', 'med', 'Not needed to read or send mail.'),
+  'delve.office.com': T('Microsoft 365', 'People and profile cards', 'Supplies the profile details shown about people in Microsoft 365.', 'low', 'Blocking it can leave contact cards empty.'),
+  'mos.microsoft.com': T('Microsoft 365', 'Apps and add-ins', 'Supplies the list of apps and add-ins shown inside Microsoft 365.', 'low', 'Blocking it can hide add-ins.'),
+  'microsoft.com': T('Microsoft', 'Microsoft\u2019s own services', 'A server of Microsoft.', 'low', 'Normal in Microsoft apps and Windows.'),
+  'cloud.microsoft': T('Microsoft 365', 'Microsoft\u2019s own services', 'The address Microsoft now uses for its 365 apps.', 'low', 'Only Microsoft can use names that end in ".microsoft".'),
+  'office.com': T('Microsoft 365', 'Microsoft\u2019s own services', 'Servers of Microsoft 365.', 'low', 'Normal in Outlook, Teams and Office.'),
+  'office.net': T('Microsoft 365', 'Content delivery', 'Files and scripts for Microsoft 365 apps.', 'low', 'Needed for the apps to load.'),
+  'office365.com': T('Microsoft 365', 'Microsoft\u2019s own services', 'Servers of Microsoft 365 and Exchange mail.', 'low', 'Normal in Outlook.'),
+  'outlook.com': T('Microsoft Outlook', 'Microsoft\u2019s own services', 'Outlook mail servers.', 'low', 'Normal in Outlook.'),
+  'live.com': T('Microsoft account', 'Microsoft\u2019s own services', 'Personal Microsoft accounts and Outlook.com.', 'low', 'Normal when you use a Microsoft account.'),
+  'msn.com': T('Microsoft (MSN)', 'News and promotions', 'Microsoft\u2019s news and content service.', 'med', 'Shows news, suggestions and ads.'),
+  'skype.com': T('Microsoft', 'Calls and chat', 'Servers behind Teams and Skype calls and chat.', 'low', 'Used by Teams and Outlook.'),
+  'sharepointonline.com': T('Microsoft SharePoint', 'Content delivery', 'Files and scripts for SharePoint and OneDrive.', 'low', 'Needed for the pages to load.'),
+  'msftauth.net': T('Microsoft sign-in', 'Sign-in', 'Files for Microsoft sign-in pages.', 'low', 'Only used by Microsoft-style login pages. Seeing it on a non-Microsoft site is suspicious.')
 };
+/* Names under which customers publish their own things: the certificate and the registration name the hosting company, not the customer. */
+const HOSTING = /(^|\.)(azurewebsites\.net|azureedge\.net|azurefd\.net|windows\.net|cloudapp\.(net|azure\.com)|trafficmanager\.net|sharepoint\.com|cloudfront\.net|amazonaws\.com|googleusercontent\.com|appspot\.com|run\.app|web\.app|firebaseapp\.com|workers\.dev|pages\.dev|akamaized\.net|akamaihd\.net|edgekey\.net|edgesuite\.net|fastly\.net|b-cdn\.net)$/i;
+const CDN_ORG = /akamai|cloudflare|fastly|edgio|limelight|bunny|imperva|incapsula|stackpath/i;
 function entropy(s) { const m = {}; for (const c of s) m[c] = (m[c] || 0) + 1; return -Object.values(m).reduce((e, n) => e + (n / s.length) * Math.log2(n / s.length), 0); }
 function looksGenerated(label) {
   if (label.length < 9) return false; const v = (label.match(/[aeiou]/g) || []).length / label.length; const runs = /[^aeiou0-9]{5,}/.test(label);
   return runs || v < 0.22 || (label.length >= 14 && entropy(label) > 3.5) || /\d{3,}/.test(label);
 }
-function lookup(host) { host = String(host).toLowerCase(); const reg = policy.registrable(host); return DB[reg] || DB[host] || null; }
+function lookup(host) { host = String(host).toLowerCase(); for (let h = host; h.includes('.'); h = h.slice(h.indexOf('.') + 1)) if (Object.prototype.hasOwnProperty.call(DB, h)) return DB[h]; return null; }
 /* x is a report row: {host, party, tracker, local, requests, sent, cookies, referer, blocked, insecure} */
-function describeHost(x) {
-  const host = x.host; const reg = policy.registrable(host); const k = lookup(host); const lines = []; let risk = 'low'; let name, cat, what;
+/* own (optional): { cert: { org, issuer }, reg: { owner, registered, registrar } } = what the site's checked certificate and the public registration record say about the owner */
+function describeHost(x, own) {
+  const host = x.host; const reg = policy.registrable(host); const k = lookup(host); const lines = []; let risk = 'low'; let name, cat, what, pill = ''; own = own || {}; const cert = own.cert && own.cert.org ? own.cert : null, rec = own.reg || null;
   if (x.local) return { name: host, cat: 'Your own network', what: 'An address on your own computer or network.', risk: 'low', lines: ['Not on the internet.'] };
   if (k) { name = k.name; cat = k.cat; what = k.what; risk = k.risk; lines.push(k.why); }
   else {
@@ -104,10 +129,21 @@ function describeHost(x) {
       if (/^(xyz|top|click|link|work|icu|cyou|buzz|monster|quest|sbs|cfd|gq|ml|tk|cf|ga)$/.test(tld)) { lines.push('Ends in ".' + tld + '", a cheap ending popular with throw-away sites.'); if (risk === 'low' || risk === 'med') risk = 'high'; }
     }
   }
+  const shared = HOSTING.test(host) || policy.sharedHost(host), cdn = cert && CDN_ORG.test(cert.org);
+  if (!k && x.party !== 'first' && !x.tracker) {
+    const who = cert ? cert.org : (rec && rec.owner) || '';
+    if (who && (shared || cdn)) { name = who; cat = 'Hosted by ' + who; what = 'This runs at a hosting or delivery company. Its customers use the same servers, so this does not tell you who the customer is.'; pill = 'hosted by ' + who; if (risk === 'low') risk = 'med'; }
+    else if (cert) { name = cert.org; cat = 'Owner known from the certificate'; what = 'This server belongs to ' + cert.org + '.'; pill = 'owner: ' + cert.org; if (risk === 'med') { risk = 'low'; lines.length = 0; } lines.push('Knowing who owns it does not tell you what it collects.'); }
+    else if (who) { name = who; cat = 'Owner known from the public registration'; what = 'The name is registered to ' + who + '.'; pill = 'registered to ' + who; lines.push('The owner typed this in when registering the name. It is usually right, but it is not proof.'); }
+    else if (rec) { pill = 'owner is hidden'; lines.push('The public registration record does not name the owner. That is common, also for honest companies.'); }
+    const age = rec && Date.parse(rec.registered) ? Math.floor((Date.now() - Date.parse(rec.registered)) / 86400e3) : null;
+    if (age !== null && age >= 0) { lines.push('The name was registered ' + (age < 60 ? age + ' days' : age < 730 ? Math.floor(age / 30) + ' months' : Math.floor(age / 365) + ' years') + ' ago' + (rec.registrar ? ' through ' + rec.registrar : '') + '.'); if (age < 30 && !cert) { risk = 'high'; lines.push('Such a new name is a warning sign.'); } }
+  }
+  if (cert && !cdn) lines.push('Certificate issued to ' + cert.org + (cert.issuer ? ', checked by ' + cert.issuer : '') + '.');
   if (x.referer) lines.push('Was told the page you came from (' + x.referer + ' time' + (x.referer > 1 ? 's' : '') + '), so it learns your reading trail.');
   if (x.cookies && x.party !== 'first') lines.push('Cookies were sent ' + x.cookies + ' time' + (x.cookies > 1 ? 's' : '') + ', which lets it recognise you on other sites that use it.');
   if (x.insecure) lines.push('Some requests were NOT encrypted.');
   if (x.blocked) lines.push('Silos blocked ' + x.blocked + ' request' + (x.blocked > 1 ? 's' : '') + ' to it.');
-  return { name, cat, what, risk, lines, known: !!k, pill: risk === 'high' ? 'higher risk' : k ? (/advertis/i.test(cat) ? 'ad platform' : 'tracking') : 'not in my list' };
+  return { name, cat, what, risk, lines, known: !!k, canLookup: !k && !cert && !rec && x.party !== 'first' && !shared && host.includes('.') && !/^[\d.]+$|:/.test(host), owner: k ? k.name : pill ? name : '', pill: risk === 'high' ? 'higher risk' : k ? (/advertis/i.test(cat) ? 'ad platform' : /track|analytic|recording|measure|tag loader|marketing|pipeline|social|statistics/i.test(cat) ? 'tracking' : cat.toLowerCase()) : pill || 'owner not known' };
 }
 module.exports = { describeHost, lookup, looksGenerated, DB };

@@ -38,6 +38,8 @@ Toolbar magnifier (Ctrl+Shift+E). Turn it on, then click links and buttons. Ever
 destination, server IP (optional location lookup, which sends only that IP to ipwho.is), cookies, headers, values in the address and uploaded fields.
 Passwords, tokens and cookie values are masked unless you tick "Show hidden values". Recorded in memory only; erased when turned off or on quit.
 
+The privacy report names the owner of each address where it can: from built-in notes and from the company named in the site's own certificate. **Look up unknown owners** sends the site names (such as example.com, nothing else) to the public registry at rdap.org. Many owners are hidden there. "Hosted by" names the hosting company, not its customer.
+
 It also warns about: cross-site requests that change data with your cookies (acting on your behalf), data sent without a click,
 secrets in addresses/Referer, unencrypted sends, pages reaching your local network, and pages containing hidden text aimed at AI assistants
 (prompt injection) or fake "press Win+R and paste this" prompts. Warnings are heuristics, not proof.
@@ -51,6 +53,8 @@ secrets in addresses/Referer, unencrypted sends, pages reaching your local netwo
 Heuristics, not a guarantee. The threat lists could not be downloaded in the build sandbox, so that part is untested against live data.
 
 ## Passwords on new sites and fake checks
+- **Email security links:** links rewritten by Sophos, Microsoft Safe Links, Proofpoint or Barracuda are judged by the real address inside them. Mimecast and some others do not always show it.
+- **Trusted sites and links** (Tab menu): right-click a flagged link and choose **Trust** to stop the warning. Remove it from the list to be warned again. Shared services such as bit.ly can only be trusted one link at a time.
 - **First password on a site:** the first time you type a password on a site, Silos shows the real address before anything new is sent. Choose Leave, Yes and remember this site, or Just this once. Big well-known sign-in sites and your trusted sites are not asked about. Only a scrambled fingerprint of a remembered site is saved; Settings can forget them all or turn the question off. Password boxes inside embedded frames and small pop-up windows are not covered.
 - **Shared hosting:** pages on places where anyone can publish (Google and Amazon storage, Google Sites, github.io and similar) are not treated as that company's own.
 - **Fake human checks:** a "verify you are human" box that is a copy (for example a Cloudflare slider) is marked dangerous. A copy on its own domain that does not name Cloudflare is not recognised.
@@ -76,6 +80,7 @@ WebRTC (calls) is not listed. The lists are kept in memory only.
 ## Microsoft 365 protection (key button, appears when relevant)
 - Any Office 365 / Outlook / SharePoint / Entra sign-in is moved into a "Microsoft 365" container before you sign in. Tabs get a 365 chip.
 - Session cookies (ESTSAUTH etc.), access/ID tokens and sign-in codes are recognised, decoded (user, service, app, scopes, expiry, MFA) and explained. Token values are never stored or shown, only a fingerprint.
+- **Sign-ins and tokens** (Tab menu): one section for each active sign-in Silos can see, in every silo. It says who issued it, what type it is, which tabs can use it, whether it is saved on this computer, whether it can be stolen and whether it is phishing-resistant. Only sign-ins inside Silos are listed, and a token that a site keeps hidden in the page cannot be seen.
 - Any request carrying one of those tokens to a non-Microsoft address is cancelled and logged. A password typed into a fake Microsoft page is blocked. Consent-phishing permission requests and device-code pages are flagged.
 
 ## Apps that want your Microsoft 365 sign-in

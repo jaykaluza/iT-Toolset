@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('lnkApi', {
   get: () => ipcRenderer.invoke('lnkpop:get'),
   show: href => ipcRenderer.invoke('lnkpop:show', href),
   follow: () => ipcRenderer.invoke('lnkpop:follow'),
+  trust: () => ipcRenderer.invoke('lnkpop:trust'),
   back: () => ipcRenderer.invoke('lnkpop:back'),
   open: url => ipcRenderer.invoke('lnkpop:open', url),
   copy: url => ipcRenderer.invoke('lnkpop:copy', url),

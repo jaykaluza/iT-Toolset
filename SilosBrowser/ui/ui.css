@@ -232,3 +232,5 @@ body.dnd #bm{-webkit-app-region:no-drag;background:color-mix(in srgb,var(--barhi
 .warn.high.red{border-color:#c62828;border-left-width:5px;background:color-mix(in srgb,#c62828 18%,var(--panel,transparent))}
 .cs{margin-top:6px;font-size:12px}.cs summary{cursor:pointer;width:max-content;border-radius:4px}.cs summary:focus-visible{outline:2px solid currentColor;outline-offset:2px}.csi{margin-top:6px;padding:6px 8px;border-radius:6px;background:var(--line)}.csi code{display:block;overflow-wrap:anywhere;user-select:text;font-size:12px}.csi .btn{margin-top:4px}
 .csi .btn+.btn{margin-left:6px}.src{margin:4px 0;padding:8px;max-height:220px;overflow:auto;border-radius:6px;background:var(--bg);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font-size:12px}.src mark{background:#f5a524;color:#000;border-radius:3px}
+.tokq{margin:8px 0 0}.tokq .sh{margin:0 0 2px}
+.fold.warn{background:none;border:0;padding:0}.fold .vp{white-space:nowrap;flex:none}

@@ -440,6 +440,15 @@ function typedSection(set) {
       : h('div', { class: 'hint', text: on ? 'Nothing found since Silos started.' : 'Switched off.' }),
     list.length ? h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear this list', onclick: () => call('typed:clear').then(() => loadThreat(true)) })) : null);
 }
+/* Sites and links the user told Silos not to warn about */
+function trustSection(set) {
+  const all = [...(set.trustedSites || []), ...(set.trustedLinks || [])], inp = h('input', { type: 'text', id: 'trustin', placeholder: 'example.com', 'aria-label': 'Website to trust', style: 'flex:1;min-width:0' });
+  const add = () => { if (inp.value.trim()) call('threat:trust', inp.value).then(ok => { if (ok) inp.value = ''; }); }; inp.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
+  return foldSection('trusted', 'Trusted sites and links' + (all.length ? ' (' + all.length + ')' : ''), 'none:' + (all.length ? 'In use' : 'None'),
+    h('div', { class: 'hint', text: 'Silos does not warn about these. A trusted site includes its sub-sites (example.com also covers mail.example.com). To trust a link, right-click it and choose Trust. If a trusted link sends you on to another site, that site is still checked.' }),
+    h('div', { class: 'row' }, inp, h('button', { class: 'btn', text: 'Trust', onclick: add })),
+    all.map(x => h('div', { class: 'row' }, h('b', { class: 'hn', style: 'white-space:normal;word-break:break-all;flex:1', text: x }), h('button', { class: 'btn sm', text: 'Remove', onclick: () => call('threat:untrust', x) }))));
+}
 /* The code question before risky moments (src/askcode.js) */
 function askSection(set) {
   const on = set.askMe !== false, sites = set.askSites || [], here = active() && /^https?:/i.test(active().url || '') ? new URL(active().url).hostname : '';
@@ -491,7 +500,7 @@ function drawThreat(body, title) {
     body.append(h('div', { class: 'row' }, confirmBtn('Block all of these hosts', 'blkframes', () => call('frames:blockAll', 'block').then(n => { toast('Blocked ' + n + ' host(s) for all future visits. Reload the page.'); loadThreat(true); }))));
   }
   { const pv = !pg || pg.trusted ? 'ok' : (pg.verdict || 'ok'), cv = pg && pg.cert && (pg.cert.status === 'mismatch' || pg.cert.status === 'invalid') ? 'danger' : 'ok';
-    outer.append(foldSection('page', 'This page', worstOf([pv, cv]), body), pcSection(set), askSection(set), typedSection(set)); body = outer; }
+    outer.append(foldSection('page', 'This page', worstOf([pv, cv]), body), pcSection(set), askSection(set), typedSection(set), trustSection(set)); body = outer; }
   body.append(h('div', { class: 'sh big', text: 'Check a link or QR text' }), h('div', { class: 'field' }, h('input', { type: 'text', id: 'thrin', placeholder: 'Paste a link or what a QR code says', value: thrCheck, autocomplete: 'off', oninput: e => { thrCheck = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') $('#thrgo').click(); } })),
     h('div', { class: 'row' }, h('button', { class: 'btn', id: 'thrgo', text: 'Check', onclick: () => { if (thrCheck.trim()) call('threat:check', thrCheck).then(() => { thrCheck = ''; loadThreat(); }); } })));
   body.append(h('div', { class: 'sh big', text: 'Read a QR code or analyze an image' }), h('div', { class: 'hint', text: 'Shows exactly what is hidden inside and where it leads, and checks it. Right-click any image on a page for “Analyze image”.' }),
@@ -583,17 +592,26 @@ function drawCircles(body, title) {
 /* ---- Microsoft 365 tokens ---- */
 let tokData = null;
 function loadTok(f) { if (pressed && f !== true) return; call('m365:get').then(r => { if (r && panel === 'm365') { const j = JSON.stringify(r); if (j !== (tokData && tokData._j)) { r._j = j; tokData = r; schedulePanel(); } } }); }
-const normalCookie = t => t.kind === 'cookie' && /^set by (login\.(microsoftonline|live|microsoft)\.com|login\.windows\.net)$/i.test(t.via || '');
-const PWR = { critical: 'Can open your account', high: 'Powerful', medium: 'Moderate', low: 'Minor' };
+const PWR = { critical: 'Full access', high: 'Powerful', medium: 'Moderate', low: 'Minor' };
+/* one section per sign-in: the answers in plain words, the technical part behind "More details" */
+const when = ms => new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 function tokenCard(t) {
-  const c = h('div', { class: 'rescard' }, h('div', { class: 'row' }, h('b', { text: t.title }), t.power ? (normalCookie(t) ? h('span', { class: 'pill rk ok', text: 'Normal sign in cookie' }) : h('span', { class: 'pill rk ' + (t.power === 'critical' || t.power === 'high' ? 'high' : 'med'), text: PWR[t.power] })) : null), h('div', { class: 'hint', text: t.via + ' · ' + new Date(t.t).toLocaleTimeString() + (t.masked ? ' · ' + t.masked : '') }));
-  for (const l of t.lines || []) c.append(h('div', { text: l }));
-  const s = t.summary; if (s) {
-    const rows = [['Signed in as', s.user || '–'], ['Service it opens', s.audienceName || s.audience || '–'], ['App it was issued to', s.appName || s.app || '–'], ['Tenant (company)', s.tenant || '–'], ['Expires', s.expires ? new Date(s.expires).toLocaleTimeString() + (s.minutesLeft > 0 ? ' (in ' + s.minutesLeft + ' min)' : ' (expired)') : '–'], ['Two-step used', s.mfa ? 'Yes' : 'No / not shown']];
-    c.append(kv(rows)); if (s.scopes.length) { c.append(h('div', { class: 'sh', text: 'What it allows' })); for (const sc of s.scopes) c.append(h('div', { class: 'warn ' + (sc.risk === 'high' ? 'high' : sc.risk === 'med' ? 'warn' : ''), }, h('b', { text: sc.name + ': ' }), sc.text)); }
-  }
-  if (t.flags) c.append(kv([['HttpOnly', t.flags.httpOnly ? 'Yes (page scripts cannot read it)' : 'No'], ['Secure', t.flags.secure ? 'Yes' : 'No'], ['SameSite', t.flags.sameSite || 'not set'], ['Expires', t.flags.expires ? new Date(t.flags.expires).toLocaleString() : 'end of session']]));
-  return c;
+  const key = 'tok:' + t.id, more = key + ':more', open = !!thrOpen[more], ends = t.expires ? when(t.expires) : t.type === 'cookie' ? 'when the browser session ends' : 'not shown', iso = t.container === 'iso';
+  const access = [...t.tabs.map(x => h('div', { text: '\u2022 ' + (x.title || x.host) + (x.host && x.title !== x.host ? ' (' + x.host + ')' : '') })), !t.tabs.length ? h('div', { text: t.ended ? 'None any more.' : 'No open tab is on ' + t.host + ' now.' }) : null,
+    t.ended ? null : h('div', { class: 'hint', text: iso ? 'Isolated tab: no other tab can use it.' : (t.others ? t.others + ' other open ' + (t.others === 1 ? 'tab' : 'tabs') + ' in this silo could use it by opening ' + t.host + '.' : 'Any tab you open in this silo can use it on ' + t.host + '.') + ' Tabs in other silos cannot.' })];
+  const q = (name, ...kids) => h('div', { class: 'tokq' }, h('div', { class: 'sh', text: name }), ...kids);
+  return foldSection(key, t.title + (t.names && t.names.length && !t.sure ? ' \u2013 ' + t.host : ''), t.ended ? 'none:' + (t.ended === 'expired' ? 'Expired' : 'Not in use') : t.theft.level === 'easy' && t.type === 'cookie' && t.sure ? 'suspicious' : 'none:' + (t.sure ? PWR[t.power] : 'Maybe'),
+    t.type === 'cookie' ? h('div', { text: t.what }) : null, t.user ? h('div', { class: 'hint', text: 'Signed in as ' + t.user }) : null,
+    q('Who issued it', h('div', { text: t.issuer + (t.host ? ' (' + (t.type === 'cookie' ? 'set for ' : 'used by ') + t.host + ')' : '') })),
+    q('What type it is', h('div', { text: t.typeName + '. ' + t.kindText })),
+    q('Which tabs have access', ...access),
+    q('Is the session on this computer?', h('div', { text: t.ended === 'gone' ? 'The page that held it is closed. It may still be valid until ' + ends + '.' : (t.disk ? 'Yes, saved here in the \u201c' + t.containerName + '\u201d silo. It is still there after you close Silos.' : 'Yes, but only while Silos is open' + (iso ? ', and it is erased when the tab closes.' : '.')) + ' Ends: ' + ends + '.' })),
+    q('Can it be stolen?', h('div', null, h('b', { text: t.theft.short + '. ' })), ...t.theft.how.map(x => h('div', { class: 'hint', text: '\u2022 ' + x }))),
+    q('Is it phishing-resistant?', h('div', null, h('b', { text: 'The sign-in: ' }), t.method.text), h('div', null, h('b', { text: 'The ' + (t.type === 'cookie' ? 'cookie' : 'token') + ' itself: ' }), t.bound ? 'Yes. A copy does not work without its key.' : 'Not that Silos can see. A stolen copy skips the sign-in, even a passkey.')),
+    h('div', { class: 'row' }, h('button', { class: 'btn sm', type: 'button', 'aria-expanded': String(open), text: open ? 'Fewer details' : 'More details', onclick: () => { thrOpen[more] = !open; schedulePanel(); } })),
+    open ? h('div', null, kv([['Silo', t.containerName], ...(t.names.length ? [['Cookie name', t.names.join(', ')]] : []), ...(t.issuedBy ? [['Issuer address', t.issuedBy]] : []), ...(t.app ? [['Issued to app', t.app]] : []), ...(t.tenant ? [['Tenant ID', t.tenant]] : []), ...(t.issuedAt ? [['Issued', when(t.issuedAt)]] : []), ['Ends', ends], ...(t.ip ? [['IP address', t.ip]] : []), ...(t.amr && t.amr.length ? [['Method codes', t.amr.join(', ')]] : []),
+      ...(t.type === 'cookie' ? [['HttpOnly', t.httpOnly ? 'Yes: page scripts cannot read it' : 'No: page scripts can read it'], ['Secure', t.secure ? 'Yes: only sent over https' : 'No'], ['SameSite', { strict: 'Strict: not sent from other sites', lax: 'Lax: from other sites only when you follow a link', no_restriction: 'None: also sent from other sites' }[t.sameSite] || 'not set']] : [['Kept in', { local: 'the site\u2019s storage, saved', session: 'the tab\u2019s own storage', memory: 'not found in storage, seen in use' }[t.store] || t.store]])]),
+      t.scopes && t.scopes.length ? h('div', { class: 'sh', text: 'What it allows' }) : null, ...(t.scopes || []).map(sc => h('div', { class: 'hint', text: '\u2022 ' + sc.name + ': ' + sc.text }))) : null);
 }
 const whyOpen = new Set();   // which "Details" the reader has unfolded, kept while the panel redraws
 const whyBox = e => { const w = e.detail && e.detail.why; if (!w) return null;
@@ -603,9 +621,9 @@ const whyBox = e => { const w = e.detail && e.detail.why; if (!w) return null;
     h('div', { class: 'sh', text: 'Script or code used' }), w.code.length ? w.code.map(c => [h('div', { class: 'hint', text: c.k + ':' }), h('pre', { class: 'src', tabindex: '0' }, c.text)]) : h('div', { class: 'hint', text: 'No code naming that address was found in the page. It was most likely a redirect sent by a server, or a script file that was not read.' }));
 };
 function drawM365(body, title) {
-  title.textContent = 'Microsoft 365 protection';
+  title.textContent = 'Sign-ins and tokens';
   if (!tokData) { body.append(h('div', { class: 'hint', text: 'Loading…' })); return; }
-  body.append(h('div', { class: 'hint', text: 'Sign-ins to Microsoft 365 are moved into the "' + tokData.container + '" container before you type anything, so no other tab can see them. Below is what Silos has seen, explained. The token values themselves are never stored or shown, only a short fingerprint.' }));
+  body.append(h('div', { class: 'hint', text: 'Sign-ins to Microsoft 365 are moved into the "' + tokData.container + '" container before you type anything, so tabs outside it cannot see them. The token values themselves are never shown here.' }));
   const bad = tokData.log.filter(x => x.level !== 'info');
   body.append(h('div', { class: 'sh big', text: 'Warnings and blocked theft attempts' }));
   if (!bad.length) body.append(h('div', { class: 'hint', text: 'None. Nothing has tried to take or misuse your tokens.' }));
@@ -616,10 +634,16 @@ function drawM365(body, title) {
     const why = whyBox(e); if (why) card.append(why); body.append(card);
   }
   const info = tokData.log.filter(x => x.level === 'info'); for (const e of info.slice(0, 3)) body.append(h('div', { class: 'hint', text: '• ' + e.text }));
-  body.append(h('div', { class: 'sh big', text: 'Tokens seen' }));
-  if (!tokData.tokens.length) body.append(h('div', { class: 'hint', text: 'None yet. Sign in to Microsoft 365 in this browser and they will appear here.' }));
-  for (const t of tokData.tokens) body.append(tokenCard(t));
-  body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear this list', onclick: () => call('m365:clear').then(loadTok) })));
+  const si = tokData.signins || { active: [], ended: [] }, sure = si.active.filter(t => t.sure), maybe = si.active.filter(t => !t.sure), by = new Map();
+  for (const t of sure) by.set(t.issuer, [...(by.get(t.issuer) || []), t]);
+  body.append(h('div', { class: 'sh big', text: 'Active sign-ins (' + sure.length + ')' }), h('div', { class: 'hint', text: 'Click one to see who issued it, which tabs can use it and whether it can be stolen. Only sign-ins inside Silos are listed, not those in other browsers or on other devices. Tokens a site hides in its own way cannot be seen.' }));
+  if (!sure.length) body.append(h('div', { class: 'hint', text: 'None found.' }));
+  for (const [who, list] of [...by].sort((a, b) => (b[0] === 'Microsoft') - (a[0] === 'Microsoft') || a[0].localeCompare(b[0]))) body.append(h('div', { class: 'sh', text: who + ' (' + list.length + ')' }), ...list.map(tokenCard));
+  const codes = tokData.codes || [];
+  if (maybe.length) body.append(foldSection('tokmaybe', 'Possible sign-ins on other sites (' + maybe.length + ')', 'none:Maybe', h('div', { class: 'hint', text: 'Judged by name only. Some just number visitors who never signed in.' }), ...maybe.map(tokenCard)));
+  if (si.ended.length || codes.length) body.append(foldSection('tokended', 'Ended, expired or used once (' + (si.ended.length + codes.length) + ')', 'none:Ended', ...codes.map(c => h('div', { class: 'item' }, h('b', { text: c.title }), h('div', { class: 'hint', text: c.via + ' \u00b7 ' + when(c.t) }), h('div', { class: 'hint', text: (c.lines || [])[0] || '' }))), ...si.ended.map(tokenCard)));
+  body.append(h('div', { class: 'hint', text: 'Worried that one was stolen? Sign out on that site, then use its \u201csign out everywhere\u201d option and change your password. Closing the tab does not cancel a stolen copy.' }));
+  body.append(h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear warnings and ended ones', onclick: () => call('m365:clear').then(() => loadTok(true)) })));
 }
 
 let toolsInfo = null, lastFinished = null, grpIn = '', grpRen = '';
@@ -730,6 +754,12 @@ function confirmBtn(label, key, action, cls) {
     if (armedKey === key) { clearTimeout(armedT); armedKey = null; action(); }
     else { armedKey = key; clearTimeout(armedT); armedT = setTimeout(() => { armedKey = null; if (S && S.panelOpen) drawPanel(); }, 4000); drawPanel(); } } });
 }
+let ownBusy = false;
+function ownerButton(rows) {
+  const ask = rows.filter(x => x.info && x.info.canLookup).map(x => x.host); if (!ask.length && !ownBusy) return null;
+  return h('div', null, h('div', { class: 'row' }, h('button', { class: 'btn', id: 'ownlook', disabled: ownBusy, text: ownBusy ? 'Looking up\u2026' : 'Look up unknown owners (' + ask.length + ')', onclick: () => { ownBusy = true; drawPanel(); call('owner:lookup', ask).then(r => { ownBusy = false; if (r) toast(r.done + (r.done === 1 ? ' name' : ' names') + ' looked up' + (r.failed ? ', ' + r.failed + ' did not answer. Try again later.' : '.')); loadReport(); }); } })),
+    h('div', { class: 'hint', text: 'Asks the public registry of web names (rdap.org) who registered them. It gets only the site names, such as example.com, up to 25 at a time. Silos remembers the answers.' }));
+}
 function hostRow(x) {
   const i = x.info; const RK = { low: 'Low risk', med: 'Worth a look', high: 'Higher risk' };
   const tip = i ? h('div', { class: 'tipbox ' + i.risk, role: 'tooltip' }, h('div', { class: 'th', text: i.name + ' \u00b7 ' + i.cat }), h('div', { text: i.what }), i.lines.map(l => h('div', { class: 'tl', text: l })), h('div', { class: 'tr', text: RK[i.risk] })) : null;
@@ -739,7 +769,7 @@ function hostRow(x) {
     : h('div', { class: 'hacts' }, h('button', { class: 'btn sm', title: 'Stop every future request to ' + x.host + ' from any tab', text: 'Block', onclick: e => { e.stopPropagation(); rule('block'); } }),
       h('button', { class: 'btn sm', title: 'Answer future requests to ' + x.host + ' with an empty harmless reply, so pages keep working but nothing is sent', text: 'Redirect to empty', onclick: e => { e.stopPropagation(); rule('redirect'); } }));
   return h('div', { class: 'item hasTip', tabindex: '0', 'aria-label': i ? i.name + '. ' + i.what + ' ' + i.lines.join(' ') : x.host },
-    h('div', { class: 'hline' }, h('b', { class: 'hn', text: x.host }), h('span', { class: 'pill', text: x.party === 'first' ? 'this site' : 'third-party' }), x.tracker ? h('span', { class: 'pill', style: 'background:#fde2e2;color:#9b1c1c', text: 'tracker' }) : null, x.local ? h('span', { class: 'pill', text: 'local' }) : null, i && i.risk !== 'low' && x.party !== 'first' ? h('span', { class: 'pill rk ' + i.risk, text: i.pill || (i.risk === 'high' ? 'higher risk' : 'check') }) : null),
+    h('div', { class: 'hline' }, h('b', { class: 'hn', text: x.host }), h('span', { class: 'pill', text: x.party === 'first' ? 'this site' : 'third-party' }), x.tracker ? h('span', { class: 'pill', style: 'background:#fde2e2;color:#9b1c1c', text: 'tracker' }) : null, x.local ? h('span', { class: 'pill', text: 'local' }) : null, i && x.party !== 'first' && !x.local && i.risk === 'low' && i.owner ? h('span', { class: 'pill', text: i.owner }) : null, i && i.risk !== 'low' && x.party !== 'first' ? h('span', { class: 'pill rk ' + i.risk, text: i.pill || (i.risk === 'high' ? 'higher risk' : 'check') }) : null),
     h('div', { class: 'hint', text: x.requests + ' sent (' + fmt(x.sent) + ')' + (x.cookies ? ', ' + x.cookies + ' with cookies' : '') + (x.referer ? ', ' + x.referer + ' told it the previous site' : '') + (x.blocked ? ', ' + x.blocked + ' blocked' : '') + (x.insecure ? ', NOT encrypted' : '') }), acts, tip);
 }
 let histRange = '10';
@@ -942,7 +972,7 @@ function drawPanel() {
         repDays.days.forEach((d, i) => {
           const t = d.totals;
           body.append(dayGroup('rep:' + d.day, dayLabel(d.day), t.hosts + ' hosts · ' + fmt(t.sent), i === 0,
-            [h('div', { class: 'hint', text: t.thirdPartyHosts + ' third-party, ' + t.trackerHosts + ' known trackers, ' + t.requests + ' requests, ' + t.cookiesSent + ' with cookies, ' + t.blocked + ' blocked.' }), d.rows.map(hostRow),
+            [h('div', { class: 'hint', text: t.thirdPartyHosts + ' third-party, ' + t.trackerHosts + ' known trackers, ' + t.requests + ' requests, ' + t.cookiesSent + ' with cookies, ' + t.blocked + ' blocked.' }), ownerButton(d.rows), d.rows.map(hostRow),
               confirmBtn('Clear this day', 'rd:' + d.day, () => call('report:clear', { scope: 'day', day: d.day }).then(loadReport))]));
         });
         if (repDays.days.length) body.append(h('div', { class: 'row' }, confirmBtn('Clear the whole report', 'rdall', () => call('report:clear', { scope: 'days' }).then(loadReport), 'btn dng'),
@@ -955,7 +985,7 @@ function drawPanel() {
         h('div', { class: 'item' }, h('b', { text: 'This page talked to ' + t.hosts + ' hosts' }),
           h('div', { class: 'hint', text: t.thirdPartyHosts + ' belong to other companies (third-party), ' + t.trackerHosts + ' are known trackers.' }),
           h('div', { class: 'hint', text: t.requests + ' requests sent, about ' + fmt(t.sent) + ' leaving your computer. ' + t.cookiesSent + ' carried cookies. ' + t.blocked + ' were blocked' + (t.insecure ? '. ' + t.insecure + ' were not encrypted.' : '.') })),
-        h('div', { class: 'sec' }, h('h3', { text: 'Where it went' }), r.rows.length ? r.rows.map(hostRow) : h('div', { class: 'hint', text: 'Nothing sent yet. Load a page.' })),
+        h('div', { class: 'sec' }, h('h3', { text: 'Where it went' }), ownerButton(r.rows), r.rows.length ? r.rows.map(hostRow) : h('div', { class: 'hint', text: 'Nothing sent yet. Load a page.' })),
         h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Save report as text file', onclick: () => call('report:export', reportScope).then(n => n && toast('Saved ' + n + ' in Downloads')) }), confirmBtn('Clear', 'rclear', () => call('report:clear', { scope: reportScope }).then(loadReport), 'btn dng')),
         h('div', { class: 'sec' }, h('h3', { text: 'What the browser does by itself' }), h('ul', { class: 'hint', style: 'padding-left:18px;margin:0' }, r.browser.map(x => h('li', { text: x })))),
         h('div', { class: 'sec' }, h('h3', { text: 'Not covered here' }), h('ul', { class: 'hint', style: 'padding-left:18px;margin:0' }, r.notCovered.map(x => h('li', { text: x })))));
@@ -1086,7 +1116,7 @@ window.silo.on('dl-done', () => dlPop(true)); $('#setbtn').onclick = () => openP
 $('#pclose').onclick = closePanel;
 window.silo.on('state', s => { S = s; render(); });
 window.silo.on('toast', toast);
-window.silo.on('pc-new', d => { if (d && d.open) thrOpen.pc = true; if (panel === 'threat') loadThreat(true); });
+window.silo.on('pc-new', d => { if (d && d.open) thrOpen.pc = true; if (d && d.trusted) thrOpen.trusted = true; if (panel === 'threat') loadThreat(true); });
 window.silo.on('typed-new', () => { if (panel === 'threat') loadThreat(true); });
 /* A tab that tried to reach another tab: it shakes and a small 3D note rises above it.
    On the note, the status word (Blocked) opens a list: Blocked, Allowed, Info. Clicking the rest of the note opens Containers & guard at that entry. */

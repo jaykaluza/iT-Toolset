@@ -851,3 +851,32 @@ test('Is this you?: right, wrong, late and repeated codes, and which setting cha
   for (const p of [{ httpsOnly: false }, { askMe: false }, { cookieMode: 'all' }, { askSites: [] }, { ytdlpPath: 'C:\\x.exe' }, { proxy: { rule: 'socks5://x:1' } }, { proxy: { killSwitch: false } }]) assert.ok(weaker(cur, p), JSON.stringify(p));
   for (const p of [{ httpsOnly: true }, { blockTrackers: false }, { cookieMode: 'none' }, { askSites: ['a.com', 'b.com'] }, { theme: {} }, { quic: false }, { proxy: { enabled: false } }, null]) assert.equal(weaker(cur, p), '', JSON.stringify(p));
 });
+
+test('links rewritten by email security: the real address is read, and only from the real services', () => {
+  const { unwrap } = require('../src/mailwrap'), b = u => encodeURIComponent(Buffer.from(u).toString('base64')), so = (u, host) => 'https://' + (host || 'us-west-2.protection.sophos.com') + '/?d=x.example&u=' + b(u) + '&i=NWY=&t=Q2E=&h=ab&s=AVNP';
+  assert.deepEqual(unwrap(so('https://example.org/a?b=1&c=ü')), { vendor: 'Sophos', url: 'https://example.org/a?b=1&c=%C3%BC' });
+  assert.equal(unwrap('https://nam02.safelinks.protection.outlook.com/?url=' + encodeURIComponent(so('https://example.org/x')) + '&data=1').url, 'https://example.org/x');   // one inside the other
+  assert.equal(unwrap('https://urldefense.com/v3/__https://example.org/r?u=1__;!!abc').url, 'https://example.org/r?u=1'); assert.equal(unwrap('https://urldefense.proofpoint.com/v2/url?u=https-3A__example.org_a&d=x').url, 'https://example.org/a');
+  assert.equal(unwrap('https://linkprotect.cudasvc.com/url?a=https%3a%2f%2fexample.org%2fa&c=E').url, 'https://example.org/a'); assert.deepEqual(unwrap('https://protect-us.mimecast.com/s/abc?domain=example.org'), { vendor: 'Mimecast', url: 'https://example.org/' });
+  for (const h of ['protection.sophos.com.evil.example', 'sophos.evil.example', 'evilprotection.sophos.com.co', 'xprotection-sophos.com']) assert.equal(unwrap(so('https://microsoft.com/', h)), null, h);
+  assert.equal(unwrap('http://us-west-2.protection.sophos.com/?u=' + b('https://example.org/')), null); assert.equal(unwrap('https://us-west-2.protection.sophos.com/?u=' + b('javascript:alert(1)')).url, ''); assert.equal(unwrap('https://us-west-2.protection.sophos.com/').url, ''); assert.equal(unwrap('https://example.org/'), null); assert.equal(unwrap('x'), null);
+  assert.equal(require('../src/mailcheck').unwrap(so('https://example.org/a')).wrapper, 'Sophos email security'); assert.equal(require('../src/mailcheck').unwrap('https://sophos.evil.example/?url=https://microsoft.com/').wrapper, '');
+});
+
+test('active sign-ins: what counts as one, how it can be stolen, phishing resistance', () => {
+  const G = require('../src/signins'), v = 'x'.repeat(30), c = (domain, name, value) => G.classify({ domain, name, value: value || v });
+  assert.equal(c('.login.microsoftonline.com', 'ESTSAUTH').issuer, 'Microsoft'); assert.equal(c('login.microsoftonline.com', 'buid'), null); assert.equal(c('.google.com', 'SID').issuer, 'Google'); assert.equal(c('google.com.evil.example', 'SID').sure, false);
+  assert.equal(c('example.com', 'sessionid').sure, false); for (const n of ['csrf_token', '_ga', 'theme', 'cookie_consent_session']) assert.equal(c('example.com', n), null, n); assert.equal(c('example.com', 'sid', 'short'), null);
+  assert.equal(G.method(['fido', 'mfa']).level, 'yes'); assert.equal(G.method(['pwd', 'mfa']).level, 'no'); assert.equal(G.method(['pwd']).level, 'no'); assert.equal(G.method(['rsa', 'mfa']).level, 'unknown'); assert.equal(G.method([]).level, 'unknown');
+  assert.equal(G.theft({ store: 'cookie', httpOnly: true }).level, 'possible'); assert.equal(G.theft({ store: 'cookie' }).level, 'easy'); assert.equal(G.theft({ store: 'local' }).level, 'easy'); assert.equal(G.theft({ store: 'local', enc: true }).level, 'possible'); assert.equal(G.theft({ store: 'local', bound: true }).level, 'hard');
+});
+
+test('who owns a server: built-in names, certificate, registration record', () => {
+  const S = require('../src/siteinfo'), d = (host, own) => S.describeHost({ host, party: 'third', requests: 1 }, own), org = (org, issuer) => ({ cert: { org, issuer: issuer || 'DigiCert' } });
+  for (const h of ['graph.microsoft.com', 'arc.msn.com', 'titles.prod.mos.microsoft.com', 'loki.delve.office.com', 'na01.safelinks.protection.outlook.com']) assert.ok(d(h).known && /Microsoft/.test(d(h).name), h);
+  for (const h of ['graph.microsoft.com.evil.example', 'evilmicrosoft.com', 'constructor', 'x.toString']) assert.equal(d(h).known, false, h);
+  let r = d('api.acme.example', org('Acme Ltd')); assert.equal(r.pill, 'owner: Acme Ltd'); assert.equal(r.risk, 'low'); assert.equal(r.canLookup, false);
+  r = d('shop.azurewebsites.net', org('Microsoft Corporation')); assert.match(r.pill, /^hosted by Microsoft/); assert.equal(r.risk, 'med'); r = d('www.acme.example', org('Cloudflare, Inc.')); assert.match(r.pill, /^hosted by/);
+  r = d('www.acme.example', { reg: { owner: 'Acme', registered: '2001-01-01T00:00:00Z' } }); assert.equal(r.pill, 'registered to Acme'); assert.equal(r.risk, 'med');
+  r = d('www.acme.example', { reg: { owner: 'Microsoft', registered: new Date(Date.now() - 3 * 864e5).toISOString() } }); assert.equal(r.risk, 'high'); assert.equal(d('www.acme.example').canLookup, true);
+});

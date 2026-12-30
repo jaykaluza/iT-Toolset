@@ -10,6 +10,7 @@ function drawLink(d) {
   const h = mk('h1'); h.append('Where this link goes ', pill(d.level)); const x = mk('button', 'x', '\u2715'); x.type = 'button'; x.title = 'Close'; x.setAttribute('aria-label', 'Close'); x.onclick = () => window.lnkApi.close(); h.append(x); f.append(h);
   if (d.canBack) { const b = mk('button', 'back', '\u2039 All flagged links'); b.type = 'button'; b.onclick = async () => { await window.lnkApi.back(); sig = ''; tick(); }; f.append(b); }
   if (d.text) f.append(mk('p', 'start', 'The page calls it: \u201c' + d.text + '\u201d'));
+  if (d.wrapped) f.append(mk('p', 'mut', 'Rewritten by ' + d.wrapped.vendor + ' (email security), which checks it when you open it.' + (d.wrapped.url ? ' It leads to: ' + d.wrapped.url.slice(0, 300) : ' It does not show where it leads.')));
   if (d.busy && !d.hops.length) f.append(mk('p', 'busy', 'Following the link without opening it'));
   else {
     const ol = mk('ol', 'path');
@@ -34,6 +35,7 @@ function drawLink(d) {
   }
   const c1 = mk('button', '', 'Copy link'); c1.type = 'button'; c1.onclick = async () => { await window.lnkApi.copy(d.url); c1.textContent = 'Copied'; }; acts.append(c1);
   if (d.final && d.final !== d.url) { const c2 = mk('button', '', 'Copy final address'); c2.type = 'button'; c2.onclick = async () => { await window.lnkApi.copy(d.final); c2.textContent = 'Copied'; }; acts.append(c2); }
+  if (d.trust && !d.busy) { const t = mk('button', '', 'Trust ' + d.trust + '\u2026'); t.type = 'button'; t.title = 'Silos stops warning about it. You can undo this in the page-safety panel.'; t.onclick = () => window.lnkApi.trust(); acts.append(t); }
   f.append(acts); return f;
 }
 function drawPage(d) {

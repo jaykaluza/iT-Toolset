@@ -94,7 +94,7 @@ function summarizeJwt(j, now) {
   const isId = !!(p.nonce || p.at_hash || (!p.scp && !p.roles && p.name && /^[0-9a-f-]{36}$/i.test(aud)) && !j.header.typ);
   const exp = p.exp ? p.exp * 1000 : 0, iat = p.iat ? p.iat * 1000 : 0; const amr = Array.isArray(p.amr) ? p.amr : [];
   const appid = p.appid || p.azp || '';
-  return { type: isId ? 'id' : 'access', audience: aud, audienceName: AUD[aud] || AUD[aud.replace(/\/$/, '')] || '', tenant: p.tid || '', issuer: String(p.iss || '').replace(/https:\/\/[^/]+\//, '').split('/')[0] ? String(p.iss) : '', user: p.upn || p.preferred_username || p.unique_name || p.email || '', name: p.name || '', scopes, roles, app: appid, appName: APPS[appid] || '', issuedAt: iat, expires: exp, minutesLeft: exp ? Math.round((exp - now) / 60000) : null, ageText: iat ? ago(now - iat) : '', mfa: amr.includes('mfa'), amr, deviceBound: !!p.deviceid, ipaddr: p.ipaddr || '', version: p.ver || '', idtyp: p.idtyp || '' };
+  return { type: isId ? 'id' : 'access', audience: aud, audienceName: AUD[aud] || AUD[aud.replace(/\/$/, '')] || '', tenant: p.tid || '', issuer: String(p.iss || '').replace(/https:\/\/[^/]+\//, '').split('/')[0] ? String(p.iss) : '', user: p.upn || p.preferred_username || p.unique_name || p.email || '', name: p.name || '', scopes, roles, app: appid, appName: APPS[appid] || '', issuedAt: iat, expires: exp, minutesLeft: exp ? Math.round((exp - now) / 60000) : null, ageText: iat ? ago(now - iat) : '', mfa: amr.includes('mfa'), amr, deviceBound: !!p.deviceid, bound: !!p.cnf, key: String(p.uti || p.jti || [aud, p.iat, p.exp, p.scp].join('|')).slice(0, 300), ipaddr: p.ipaddr || '', version: p.ver || '', idtyp: p.idtyp || '' };
 }
 function explainJwt(s) {
   const out = [];
@@ -104,7 +104,7 @@ function explainJwt(s) {
   if (s.appName || s.app) out.push('Issued to the app: ' + (s.appName || s.app) + '.');
   if (s.expires) out.push(s.minutesLeft > 0 ? 'Valid for about ' + s.minutesLeft + ' more minutes' + (s.ageText ? ' (issued ' + s.ageText + ' ago).' : '.') : 'Already expired.');
   if (s.mfa) out.push('Two-step sign-in was used to get it. A thief using a stolen copy skips that step.');
-  if (s.deviceBound) out.push('Tied to a registered device, which makes stolen copies harder to reuse.');
+  if (s.deviceBound) out.push('You signed in from a device registered with your company. That alone does not stop a stolen copy from working.');
   return out;
 }
 function analyzeAuthorize(url) {

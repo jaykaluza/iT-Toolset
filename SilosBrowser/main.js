@@ -216,6 +216,7 @@ function badNetwork(ses, host, proxied) {
   return ses.resolveHost(host).then(r => { const bad = (r.endpoints || []).some(e => feeds.checkIp(e.address)); if (netSeen.size > 5000) netSeen.clear(); netSeen.set(host, { bad, t: Date.now() }); return bad; }).catch(() => false);
 }
 const netTold = new Set();
+const mailwrap = require('./src/mailwrap');
 const trusted = host => (S().trustedSites || []).some(t => host === t || host.endsWith('.' + t));
 /* Press and hold / "Check something else": follow the redirects by itself (no cookies, only to public hosts), check every step, and keep the whole chain with the result.
    It lives in memory with the other results (never saved to disk) and is erased with "Clear" or when Silos closes. */
@@ -241,7 +242,43 @@ async function autoFollow(r, auto) {
     r.follow = { busy: false, partial: hops.some(p => /^Not followed/.test(p.note)), redirected, hops, final: last ? last.url : r.url, verdict: worst, tips };
   } catch (e) { r.follow = { busy: false, redirected: false, hops: [], error: String(e.message || e).slice(0, 100), tips: [] }; }
 }
-function assessUrlFull(url) { const a = phish.assessUrl(url, { feed: feedFor(url) }); if (a.host && trusted(a.host)) { a.trusted = true; } return a; }
+const trustedUrl = url => { const h = policy.hostOf(url); return (!!h && trusted(h)) || (S().trustedLinks || []).includes(url); };
+function assessUrlFull(url) {
+  const a = phish.assessUrl(url, { feed: feedFor(url) }), w = mailwrap.unwrap(url);
+  if (w) {   // a link rewritten by an email security service: its own look is normal, so the address inside is judged instead
+    const own = a.reasons.filter(r => !['embedded', 'long', 'subs', 'hyphens', 'prefill', 'short'].includes(r.code)), inner = w.url ? phish.assessUrl(w.url, { feed: feedFor(w.url) }) : null;
+    a.reasons = [...own, ...(inner && !trustedUrl(w.url) ? inner.reasons : []), { level: 'info', code: 'wrapped', text: 'This link was rewritten by ' + w.vendor + ' to check it when it is opened.' + (w.url ? ' It leads to ' + policy.hostOf(w.url) + '.' : ' The service does not show where it leads.') }];
+    Object.assign(a, phish.verdictOf(a.reasons), { wrapped: w }); if (trustedUrl(url) && (!inner || inner.verdict !== 'danger')) a.trusted = true; return a;
+  }
+  if (a.host && trustedUrl(url)) a.trusted = true; return a;
+}
+/* Trusting links: the host whose warning it is, or the exact link where the host is shared by everybody (link shorteners, free hosting). '' = there is nothing to trust. */
+function trustTarget(url) {
+  if (!/^https?:\/\//i.test(url || '')) return null; const f = (linkChains.get(url) || {}).r, hops = (f && f.follow && f.follow.hops) || [], bad = hops.find((h, i) => i > 0 && h.assess && !h.assess.trusted && phish.verdictOf((h.assess.reasons || []).filter(x => x.code !== 'short')).verdict !== 'ok');
+  const w = mailwrap.unwrap(url), own = linkVerdictFor(url, linkText(url), '', false).static !== 'ok' || !bad, u = own ? (w && w.url) || url : bad.url, p = phish.parts(u), h = policy.hostOf(u); if (!p || !h) return null;
+  return policy.sharedHost(h) || phish.SHORTENERS.has(p.host) || phish.SHORTENERS.has(p.reg) ? { link: u, label: 'this exact link' } : { host: h, label: 'links to ' + h };
+}
+const linkText = url => { for (const t of tabs.values()) { const e = t.links && t.links.get(url); if (e) return e.text; } return ''; };
+const isTrustedTarget = t => !!t && (t.host ? trusted(t.host) : (S().trustedLinks || []).includes(t.link));
+function trustChanged() {
+  store.save(); for (const { r } of linkChains.values()) for (const h of (r.follow && r.follow.hops) || []) h.assess = assessUrlFull(h.url);
+  for (const t of tabs.values()) { if (t.threat) t.threat.trusted = trusted(t.threat.host || policy.hostOf(t.url || '')); if (t.links) { linkVerdicts.forEach((v, k) => { if (v.tabId === t.id) linkVerdicts.delete(k); }); scanLinks(t); } } pushState();
+}
+async function trustAdd(t, reasons, danger) {
+  if (!t) return false; if (isTrustedTarget(t)) return true; const s = S(), what = t.host ? 'links to ' + t.host : 'the link ' + t.link.slice(0, 120);
+  if (danger && s.askMe === false) { const r = await dialog.showMessageBox(win, { type: 'warning', title: 'Trust this link?', message: 'Silos found signs of danger in ' + what + '.', detail: (reasons || []).join('\n') + '\n\nOnly trust it if you are sure who runs it.', buttons: ['Cancel', 'Trust it'], defaultId: 0, cancelId: 0, noLink: true }); if (r.response !== 1) return false; }
+  if (!await askYou({ key: danger ? '' : 'settings', what: 'Someone wants Silos to stop warning about ' + what + '.', more: (reasons || []).length ? 'Silos warned because:\n' + reasons.map(r => '\u2022 ' + r).join('\n') : '' })) return false;
+  if (t.host) s.trustedSites = [...new Set([...(s.trustedSites || []), t.host])].slice(-200); else s.trustedLinks = [...new Set([...(s.trustedLinks || []), t.link])].slice(-200);
+  note('Trusted links', t.host || policy.hostOf(t.link), 'done'); trustChanged(); toUi('toast', 'Silos will not warn about ' + (t.host ? 'links to ' + t.host : 'that link') + ' any more. You can undo it in the page-safety panel.'); return true;
+}
+function trustLinkFrom(url, text) { const v = linkVerdictFor(url, text || linkText(url), '', false); return trustAdd(trustTarget(url), v.reasons.filter(r => !/^Path:/.test(r)), v.level === 'danger'); }
+/* menu entries for a link: only when there is a warning to switch off, or a trust to take back */
+function trustItems(url) {
+  const t = trustTarget(url); if (!t) return []; const e = linkVerdicts.get(url);
+  if (isTrustedTarget(t)) return [{ label: 'Stop trusting ' + t.label, click: () => trustRemove(t.host || t.link) }];
+  return (e && e.level !== 'ok') || linkVerdictFor(url, linkText(url), '', false).level !== 'ok' ? [{ label: 'Trust ' + t.label + '\u2026', click: () => { trustLinkFrom(url); } }] : [];
+}
+function trustRemove(v) { const s = S(); s.trustedSites = (s.trustedSites || []).filter(x => x !== v); s.trustedLinks = (s.trustedLinks || []).filter(x => x !== v); note('Stopped trusting', policy.hostOf(v) || v, 'done'); trustChanged(); return true; }
 function setThreat(tab, a, showPanel) {
   const prev = tab.threat; tab.threat = a; if (a && a.verdict === 'danger' && (!prev || prev.verdict !== 'danger')) note('Warned about a dangerous page', a.host || policy.hostOf(tab.url), a.trusted ? 'you had marked it trusted' : 'warned');
   const bad = a && a.verdict !== 'ok' && !a.trusted; const key = a ? a.url + '|' + a.verdict : '';
@@ -360,7 +397,7 @@ const pathText = f => ((f && f.hops) || []).map(h => h.url).join('  \u2192  ');
 function linkVerdictFor(href, text, pageHost, hidden) {
   const reg = h => policy.registrable(h) || h;
   const ctx = { reg, brandOf: h => { const b = phish.brandOfHost(h); return b ? b.name : ''; }, pageHost };
-  const a = assessUrlFull(href), s = linkscan.analyze({ href, text, hidden }, ctx);
+  const a = assessUrlFull(href), w = a.wrapped, s = a.trusted || (w && (!w.url || trustedUrl(w.url))) ? { level: 'ok', notes: [] } : linkscan.analyze({ href: w ? w.url : href, text, hidden }, ctx);   // the text is compared with where the link really leads
   const host = policy.hostOf(href);
   const staticLevel = a.trusted ? 'ok' : phish.verdictOf((a.reasons || []).filter(x => x.code !== 'short')).verdict;
   const reasons = [...(a.trusted ? [] : (a.reasons || []).filter(x => x.code !== 'short' && (x.level === 'high' || x.level === 'warn')).map(x => x.text)), ...s.notes];
@@ -688,7 +725,7 @@ function lnkData() {
     const pageHost = tab ? policy.hostOf(tab.url || '') : '', e = tab && tab.links && tab.links.get(st.url);
     const own = linkVerdictFor(st.url, (e && e.text) || '', pageHost, !!(e && e.hidden));
     const hops = f && f.hops ? f.hops.map(h => ({ url: h.url, status: h.status, note: h.note || '', level: hopLevel(h.assess), reasons: ((h.assess && !h.assess.trusted && h.assess.reasons) || []).filter(x => x.code !== 'short' && (x.level === 'high' || x.level === 'warn')).map(x => x.text).slice(0, 3) })) : [];
-    return { mode: 'link', url: st.url, text: (e && e.text) || '', ask: !!st.ask, busy: !st.ask && (!f || !!f.busy), error: (f && f.error) || '', hops, final: f ? f.final : '', redirected: !!(f && f.redirected), level: own.level, notes: own.reasons, tips: f && !f.busy ? f.tips : [], canBack: !!st.back };
+    return { mode: 'link', url: st.url, text: (e && e.text) || '', ask: !!st.ask, busy: !st.ask && (!f || !!f.busy), error: (f && f.error) || '', hops, final: f ? f.final : '', redirected: !!(f && f.redirected), level: own.level, wrapped: (() => { const w = mailwrap.unwrap(st.url); return w ? { vendor: w.vendor, url: w.url } : null; })(), trust: (() => { const t = trustTarget(st.url); return t && !isTrustedTarget(t) && (own.level !== 'ok') ? t.label : ''; })(), notes: own.reasons, tips: f && !f.busy ? f.tips : [], canBack: !!st.back };
   }
   const tab = st.tab; if (!tab || tab.wc.isDestroyed()) return { mode: 'page', scanned: false, total: 0, flagged: [], pageUrl: '' };
   const all = tab.links ? [...tab.links.values()] : [];
@@ -721,6 +758,7 @@ ipcMain.handle('lnkpop:show', (e, href) => {
   const r = linkFollowFor(href); lnkState = { mode: 'link', url: href, r, tab, back: true }; lnkStart(); return true;
 });
 ipcMain.handle('lnkpop:follow', e => { if (!lnkOk(e) || !lnkState || lnkState.mode !== 'link') return false; lnkState.ask = false; lnkState.r.follow = null; autoFollow(lnkState.r); return true; });
+ipcMain.handle('lnkpop:trust', e => { if (!lnkOk(e) || !lnkState || lnkState.mode !== 'link') return false; const url = lnkState.url, text = (lnkState.tab && lnkState.tab.links && lnkState.tab.links.get(url) || {}).text; if (lnkWin && !lnkWin.isDestroyed()) lnkWin.close(); trustLinkFrom(url, text); return true; });
 ipcMain.handle('lnkpop:back', e => { if (!lnkOk(e) || !lnkState) return false; lnkState = { mode: 'page', tab: lnkState.tab }; return true; });
 const lnkAllowed = u => { const st = lnkState; if (!st || st.mode !== 'link' || typeof u !== 'string' || !/^https?:\/\//i.test(u)) return false; const f = st.r.follow; return u === st.url || !!(f && f.hops && f.hops.some(h => h.url === u)); };
 ipcMain.handle('lnkpop:open', (e, u) => { if (!lnkOk(e) || !lnkAllowed(u)) return false; const tab = lnkState.tab; createTab({ url: u, container: tab && !tab.wc.isDestroyed() ? tab.container : 'iso', proxied: tab ? tab.proxied : false }); if (lnkWin && !lnkWin.isDestroyed()) lnkWin.close(); return true; });
@@ -1020,7 +1058,7 @@ function m365Request(d, tab, bodyText) {
 function m365Headers(d, tab, h) {
   const host = policy.hostOf(d.url); const authKey = Object.keys(h).find(k => k.toLowerCase() === 'authorization'); const auth = authKey ? String(h[authKey]) : '';
   if (m365.isMicrosoftHost(host)) {
-    if (/^Bearer\s+eyJ/.test(auth) && tab) { const tok = auth.replace(/^Bearer\s+/, ''); if (!secrets.has(tok)) { const j = m365.decodeJwt(tok); if (j && /windows\.net|microsoftonline|microsoft\.com/i.test(String(j.payload.iss || ''))) { const s = m365.summarizeJwt(j); addToken(tab, { kind: s.type, title: s.type === 'id' ? 'ID token' : 'Access token', via: 'sent to ' + host, summary: s, lines: m365.explainJwt(s) }, tok); } } }
+    if (/^Bearer\s+eyJ/.test(auth) && tab) { const tok = auth.replace(/^Bearer\s+/, ''); if (!secrets.has(tok)) { const j = m365.decodeJwt(tok); if (j && /windows\.net|microsoftonline|microsoft\.com/i.test(String(j.payload.iss || ''))) { const s = m365.summarizeJwt(j); addToken(tab, { kind: s.type, title: s.type === 'id' ? 'ID token' : 'Access token', via: 'sent to ' + host, summary: s, lines: m365.explainJwt(s), jwt: { header: { typ: j.header.typ, alg: j.header.alg }, payload: j.payload }, page: policy.hostOf(tab.url || ''), tokHost: host }, tok); } } }
     return false;
   }
   if (secrets.size) { const id = m365.findLeak(Object.values(h).map(String).join('\n'), secretsFor(d.url)); if (id) return leakBlock(tab, d, 'in the request headers', id); }
@@ -1591,12 +1629,13 @@ function wireTab(tab) {
       }
     });
     cw.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url) && Date.now() - childInput < 2500) createTab({ url, container: tab.container, proxied: tab.proxied }); return { action: 'deny' }; });
-    const popupFlood = titleGuard(cw.webContents); cw.webContents.on('page-title-updated', e => { if (popupFlood()) e.preventDefault(); });
+    const popupFlood = titleGuard(cw); cw.on('page-title-updated', e => { if (popupFlood()) e.preventDefault(); });
     cw.on('will-navigate', (e, url) => { try { if (!/^https?:/i.test(cw.getURL()) || m365.isAuthHost(policy.hostOf(url)) || m365.isAuthHost(policy.hostOf(cw.getURL()))) return;   // the first step out of the blank window is the page's own doing
       if (policy.registrable(policy.hostOf(url)) !== policy.registrable(policy.hostOf(cw.getURL())) && !(m365.isM365Host(policy.hostOf(url)) && m365.isM365Host(policy.hostOf(cw.getURL())))) { e.preventDefault(); if (/^https?:/i.test(url) && Date.now() - childInput < 2500) createTab({ url, container: tab.container, proxied: tab.proxied }); } } catch (er) { e.preventDefault(); } });
     const showPopupMenu = p => {
       const items = [];
       if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Open link in a new tab', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied }) }, { label: 'Open link in a new silo tab', click: () => createTab({ url: p.linkURL, container: 'iso', proxied: tab.proxied }) }, { label: 'Copy link address', click: () => clipboard.writeText(p.linkURL) }, { label: 'Check this link\u2019s safety', click: () => { const lr = analyzeText(p.linkURL, 'link you right-clicked'); showPopupReport(cw, 'Link check', [resultItem(lr)]); } }, { type: 'separator' });
+      if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push(...trustItems(p.linkURL));
       if (p.mediaType === 'image' && p.srcURL) items.push({ label: 'Analyze image / read QR code', click: async () => { try { const ir = imageReport(await fetchImageBuf(tab, p.srcURL), 'image in the message window'); showPopupReport(cw, 'Picture check', [resultItem(ir)].concat((ir.qr || []).map(id => scanResults.find(x => x.id === id)).filter(Boolean).map(resultItem))); } catch (er) { showPopupReport(cw, 'Picture check', [{ v: 'suspicious', title: 'Could not read that image: ' + er.message }]); } } }, { type: 'separator' });
       if (p.isEditable) items.push({ role: 'cut' }, { role: 'copy' }, { role: 'paste' }); else if (p.selectionText !== undefined ? p.selectionText : true) items.push({ role: 'copy' });
       items.push({ role: 'selectAll' }, { type: 'separator' }, { label: 'Scan this window for QR codes', click: () => scanVisible({ wc: cw }, cw) }, { label: 'Check this page\u2019s safety', click: () => popupSafety(cw) }, { label: 'Print\u2026', click: () => { try { cw.print(); } catch (er) { /* closed */ } } }, { label: 'Reload', click: () => cw.reload() });
@@ -1620,7 +1659,7 @@ function wireTab(tab) {
       if (p.selectionText) items.push({ label: 'Send selection to ' + tab.container + ' vault', click: () => { vault.put(tab.container, lab, p.selectionText, { from: tab.topHost }); toUi('toast', 'Stored encrypted in the ' + tab.container + ' vault. Only tabs in this container can paste it.'); } });
       const its = vault.list(tab.container); if (p.isEditable && its.length) items.push({ label: 'Paste from ' + tab.container + ' vault', submenu: its.slice(0, 8).map(i => ({ label: i.preview.slice(0, 40) || '(empty)', click: () => { const v = vault.get(tab.container, i.id); if (v != null) { tab.wc.send('typed:allow', v); tab.wc.insertText(v); } } })) }); }
     if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Where does this link go?\u2026', click: () => openLinkPopup(tab, { mode: 'link', url: p.linkURL }) });
-    if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Check this link\u2019s safety', click: () => { const lr = analyzeText(p.linkURL, 'link you right-clicked'); autoFollow(lr); toUi('hold-result', { ids: [lr.id], text: p.linkURL }); } });
+    if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Check this link\u2019s safety', click: () => { const lr = analyzeText(p.linkURL, 'link you right-clicked'); autoFollow(lr); toUi('hold-result', { ids: [lr.id], text: p.linkURL }); } }, ...trustItems(p.linkURL));
     if (p.mediaType === 'image' && p.srcURL) items.push({ label: 'Analyze image / read QR code', click: async () => { try { const ir = imageReport(await fetchImageBuf(tab, p.srcURL), 'image on ' + (tab.topHost || 'page')); toUi('hold-result', { ids: [ir.id], text: /^https?:/i.test(p.srcURL) ? p.srcURL : '' }); } catch (er) { toUi('toast', 'Could not read that image: ' + er.message); } } }, { type: 'separator' });
     if (p.mediaType === 'video' || p.mediaType === 'audio') {
       /* Same as the download-arrow pane: the page is handed to the video tool, which fetches the best picture and sound and joins them. A plain link to the file is only the fallback. */
@@ -2265,6 +2304,15 @@ async function shotByScrolling(t, screens) {
   openShotViewer(pv.png, t, cut, { files, perPart, dir, w: W, heights, prevW: pv.pw, prevH: pv.ph }, pagePx);
   return { ok: true, width: W, height: H, cut, screens: n };
 }
+/* The panel around a point: a tall part of the page with another tall part beside it (folders, message list, open message), whether or not it has anything to scroll. Columns inside a scrolling text, such as
+   a newsletter in two columns, are not panels, so the search starts at the scrolling area around the click. Without a neighbour, that area or the frame itself counts, unless it is nearly the whole page. */
+const FIND_PANEL_JS = (x, y) => '(()=>{const X=' + (+x || 0) + ',Y=' + (+y || 0) + ',vw=innerWidth,vh=innerHeight;let e=document.elementFromPoint(X,Y);while(e&&e.shadowRoot){const i=e.shadowRoot.elementFromPoint(X,Y);if(!i||i===e)break;e=i}if(!e)return null;' +
+  'const up=n=>n.assignedSlot||n.parentElement||(n.getRootNode().host||null),root=n=>!n||n===document.body||n===document.documentElement;' +
+  'const box=n=>{const b=n.getBoundingClientRect(),x=Math.max(0,b.x),y=Math.max(0,b.y);return{x,y,w:Math.min(vw,b.right)-x,h:Math.min(vh,b.bottom)-y}},part=b=>b.w*b.h/(vw*vh);' +
+  'const beside=(n,b)=>!!n.parentNode&&[...n.parentNode.children].some(s=>{if(s===n||getComputedStyle(s).visibility==="hidden")return false;const c=box(s);return c.w>=100&&c.h>=vh*.4&&(c.x>=b.x+b.w-4||c.x+c.w<=b.x+4)});' +
+  'let from=null;for(let n=e;!root(n);n=up(n)){const b=box(n);if(/^(IFRAME|EMBED|OBJECT)$/.test(n.tagName)||(/(auto|scroll)/.test(getComputedStyle(n).overflowY)&&b.w>=100&&b.h>=vh*.35&&part(b)<.8)){from=n;break}}' +
+  'let hit=null;for(let n=from||e;!root(n);n=up(n)){const b=box(n);if(part(b)>=.9)break;if(b.w>=100&&b.h>=vh*.5&&beside(n,b)){hit=b;break}}' +
+  'if(!hit&&from){const b=box(from);if(part(b)<.97)hit=b}return hit&&Object.assign({vw,vh},hit)})()';
 async function screenshotPage(t, mode) {
   mode = mode || 'full'; const panelAsked = mode === 'panel'; if (panelAsked) mode = 'visible';   // the panel clicked in, or everything when there is none
   if (!t || t.wc.isDestroyed() || t.special || !/^https?:/i.test(t.url || '')) { toUi('toast', 'Open a web page first, then take the screenshot.'); return { ok: false }; }
@@ -2280,12 +2328,11 @@ async function screenshotPage(t, mode) {
         await new Promise(r2 => setTimeout(r2, 120));   // let the dimming box disappear before the picture is taken
       }
       let pane = false;
-      /* Web mail keeps the message in a frame (the reading pane). If the last click was inside a frame, a plain screenshot is of that pane, not the whole window. */
       if (mode === 'visible' && !rect && t.lastClick) {
         try {
           const z = t.wc.getZoomFactor ? t.wc.getZoomFactor() : 1;
-          const r = await quick(t.wc.executeJavaScript('(()=>{const e=document.elementFromPoint(' + Math.round(t.lastClick.x / z) + ',' + Math.round(t.lastClick.y / z) + ');let f=e&&((e.closest&&e.closest("iframe,embed,object"))||(/^(IFRAME|EMBED|OBJECT)$/.test(e.tagName)?e:null));if(!f&&e){let best=null,ba=0,n=e;while(n&&n!==document.documentElement&&n!==document.body){const c=getComputedStyle(n);if(/(auto|scroll)/.test(c.overflowY)&&n.scrollHeight>n.clientHeight+20){const bb=n.getBoundingClientRect();const a=bb.width*bb.height;if(bb.width>=150&&bb.height>=100&&a<innerWidth*innerHeight*0.97&&a>ba){best=n;ba=a}}n=n.parentElement}f=best}if(!f)return null;const b=f.getBoundingClientRect();return{x:b.x,y:b.y,w:b.width,h:b.height,vw:innerWidth,vh:innerHeight}})()'), 800);
-          if (r && r.w > 150 && r.h > 100 && r.w * r.h < r.vw * r.vh * 0.97) { const x0 = Math.max(0, r.x), y0 = Math.max(0, r.y); rect = { x: Math.round(x0 * z), y: Math.round(y0 * z), width: Math.max(1, Math.round((Math.min(r.vw, r.x + r.w) - x0) * z)), height: Math.max(1, Math.round((Math.min(r.vh, r.y + r.h) - y0) * z)) }; pane = true; toUi('toast', 'Captured the panel you clicked in. Choose "Everything on screen now" for all of it.'); }
+          const r = await quick(t.wc.executeJavaScript(FIND_PANEL_JS(t.lastClick.x / z, t.lastClick.y / z)), 3000);   // a busy page such as Outlook may take a moment
+          if (r && r.w >= 100 && r.h > 100) { const x0 = Math.max(0, r.x), y0 = Math.max(0, r.y); rect = { x: Math.round(x0 * z), y: Math.round(y0 * z), width: Math.max(1, Math.round((Math.min(r.vw, r.x + r.w) - x0) * z)), height: Math.max(1, Math.round((Math.min(r.vh, r.y + r.h) - y0) * z)) }; pane = true; toUi('toast', 'Captured the panel you clicked in. Choose "Everything on screen now" for all of it.'); }
         } catch (e) { /* the whole window */ }
       }
       if (panelAsked && !pane) toUi('toast', 'No separate panel was clicked, so this is everything on screen.');
@@ -3436,7 +3483,13 @@ handle('threat:follow', async url => { const hops = await followChain(String(url
 handle('frames:highlight', async on => { const t = tabs.get(activeId); if (!t) return false; const code = '(()=>{' + HIDDEN_JS + 'let n=0;document.querySelectorAll("iframe").forEach(f=>{' + (on ? 'if(f.dataset.siloHl){n++;return}if(!hidden(f))return;f.dataset.siloHl=f.getAttribute("style")||"-";f.style.cssText="display:block!important;visibility:visible!important;opacity:1!important;width:160px!important;height:48px!important;outline:3px dashed #e5484d!important;background:#fff3!important;position:relative!important;z-index:2147483647!important";f.title="Invisible frame: "+(f.src||"");n++' : 'if(f.dataset.siloHl!==undefined){const o=f.dataset.siloHl;if(o==="-")f.removeAttribute("style");else f.setAttribute("style",o);delete f.dataset.siloHl}') + '});return n})()'; return t.wc.executeJavaScriptInIsolatedWorld(1005, [{ code }]).catch(() => 0); });
 handle('frames:remove', async () => { const t = tabs.get(activeId); if (!t) return 0; const code = '(()=>{' + HIDDEN_JS + 'let n=0;document.querySelectorAll("iframe").forEach(f=>{if(f.dataset.siloHl!==undefined||hidden(f)){f.remove();n++}});return n})()'; const n = await t.wc.executeJavaScriptInIsolatedWorld(1005, [{ code }]).catch(() => 0); if (t.threat) t.threat.frames = []; pushState(); return n; });
 handle('frames:blockAll', rule => { const t = tabs.get(activeId); if (!t || !t.threat) return 0; const r = store.data.hostRules = store.data.hostRules || {}; let n = 0; for (const f of t.threat.frames || []) { if (!r[f.host]) { r[f.host] = rule === 'redirect' ? 'redirect' : 'block'; n++; } } store.save(); pushState(); return n; });
-handle('threat:trust', host => { host = String(host || '').toLowerCase(); if (!/^[a-z0-9.-]+$/.test(host)) { toUi('toast', 'There is no website address to trust on this page.'); return false; } const s = S(); s.trustedSites = [...new Set([...(s.trustedSites || []), host])].slice(-200); store.save && store.save(); const t = tabs.get(activeId); if (t && t.threat) t.threat.trusted = true; pushState(); return true; });
+handle('threat:trust', async host => {
+  host = String(host || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/?#].*$/, '').replace(/^\*?\./, ''); if (!/^(?=.{4,253}$)([a-z0-9-]+\.)+[a-z0-9-]{2,}$/.test(host) || policy.registrable(host) !== host && !host.endsWith('.' + policy.registrable(host))) { toUi('toast', 'That is not a website address. Example: example.com'); return false; }
+  if (policy.sharedHost(host) || phish.SHORTENERS.has(host)) { toUi('toast', 'Anyone can publish under ' + host + ', so it cannot be trusted as a whole. Right-click a link to trust just that one.'); return false; }
+  const a = phish.assessUrl('https://' + host + '/', { feed: feedFor('https://' + host + '/') }), t = tabs.get(activeId), here = t && t.threat && t.threat.host === host ? t.threat : null;
+  return trustAdd({ host }, [...(here && here.reasons || []), ...a.reasons].filter(r => r.level === 'high' || r.level === 'warn').map(r => r.text).slice(0, 5), a.verdict === 'danger' || !!(here && here.verdict === 'danger'));
+});
+handle('threat:untrust', v => trustRemove(String(v || '')));
 handle('threat:leave', () => { const t = tabs.get(activeId); if (t) { t.threat = null; if (tabs.size > 1) closeTab(t.id); else { t.wc.loadURL('about:blank'); } } pushState(); });
 handle('threat:feeds:update', async () => { if (!feeds) return null; const r = await updateFeeds(); feeds.loadMine().then(() => { if (abuseSources().some(s => feeds.age(s.id) > 3600e3)) return syncMine(true); }).catch(() => {}); return r; });   // your own lists follow in the background, at most hourly
 handle('feeds:key', async key => {
@@ -3629,8 +3682,57 @@ handle('vault:putSelection', async () => { const x = vaultCtx(); if (!x) return 
 handle('vault:putText', text => { const x = vaultCtx(); if (!x || !String(text || '').trim()) return { error: 'Nothing to store.' }; vault.put(x.c, x.label, String(text), { from: 'typed here' }); return { ok: true }; });
 handle('vault:paste', id => { const x = vaultCtx(); if (!x) return false; const t = vault.get(x.c, id); if (t == null) { toUi('toast', 'That item has expired.'); return false; } x.t.wc.focus(); x.t.wc.send('typed:allow', t); x.t.wc.insertText(t); return true; });
 handle('vault:remove', id => { const x = vaultCtx(); if (x) vault.remove(x.c, id); });
-handle('m365:get', () => ({ tokens: tokens.slice(0, 40), log: m365log.slice(0, 40), protect: S().protectM365 !== false, container: M365C, activeId, tabs: [...tabs.values()].filter(t => t.m365).map(t => ({ id: t.id, title: t.title, container: t.container })) }));
-handle('m365:clear', () => { tokens.length = 0; secrets.clear(); m365log.length = 0; pushState(); });
+/* Sign-ins active now: every silo's cookie store, tokens kept by open pages, and Microsoft tokens seen in requests. Values stay out of the answer. */
+const signins = require('./src/signins'); let signCache = null;
+async function signinList() {
+  if (signCache && Date.now() - signCache.t < 3000) return signCache.v;
+  const now = Date.now(), live = [...tabs.values()].filter(t => t.wc && !t.wc.isDestroyed() && !t.special), out = [], cName = c => c === 'iso' ? 'Isolated' : c;
+  const tabInfo = t => ({ id: t.id, title: String(t.title || t.url || 'Tab').slice(0, 80), host: policy.hostOf(t.url || '') });
+  const jars = store.data.containers.map(c => ({ container: c.name, disk: true, ses: session.fromPartition('persist:silo-c-' + slug(c.pslug || c.name)), tabs: live.filter(t => t.container === c.name) }));
+  for (const t of live) if (t.container === 'iso') jars.push({ container: 'iso', disk: false, ses: t.wc.session, tabs: [t] });
+  const seenAmr = new Map();   // container -> how the newest Microsoft token says you signed in
+  await Promise.all(jars.map(async (jar, n) => {
+    const list = await jar.ses.cookies.get({}).catch(() => []), groups = new Map();
+    for (const c of list) {
+      const k = signins.classify(c); if (!k || (c.expirationDate && c.expirationDate * 1000 < now)) continue;
+      const dom = c.domain.replace(/^\./, ''), exp = c.expirationDate ? c.expirationDate * 1000 : 0, fits = t => { const h = policy.hostOf(t.url || ''); return h === dom || (!c.hostOnly && h.endsWith('.' + dom)); };
+      const gk = k.group || ''; if (gk && groups.has(gk)) { const g = groups.get(gk); g.names.push(c.name); if (!c.httpOnly) g.httpOnly = false; g.expires = Math.max(g.expires, exp); for (const t of jar.tabs) if (fits(t) && !g.tabs.some(x => x.id === t.id)) g.tabs.push(tabInfo(t)); continue; }
+      const r = { id: 'c' + n + '|' + c.domain + '|' + c.path + '|' + c.name, type: 'cookie', issuer: k.issuer, title: k.title, what: k.what, power: k.power, sure: k.sure, host: dom, names: [c.name], store: 'cookie', httpOnly: !!c.httpOnly, secure: !!c.secure, sameSite: c.sameSite, expires: exp, disk: jar.disk && !!exp, container: jar.container, tabs: jar.tabs.filter(fits).map(tabInfo), others: 0 };
+      if (gk) groups.set(gk, r); out.push(r);
+    }
+  }));
+  const keys = new Map(), addJwt = (t, host, j, extra) => {
+    const s = j ? m365.summarizeJwt(j, now) : null, type = extra.type === 'refreshtoken' ? 'refresh' : extra.type === 'accesstoken' ? 'access' : extra.type === 'idtoken' ? 'id' : extra.type === 'jwt' ? (s && (s.scopes.length || s.roles.length) ? 'access' : 'jwt') : extra.type;
+    const exp = (s && s.expires) || extra.expires || 0, ms = m365.isMicrosoftHost(host) || (s && /(windows\.net|microsoftonline\.com|microsoft\.com)/i.test((() => { try { return new URL(s.issuer).hostname; } catch (e) { return ''; } })()));
+    const key = t.container + (t.container === 'iso' ? t.id : '') + '|' + host + '|' + type + '|' + (s ? s.key : extra.target + '|' + extra.clientId + '|' + exp + (extra.enc ? '|' + extra.n : '')), had = keys.get(key);
+    if (had) { if (!had.tabs.some(x => x.id === t.id)) had.tabs.push(tabInfo(t)); return; }
+    const app = m365.knownApp(extra.clientId || (s && s.app)) || (s && s.app) || extra.clientId || '', svc = s ? s.audienceName || (type === 'id' ? '' : s.audience) : (() => { const m = /https:\/\/([^/\s]+)/.exec(extra.target || ''); return m ? m[1] : ''; })();
+    const r = { id: 'j' + key, type, issuer: ms ? 'Microsoft' : policy.registrable(host) || host, title: signins.TYPE[type] + (svc ? ' for ' + svc : type === 'id' && app ? ' for ' + app : '') + (extra.enc ? ' (stored scrambled)' : ''), what: signins.KIND[type], power: type === 'id' ? 'low' : type === 'jwt' ? 'medium' : type === 'refresh' ? 'critical' : 'high', sure: type !== 'jwt', host, issuedBy: s ? s.issuer.slice(0, 200) : '', names: [], store: extra.where, enc: !!extra.enc, bound: !!(extra.bound || (s && s.bound)), expires: exp, disk: extra.where === 'local' && t.container !== 'iso', container: t.container, tabs: [tabInfo(t)], others: 0, app: String(app).slice(0, 120), user: s ? String(s.user).slice(0, 200) : '', tenant: s ? String(s.tenant).slice(0, 80) : '', ip: s ? String(s.ipaddr).slice(0, 60) : '', amr: s ? s.amr.slice(0, 10).map(String) : [], issuedAt: s ? s.issuedAt : 0, scopes: s ? s.scopes.slice(0, 30) : [] };
+    r.ended = exp && exp < now ? 'expired' : extra.gone ? 'gone' : ''; keys.set(key, r); out.push(r);
+    if (ms && s && s.amr.length) { const o = seenAmr.get(t.container + (t.container === 'iso' ? t.id : '')); if (!o || o.at < s.issuedAt) seenAmr.set(t.container + (t.container === 'iso' ? t.id : ''), { at: s.issuedAt, amr: r.amr }); }
+  };
+  await Promise.all(live.filter(t => /^https?:/i.test(t.url || '')).map(async t => {
+    const got = await Promise.race([t.wc.executeJavaScriptInIsolatedWorld(LINK_WORLD, [{ code: signins.COLLECT }]).catch(() => []), new Promise(r => setTimeout(() => r([]), 1500))]), host = policy.hostOf(t.url);
+    if (Array.isArray(got)) got.slice(0, 60).forEach((x, n) => { try { if (x && /^(local|session)$/.test(x.where) && /^(refreshtoken|accesstoken|idtoken|jwt)$/.test(x.type)) addJwt(t, host, x.jwt, { where: x.where, type: x.type, target: String(x.target || ''), clientId: String(x.clientId || ''), expires: Number(x.expires) || 0, enc: x.enc === true, bound: x.bound === true, n }); } catch (e) { /* a page can put anything in its storage */ } });
+  }));
+  for (const k of tokens) if (k.summary && k.jwt) {
+    if ([...keys.entries()].some(([key, r]) => r.container === k.container && key.endsWith('|' + k.summary.type + '|' + k.summary.key))) continue;
+    const t = tabs.get(k.tabId), here = t && t.wc && !t.wc.isDestroyed() && policy.registrable(policy.hostOf(t.url || '')) === policy.registrable(k.page || '');
+    const before = out.length; addJwt(here ? t : { id: k.tabId, container: k.container, title: '', url: '' }, k.page || k.tokHost, k.jwt, { where: 'memory', type: k.summary.type, target: '', clientId: '', gone: !here });
+    if (!here && out.length > before) out[out.length - 1].tabs = [];
+  }
+  for (const r of out) {
+    if (r.container !== 'iso') r.others = live.filter(t => t.container === r.container && !r.tabs.some(x => x.id === t.id)).length;
+    const own = r.amr && r.amr.length ? r.amr : null, from = !own && r.issuer === 'Microsoft' && r.type !== 'id' ? seenAmr.get(r.container + (r.container === 'iso' && r.tabs[0] ? r.tabs[0].id : '')) : null;
+    r.method = signins.method(own || (from && from.amr)); if (from) r.method = { level: r.method.level, text: r.method.text + ' (Taken from the newest Microsoft token in this silo.)' };
+    r.theft = signins.theft(r); r.containerName = cName(r.container); r.typeName = signins.TYPE[r.type]; r.kindText = signins.KIND[r.type];
+  }
+  const P = { critical: 0, high: 1, medium: 2, low: 3 }; out.sort((a, b) => P[a.power] - P[b.power] || String(a.title).localeCompare(b.title));
+  const v = { active: out.filter(r => !r.ended).slice(0, 120), ended: out.filter(r => r.ended).slice(0, 40) }; signCache = { t: now, v }; return v;
+}
+handle('m365:get', async () => ({ signins: await signinList(), codes: tokens.filter(t => /^url-/.test(t.kind)).slice(0, 20).map(t => ({ title: t.title, via: t.via, t: t.t, lines: t.lines })), log: m365log.slice(0, 40), protect: S().protectM365 !== false, container: M365C }));
+handle('m365:clear', () => { m365log.length = 0; for (let i = tokens.length - 1; i >= 0; i--) if ((/^url-/.test(tokens[i].kind) && Date.now() - tokens[i].t > 600000) || (tokens[i].summary && tokens[i].summary.expires < Date.now())) { const id = tokens[i].id; tokens.splice(i, 1); for (const [v, x] of secrets) if (x === id) secrets.delete(v); }   // what is still valid stays guarded
+  signCache = null; pushState(); });
 handle('pin:toggle', () => { const t = tabs.get(activeId); if (!t || !/^https?:/i.test(t.url || '')) return false; const pins = store.data.pins = store.data.pins || []; const i = pins.findIndex(p => p.url === t.url); if (i >= 0) pins.splice(i, 1); else if (pins.length >= 100) { toUi('toast', 'Speed dial is full (100 pinned sites). Unpin one first.'); return false; } else pins.push({ url: t.url, title: cleanTitle(t.title, t.url) }); store.save(); for (const x of tabs.values()) if (x.special === 'newtab') x.wc.loadURL(newTabPage()); pushState(); return i < 0; });
 handle('pin:remove', url => { store.data.pins = (store.data.pins || []).filter(p => p.url !== url); store.save(); for (const x of tabs.values()) if (x.special === 'newtab') x.wc.loadURL(newTabPage()); pushState(); });
 const geoBusy = new Set();
@@ -3653,21 +3755,44 @@ handle('pw:forget', () => { delete S().pwSites; if (store.save) store.save(); fo
 handle('history:clearAll', () => { if (hist) hist.clearPages(); });
 const HISTORY_RANGES = [10, 30, 60, 90, 60 * 24, 60 * 24 * 3, 60 * 24 * 30];   // minutes: 10, 30, 60, 90 minutes, 24 hours, 3 days, a month
 handle('history:clearSince', min => { if (!hist) return 0; if (min === 'all') { const n = hist.pages.length; hist.clearPages(); return n; } return HISTORY_RANGES.includes(min) ? hist.clearPagesSince(min * 60000) : 0; });
-handle('report:days', () => ({ days: hist ? hist.reportDays().map(d => Object.assign(d, { rows: d.rows.map(r => Object.assign({ info: siteinfo.describeHost(r), rule: hostRuleOf(r.host) }, r)) })) : [], keep: S().keepHistory }));
+handle('report:days', () => ({ days: hist ? hist.reportDays().map(d => Object.assign(d, { rows: d.rows.map(r => Object.assign({ info: siteinfo.describeHost(r, ownerFacts(r.host)), rule: hostRuleOf(r.host) }, r)) })) : [], keep: S().keepHistory }));
 handle('report:clear', req => {
   const scope = req && req.scope;
   if (scope === 'tab') { const t = tabs.get(activeId); if (t) t.traffic = new report.Traffic(); }
   else if (scope === 'all') tabs.forEach(t => { t.traffic = new report.Traffic(); });
   else if (scope === 'day' && hist && /^\d{4}-\d{2}-\d{2}$/.test(req.day)) hist.clearReportDay(req.day);
-  else if (scope === 'days' && hist) hist.clearReport();
+  else if (scope === 'days' && hist) { hist.clearReport(); store.data.siteOwners = {}; store.save(); }   // the looked-up names say where you have been, so they go too
   pushState(); return true;
+});
+/* Who owns a server: first what its certificate says (it is already here, nothing is looked up), then the public registration record, only when you ask for it. */
+function ownerFacts(host) {
+  const c = certs.get(String(host).toLowerCase()), dom = policy.registrable(host);
+  return { cert: c && c.org && c.verification === 'net::OK' ? { org: c.org.slice(0, 80), issuer: String(c.issuerOrg || c.issuerCn).slice(0, 80) } : null, reg: (store.data.siteOwners || {})[dom] || null };
+}
+let ownerBusy = false;
+handle('owner:lookup', async hosts => {
+  if (ownerBusy || !Array.isArray(hosts)) return { done: 0, failed: 0 }; ownerBusy = true; let done = 0, failed = 0;
+  try {
+    const doms = [...new Set(hosts.slice(0, 200).map(h => String(h).toLowerCase()).filter(h => /^(?=.{4,253}$)([a-z0-9_-]+\.)+[a-z0-9-]{2,}$/.test(h) && !policy.isPrivateHost(h) && siteinfo.describeHost({ host: h, party: 'third' }, ownerFacts(h)).canLookup).map(policy.registrable))].slice(0, 25), ses = await appSession(tabs.get(activeId));
+    for (let i = 0; i < doms.length; i += 3) await Promise.all(doms.slice(i, i + 3).map(async dom => {
+      try {
+        const res = await ses.fetch(RDAP_BASE + '/domain/' + encodeURIComponent(dom), { credentials: 'omit', headers: { accept: 'application/rdap+json, application/json' }, signal: AbortSignal.timeout(9000) });
+        if (!res.ok && res.status !== 404) throw new Error('HTTP ' + res.status); const rd = res.ok ? emailc.parseRdap(await res.json()) : null;
+        if (rd && rd.domain && rd.domain !== dom) throw new Error('answer for another name');
+        const o = store.data.siteOwners = store.data.siteOwners || {}; o[dom] = { owner: String((rd && rd.owner) || '').slice(0, 80), registered: String((rd && rd.registered) || '').slice(0, 40), registrar: String((rd && rd.registrar) || '').slice(0, 80), t: Date.now() };
+        const ks = Object.keys(o); if (ks.length > 500) for (const k of ks.sort((a, b) => o[a].t - o[b].t).slice(0, ks.length - 500)) delete o[k]; done++;
+      } catch (e) { failed++; }
+    }));
+    store.save();
+  } finally { ownerBusy = false; }
+  return { done, failed };
 });
 function trafficFor(scope) {
   if (scope === 'days') return { title: 'all recorded days', t: hist ? hist.allTraffic() : new report.Traffic() };
   if (scope === 'all') return { title: 'all open tabs', t: report.merge([...tabs.values()].map(t => t.traffic)) };
   const t = tabs.get(activeId); return { title: t ? (t.title || t.url) : 'tab', t: t ? t.traffic : new report.Traffic() };
 }
-handle('report:get', scope => { const { t } = trafficFor(scope); return { rows: t.rows().slice(0, 200).map(r => Object.assign({ info: siteinfo.describeHost(r), rule: hostRuleOf(r.host) }, r)), totals: t.totals(), browser: report.BROWSER_ITSELF, notCovered: report.NOT_COVERED }; });
+handle('report:get', scope => { const { t } = trafficFor(scope); return { rows: t.rows().slice(0, 200).map(r => Object.assign({ info: siteinfo.describeHost(r, ownerFacts(r.host)), rule: hostRuleOf(r.host) }, r)), totals: t.totals(), browser: report.BROWSER_ITSELF, notCovered: report.NOT_COVERED }; });
 handle('report:export', async scope => {
   if (!await askYou({ key: 'export', what: 'Someone is saving your privacy report to a file.' })) throw new Error('Not confirmed. Nothing was exported.');
   const { title, t } = trafficFor(scope); const dir = app.getPath('downloads');
@@ -3921,6 +4046,8 @@ function buildMenu() {
       { label: 'Scan this page for QR codes', accelerator: ctrl + '+Shift+Q', click: () => { const t = act(); if (t) scanVisible(t); } },
       { label: 'Check this page\u2019s safety', accelerator: ctrl + '+Shift+Y', click: () => toUi('open-panel', 'threat') },
       { label: 'Check this PC\u2026', click: () => { toUi('pc-new', { open: true }); toUi('open-panel', 'threat'); pcCheck(false); } },
+      { label: 'Trusted sites and links\u2026', click: () => { toUi('pc-new', { trusted: true }); toUi('open-panel', 'threat'); } },
+      { label: 'Sign-ins and tokens\u2026', click: () => toUi('open-panel', 'm365') },
       { label: 'Downloads', accelerator: ctrl + '+J', click: () => toUi('open-panel', 'downloads') },
       { label: 'History', accelerator: ctrl + '+H', click: () => toUi('open-panel', 'history') },
       { label: 'What am I sending? (inspector)', accelerator: ctrl + '+Shift+E', click: () => toUi('open-panel', 'inspect') },

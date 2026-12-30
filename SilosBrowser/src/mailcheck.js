@@ -147,11 +147,12 @@ function readHtml(html) {
 /* Mail scanners wrap links so they can check them later; the real destination is inside. */
 function unwrap(href) {
   let u; try { u = new URL(href); } catch (e) { return { url: href, wrapper: '' }; }
+  const w = require('./mailwrap').unwrap(href); if (w && w.url) return { url: w.url, wrapper: w.vendor === 'Microsoft Safe Links' ? w.vendor : w.vendor === 'Proofpoint' ? 'Proofpoint URL Defense' : w.vendor + ' email security' };
   const h = u.hostname.toLowerCase();
-  if (/safelinks\.protection\.outlook\.com$/.test(h) || /\.protection\.outlook\.com$/.test(h)) { const t = u.searchParams.get('url'); if (t) return { url: t, wrapper: 'Microsoft Safe Links' }; }
+  if (/(^|\.)protection\.outlook\.com$/.test(h)) { const t = u.searchParams.get('url'); if (t) return { url: t, wrapper: 'Microsoft Safe Links' }; }
   if (/(^|\.)urldefense\.(com|proofpoint\.com)$/.test(h)) { const m = /\/v[23]\/__(.+?)__/.exec(u.pathname + u.search); if (m) return { url: m[1], wrapper: 'Proofpoint URL Defense' }; const t = u.searchParams.get('u'); if (t) return { url: t.replace(/-/g, '%').replace(/_/g, '/'), wrapper: 'Proofpoint URL Defense' }; }
   if (/(^|\.)google\.[a-z.]+$/.test(h) && u.pathname === '/url') { const t = u.searchParams.get('q') || u.searchParams.get('url'); if (t) return { url: t, wrapper: 'a Google redirect' }; }
-  if (/(^|\.)(mimecast|barracudanetworks|sophos|trendmicro|ironscales)/.test(h)) { const t = u.searchParams.get('url') || u.searchParams.get('u') || u.searchParams.get('domain'); if (t && /^https?:/i.test(t)) return { url: t, wrapper: 'a mail-security scanner' }; }
+  if (/(^|\.)(mimecast|barracudanetworks|sophos|trendmicro|ironscales)\.com$/.test(h)) { const t = u.searchParams.get('url') || u.searchParams.get('u') || u.searchParams.get('domain'); if (t && /^https?:/i.test(t)) return { url: t, wrapper: 'a mail-security scanner' }; }
   return { url: href, wrapper: '' };
 }
 
