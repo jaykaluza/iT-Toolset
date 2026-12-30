@@ -880,3 +880,11 @@ test('who owns a server: built-in names, certificate, registration record', () =
   r = d('www.acme.example', { reg: { owner: 'Acme', registered: '2001-01-01T00:00:00Z' } }); assert.equal(r.pill, 'registered to Acme'); assert.equal(r.risk, 'med');
   r = d('www.acme.example', { reg: { owner: 'Microsoft', registered: new Date(Date.now() - 3 * 864e5).toISOString() } }); assert.equal(r.risk, 'high'); assert.equal(d('www.acme.example').canLookup, true);
 });
+
+test('sign-ins: protection advice fits the type, the issuer and the state', () => {
+  const G = require('../src/signins'), A = o => G.advice(Object.assign({ type: 'cookie', issuer: 'Microsoft', host: 'login.microsoftonline.com', names: ['ESTSAUTH'], sure: true, container: 'Microsoft 365', tenant: '', theft: { level: 'possible' }, method: { level: 'no' } }, o)), has = (l, re) => l.some(x => re.test(x));
+  let a = A({ names: ['ESTSAUTHPERSISTENT'] }); assert.ok(has(a.protect, /Stay signed in/) && has(a.protect, /passkey/) && has(a.stolen, /IT team/) && a.admin.length); assert.match(a.page.url, /mysignins/);
+  a = A({ method: { level: 'yes' } }); assert.ok(!has(a.protect, /passkey/) && !has(a.protect, /Stay signed in/)); a = A({ host: 'login.live.com' }); assert.equal(a.admin.length, 0); assert.match(a.page.url, /account\.microsoft/);
+  a = A({ type: 'access', issuer: 'example.com', host: 'app.example.com', names: [], container: 'iso', theft: { level: 'easy' } }); assert.equal(a.page, null); assert.ok(has(a.protect, /Close the tab/) && has(a.protect, /Scripts on app/) && has(a.stolen, /stops working by itself/)); assert.equal(a.admin.length, 0);
+  a = A({ ended: 'expired' }); assert.equal(a.protect.length, 1); assert.equal(a.stolen.length, 0); assert.ok(has(A({ sure: false, issuer: 'x.example', host: 'x.example' }).protect, /First find out/));
+});

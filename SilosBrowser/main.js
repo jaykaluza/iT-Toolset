@@ -3725,7 +3725,7 @@ async function signinList() {
     if (r.container !== 'iso') r.others = live.filter(t => t.container === r.container && !r.tabs.some(x => x.id === t.id)).length;
     const own = r.amr && r.amr.length ? r.amr : null, from = !own && r.issuer === 'Microsoft' && r.type !== 'id' ? seenAmr.get(r.container + (r.container === 'iso' && r.tabs[0] ? r.tabs[0].id : '')) : null;
     r.method = signins.method(own || (from && from.amr)); if (from) r.method = { level: r.method.level, text: r.method.text + ' (Taken from the newest Microsoft token in this silo.)' };
-    r.theft = signins.theft(r); r.containerName = cName(r.container); r.typeName = signins.TYPE[r.type]; r.kindText = signins.KIND[r.type];
+    r.theft = signins.theft(r); r.containerName = cName(r.container); r.typeName = signins.TYPE[r.type]; r.advice = signins.advice(r); r.kindText = signins.KIND[r.type];
   }
   const P = { critical: 0, high: 1, medium: 2, low: 3 }; out.sort((a, b) => P[a.power] - P[b.power] || String(a.title).localeCompare(b.title));
   const v = { active: out.filter(r => !r.ended).slice(0, 120), ended: out.filter(r => r.ended).slice(0, 40) }; signCache = { t: now, v }; return v;

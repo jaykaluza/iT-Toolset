@@ -59,4 +59,33 @@ function theft(x) {
 }
 const TYPE = { access: 'Access token', id: 'ID token', refresh: 'Refresh token', cookie: 'Session cookie', jwt: 'Token' };
 const KIND = { access: 'Opens one service as you, usually for about an hour.', id: 'Tells an app who you are. It does not open your data by itself.', refresh: 'Gets new access tokens without asking you to sign in again. It lasts longer, so it is worth more to a thief.', cookie: 'Shows the site that you already signed in, so it does not ask again.', jwt: 'A signed note the site keeps in your browser. It may or may not be a sign-in.' };
-module.exports = { classify, COLLECT, collect, method, theft, TYPE, KIND };
+/* Where each company lists your sessions and lets you end them */
+const PERSONAL = '9188040d-6c67-4c5b-b112-36a304b66dad';   // the "company" id Microsoft uses for personal accounts
+function securityPage(r) {
+  if (r.issuer === 'Microsoft') return r.tenant === PERSONAL || /(^|\.)live\.com$/.test(r.host) ? { name: 'Microsoft account security', url: 'https://account.microsoft.com/security' } : { name: 'Microsoft security info', url: 'https://mysignins.microsoft.com/security-info' };
+  if (r.issuer === 'Google') return { name: 'Google devices and sessions', url: 'https://myaccount.google.com/device-activity' };
+  if (r.issuer === 'GitHub') return { name: 'GitHub sessions', url: 'https://github.com/settings/sessions' };
+  return null;
+}
+/* How to look after this sign-in. r: a row of the list, with its theft and method answers. */
+function advice(r) {
+  const protect = [], stolen = [], admin = [], ms = r.issuer === 'Microsoft', page = securityPage(r), work = ms && page.url.includes('mysignins'), iso = r.container === 'iso';
+  if (r.ended === 'expired') return { protect: ['Nothing to do. It has expired, so a copy is normally of no use.'], stolen, admin, page: null };
+  if (!r.sure) protect.push('First find out if you are signed in to ' + r.host + '. If not, there is nothing to protect.');
+  if (r.type === 'id') protect.push('Do not send it to anyone or paste it into a website that "decodes" tokens. It shows your name and account.');
+  else if (r.type !== 'cookie') protect.push('Never paste it anywhere, and never paste code into the browser console because a page or a caller told you to. That is a common way to steal tokens.');
+  if (r.type === 'cookie' && r.names.includes('ESTSAUTHPERSISTENT')) protect.push('Answer No to "Stay signed in?". Then you get a cookie that ends with the browser session instead of this long-lasting one.');
+  protect.push(iso ? 'Close the tab when you are done. That erases the copy in Silos.' : 'Sign out on the site when you are done, above all on a shared computer. Closing the tab leaves it here.');
+  if (r.theft.level === 'easy' && !r.bound) protect.push('Scripts on ' + r.host + ' can read it, and you cannot change that. Keep the visit short and sign out afterwards.');
+  if (!iso) protect.push('Use the \u201c' + r.container + '\u201d silo only for sites that belong there, and open links from email in an Isolated tab.');
+  if (r.method.level !== 'yes') protect.push('Sign in with a passkey or security key if ' + r.issuer + ' offers it. A fake sign-in page cannot use those.');
+  protect.push('Keep Windows and your virus protection up to date, and do not run programs you are not sure of. Malware on the computer can take a sign-in whatever the browser does.');
+  if (r.type === 'access') stolen.push('It stops working by itself' + (r.expires ? ' when it ends (see above)' : ', usually after about an hour') + '. Signing out may not cancel a copy before then, so also do the next steps.');
+  stolen.push(page ? 'Open ' + page.name + (work ? ' and choose Sign out everywhere.' : ' and end the sessions you do not know.') : 'Look in the account or security settings of ' + r.host + ' for "sign out of all devices" and use it.');
+  stolen.push('Change your password from a computer you trust.');
+  if (ms || r.issuer === 'Google' || r.type === 'refresh') stolen.push('Check for things a thief leaves behind: new sign-in methods, connected apps' + (ms || r.issuer === 'Google' ? ', and mail forwarding or inbox rules' : '') + '.');
+  if (work) { stolen.push('Tell your IT team at once. They can cancel all your sessions.');
+    admin.push('Require phishing-resistant sign-in (passkeys, security keys, Windows Hello) with a Conditional Access authentication strength.', 'Require a compliant or company-joined device, so a copy used elsewhere cannot renew itself.', 'Shorten the sign-in frequency and turn off persistent browser sessions for sensitive apps.', 'Look at Token Protection in Conditional Access. It ties sign-ins to the device, but covers only some apps, so check that yours are included.', 'Block sign-in with device codes where nobody needs it.'); }
+  return { protect, stolen, admin, page };
+}
+module.exports = { advice, classify, COLLECT, collect, method, theft, TYPE, KIND };

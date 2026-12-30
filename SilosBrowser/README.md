@@ -80,7 +80,7 @@ WebRTC (calls) is not listed. The lists are kept in memory only.
 ## Microsoft 365 protection (key button, appears when relevant)
 - Any Office 365 / Outlook / SharePoint / Entra sign-in is moved into a "Microsoft 365" container before you sign in. Tabs get a 365 chip.
 - Session cookies (ESTSAUTH etc.), access/ID tokens and sign-in codes are recognised, decoded (user, service, app, scopes, expiry, MFA) and explained. Token values are never stored or shown, only a fingerprint.
-- **Sign-ins and tokens** (Tab menu): one section for each active sign-in Silos can see, in every silo. It says who issued it, what type it is, which tabs can use it, whether it is saved on this computer, whether it can be stolen and whether it is phishing-resistant. Only sign-ins inside Silos are listed, and a token that a site keeps hidden in the page cannot be seen.
+- **Sign-ins and tokens** (Tab menu): one section for each active sign-in Silos can see, in every silo. It says who issued it, what type it is, which tabs can use it, whether it is saved on this computer, whether it can be stolen and whether it is phishing-resistant. Only sign-ins inside Silos are listed, and a token that a site keeps hidden in the page cannot be seen. **How to protect it** gives advice for that sign-in and the steps to take if it was stolen.
 - Any request carrying one of those tokens to a non-Microsoft address is cancelled and logged. A password typed into a fake Microsoft page is blocked. Consent-phishing permission requests and device-code pages are flagged.
 
 ## Apps that want your Microsoft 365 sign-in
