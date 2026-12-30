@@ -24,7 +24,7 @@ Security testing: see [PENTEST.md](PENTEST.md) for the attack tools, the procedu
 - **History:** basic history (address, title, time) grouped by day, each day collapsible, with search, per-entry remove, clear a day, clear all, a Keep-history switch and a 7 day / 30 day / 90 day / 1 year retention. Stored only in a private file on this computer.
 - **Privacy report by day:** the privacy report also keeps a per-day record (host names and sizes only), collapsible by day, clearable per day or entirely.
 - **PDF tools:** Ctrl+O opens a PDF file in the built-in viewer (annotate, print, save). The PDF button (shown on PDF tabs) and the Tab menu open PDF tools: organize pages (merge several PDFs, split every N pages, delete, reorder by drag, rotate, insert blank pages, save as a new PDF), convert to Word (.docx: text, headings, bold/italic, bullets, simple tables; pictures and exact layout are not kept) or to text, with English OCR for scanned pages. Everything runs on your PC; nothing is uploaded. Annotations made in the viewer are not included in conversions.
-- **Whole-page screenshot (camera button, Ctrl+Shift+S):** captures the full page (tall pages are stitched), opens a viewer with crop and copy, saves as PDF, PNG, JPG or GIF. **Print** (Ctrl+P) and **Save page as PDF** (Ctrl+Shift+P) are in the Tab menu and right-click menu.
+- **Whole-page screenshot (camera button, Ctrl+Shift+S):** a small window explains each choice: everything on screen now, the entire page from top to bottom, the first screens of a long page, an area you draw, or the panel you clicked in. Long pages are scrolled and joined into one picture. The viewer has crop and copy, asks where to save, saves as PDF, PNG, JPG or GIF. **Print** (Ctrl+P) and **Save page as PDF** (Ctrl+Shift+P) are in the Tab menu and right-click menu.
 - **Full screen:** the ⤢ button or F11 (Esc to leave). Video players' own full-screen button also works and hides the toolbar until you leave.
 - **Bookmarks, search engine choice, downloads list.**
 - **VPN option:** a SOCKS5/HTTPS proxy for browser traffic, with kill switch, WebRTC leak restriction and encrypted DNS. It is NOT a device-wide VPN; use your VPN app for that.
@@ -123,6 +123,12 @@ The Theme button (and View > Theme) switches between light, dark and match-my-PC
 3. In Silos, open **Link, QR & page safety**, unfold **Settings and threat lists**, paste the key and click **Save key**.
 
 The lists then download (they are large, so pages may load slowly meanwhile). After that they update daily, only while the computer is not in use; **Update lists now** fetches them at once. abuse.ch gives free access under its fair use policy; commercial use may need a paid plan.
+
+## Your PC, and "Is this you?"
+
+**Tab > Check this PC** (or "Your PC" in the page-safety panel) looks for drivers between your keyboard and Windows, known keylogger names, remote control programs, weak virus protection, unsigned programs, and anything unusual about Silos itself. Installed releases are also compared, file by file, with the fingerprints published on GitHub for that version. It runs 20 seconds after Silos starts (you can switch that off) and whenever you press Check now. It only reads, and the results stay on your PC. A clean result means nothing known was found: a well-hidden keylogger can escape any check like this. Windows only.
+
+**Is this you?** A program or an AI assistant can click and type as if it were you. Before something risky, Silos shows a five-digit code in a window that ordinary screenshots and screen sharing do not show, so it takes a person at the screen to answer. It asks when a message holds text you did not type or paste, when a send or sign-in button is pressed without your mouse or keyboard, when a protection is turned off, when Silos data is saved to a file, and before signing in on sites you choose. It confirms that moment, not every click: simulated mouse and keyboard input otherwise looks like yours. Pop-out windows are not covered, and screen readers cannot read the code; the page-safety panel has a switch to turn it off.
 
 ## Activity log
 

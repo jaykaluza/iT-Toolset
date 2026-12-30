@@ -48,5 +48,6 @@ jobs:
           if ($env:GITHUB_REF_TYPE -eq 'branch') { $tag = 'browser-drm-v' + (node -p "require('./package.json').version") }
           Get-ChildItem out\Silos-DRM-*.exe | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Out-File -Encoding ascii out\SHA256SUMS-drm.txt
           Get-Content out\SHA256SUMS-drm.txt
+          node scripts/file-list.js out\win-unpacked out\SILOS-FILES-drm.txt out\Silos-DRM-Setup.exe; if ($LASTEXITCODE) { exit 1 }   # Silos compares itself with this list (PC safety check)
           gh release view $tag *> $null; if ($LASTEXITCODE -ne 0) { gh release create $tag --latest=false --target $env:GITHUB_SHA --title "Silos with DRM Enabled $tag" --notes "Windows only. Builds on castLabs Electron so Widevine can be installed. Check SHA256SUMS-drm.txt against your download. See nesiam.com/browser." }
-          gh release upload $tag out\Silos-DRM-Setup.exe out\Silos-DRM-Portable.exe out\SHA256SUMS-drm.txt --clobber
+          gh release upload $tag out\Silos-DRM-Setup.exe out\Silos-DRM-Portable.exe out\SHA256SUMS-drm.txt out\SILOS-FILES-drm.txt --clobber

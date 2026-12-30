@@ -31,7 +31,7 @@ function auditSection(s) {
 }
 function verifyFile() { call('sha:verify').then(r => { if (r && r.msg) { upd.verify = r; drawPanel(); } }); }
 function downloadUpdate() { upd.msg = 'Downloading…'; upd.canDownload = false; drawPanel(); call('update:download').then(r => { upd.msg = r.msg; if (r.ok && r.file) upd.file = r.file; drawPanel(); }); }
-const call = (ch, ...a) => window.silo.invoke(ch, ...a).catch(err => toast(String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '')));
+const call = (ch, ...a) => window.silo.invoke(ch, ...a).catch(err => { const m = String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, ''); toast(m); if (m.startsWith('Not confirmed')) drawPanel(); });
 let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 4000); }
 const active = () => S && S.tabs.find(t => t.id === S.activeId);
 const fmt = n => n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n > 1e3 ? (n / 1e3).toFixed(0) + ' KB' : n + ' B';
@@ -408,7 +408,7 @@ const VRANK = { ok: 0, suspicious: 1, danger: 2 };
 const worstOf = list => list.reduce((w, v) => (VRANK[v] > VRANK[w] ? v : w), 'ok');
 const imgVerdict = r => { const n = (r.image && r.image.notes) || []; return n.some(x => x.level === 'high') ? 'danger' : n.some(x => x.level === 'warn') ? 'suspicious' : 'ok'; };
 const foldSection = (key, name, verdict, ...kids) => {
-  const open = !!thrOpen[key], cls = verdict === 'danger' ? 'danger' : verdict === 'suspicious' ? 'warn' : 'ok', word = verdict === 'danger' ? 'Threat' : verdict === 'suspicious' ? 'Warning' : 'OK';
+  const other = /^none:(.*)$/.exec(verdict), open = !!thrOpen[key], cls = other ? 'none' : verdict === 'danger' ? 'danger' : verdict === 'suspicious' ? 'warn' : 'ok', word = other ? other[1] : verdict === 'danger' ? 'Threat' : verdict === 'suspicious' ? 'Warning' : 'OK';
   return h('div', { class: 'fold ' + cls + (open ? ' open' : '') },
     h('button', { type: 'button', class: 'fh', 'aria-expanded': String(open), title: open ? 'Click to fold' : 'Click to see the details', onclick: () => { thrOpen[key] = !thrOpen[key]; schedulePanel(); } },
       h('span', { class: 'vp ' + cls, text: word }), h('span', { text: name }), h('span', { class: 'ch', text: '\u203a' })),
@@ -429,6 +429,43 @@ function howTo() {
       rows.map(r => h('div', { style: 'margin:0 0 8px' }, h('b', { text: r[0] }), h('div', { text: r[1] }), h('div', { class: 'hint', text: r[2] }))),
       h('div', { class: 'hint', text: 'Dangerous: leave, and type nothing. Be careful: check the address letter by letter. No warning signs: nothing was found, which is not a guarantee.' }),
       h('div', { class: 'hint', text: 'Asked for a password you didn\u2019t expect? Close the tab and go to the site yourself.' })) : null);
+}
+/* Messages that left a page holding text you did not type or paste (this session). */
+function typedSection(set) {
+  const list = thrData.typed || [], on = set.typedCheck !== false;
+  return foldSection('typed', 'Text you did not type' + (list.length ? ' (' + list.length + ')' : ''), list.some(x => x.serious) ? 'suspicious' : 'ok',
+    sw('Tell me about text I did not enter', 'When a message is sent from a text box, Silos says if it held text you did not type, paste or dictate, or invisible characters. It is checked on this computer; what you type is not stored.', on, v => call('settings:set', { typedCheck: v })),
+    list.length ? list.map(x => h('div', { class: 'item' }, h('div', { class: 'hline' }, h('b', { class: 'hn', text: x.host }), h('span', { class: 'hint', text: new Date(x.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })),
+      x.excerpt ? h('div', { class: 'hint', style: 'white-space:pre-wrap;word-break:break-word', text: x.excerpt }) : null, x.findings.map(f => h('div', { class: x.serious ? 'warn warn' : 'hint', text: f }))))
+      : h('div', { class: 'hint', text: on ? 'Nothing found since Silos started.' : 'Switched off.' }),
+    list.length ? h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Clear this list', onclick: () => call('typed:clear').then(() => loadThreat(true)) })) : null);
+}
+/* The code question before risky moments (src/askcode.js) */
+function askSection(set) {
+  const on = set.askMe !== false, sites = set.askSites || [], here = active() && /^https?:/i.test(active().url || '') ? new URL(active().url).hostname : '';
+  return foldSection('ask', 'Is this you?', on ? 'none:On' : 'none:Off',
+    h('div', { class: 'hint', text: 'Why: a program or an AI assistant can click and type as if it were you. Before something risky, Silos shows a code that is hidden from ordinary screenshots and screen sharing, so it takes a person at this screen to answer.' }),
+    sw('Ask me before risky actions', 'Before a message goes out with text you did not type or paste, when a button is pressed without your mouse or keyboard, when a protection is turned off, and when Silos data is saved to a file.', on, v => call('settings:set', { askMe: v })),
+    h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Try it', disabled: !on, onclick: () => call('ask:try').then(ok => toast(ok ? 'That was the right code.' : 'Not confirmed.')) }), here && on ? h('button', { class: 'btn', text: 'Also ask before signing in on ' + here, onclick: () => call('settings:set', { askSites: [...sites, here] }) }) : null),
+    sites.length ? [h('div', { class: 'hint', text: 'Asked before signing in on:' }), sites.map(s => h('div', { class: 'row' }, h('b', { class: 'hn', text: s }), h('button', { class: 'btn sm', text: 'Remove', onclick: () => call('settings:set', { askSites: sites.filter(x => x !== s) }) })))] : null,
+    h('div', { class: 'hint', text: 'It confirms that moment, not every click, and it cannot name the program behind an action. During remote support, you have to type the code yourself.' }));
+}
+/* Signs of a keylogger, remote control, or something changed in or loaded into Silos (src/pccheck.js, src/selfcheck.js). */
+let pcAll = false;
+function pcSection(set) {
+  const pc = thrData.pc || { items: [] }, n = l => pc.items.filter(x => x.level === l).length, bad = n('bad'), look = n('look'), gaps = n('unknown') > 0 || !!pc.msg;
+  const card = x => h('div', { class: 'item' }, h('div', { class: 'hline' }, h('b', { class: 'hn', style: 'white-space:normal;word-break:break-word', text: x.title }), x.level === 'bad' || x.level === 'look' || x.level === 'unknown' ? h('span', { class: 'pill', style: x.level === 'bad' ? 'background:#e5484d;color:#fff' : x.level === 'look' ? 'background:#f5a524;color:#000' : '', text: x.level === 'bad' ? 'Act on this' : x.level === 'look' ? 'Worth a look' : 'Not checked' }) : null),
+    h('div', { class: 'hint', text: x.text }), x.path ? h('div', { class: 'hint', style: 'word-break:break-all', text: x.path }) : null,
+    x.known ? h('div', { class: 'row' }, h('span', { class: 'hint', text: 'You said you know this one.' }), h('button', { class: 'btn sm', text: 'Warn me again', onclick: () => call('pc:trust', x.id, false).then(() => loadThreat(true)) })) : x.canTrust ? h('div', { class: 'row' }, h('button', { class: 'btn sm', text: 'I know this one', title: 'Stops the warning for this exact file. If the file changes, you are told again.', onclick: () => call('pc:trust', x.id, true).then(() => loadThreat(true)) })) : null);
+  const main = pc.items.filter(x => ['bad', 'look', 'unknown'].includes(x.level)), rest = pc.items.filter(x => !['bad', 'look', 'unknown'].includes(x.level));
+  return foldSection('pc', 'Your PC' + (bad + look ? ' (' + (bad + look) + ')' : ''), bad ? 'danger' : look ? 'suspicious' : !pc.at ? 'none:' + (pc.busy ? 'Checking' : 'Not checked') : gaps ? 'none:Incomplete' : 'ok',
+    h('div', { class: 'hint', text: 'Looks for signs of a keylogger, remote control programs, weak virus protection, and changed or unknown files in Silos. It only reads, and the results stay on your PC. The file check downloads a list from GitHub.' }),
+    h('div', { class: 'row' }, h('button', { class: 'btn', id: 'pcgo', disabled: pc.busy, text: pc.busy ? 'Checking\u2026 about 10 seconds' : 'Check now', onclick: () => call('pc:run').then(() => loadThreat(true)) }), pc.at && !pc.busy ? h('span', { class: 'hint', text: 'Last check: ' + new Date(pc.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }) : null),
+    sw('Check when Silos starts', 'Runs quietly 20 seconds after start. You get a warning only for something serious, or a short message when something new is worth a look.', set.pcCheckStart !== false, v => call('settings:set', { pcCheckStart: v })),
+    pc.msg ? h('div', { class: 'warn warn', text: pc.msg }) : null, main.map(card),
+    pc.at && !main.length && !pc.msg ? h('div', { class: 'hint', text: 'No warning signs.' }) : null,
+    rest.length ? h('div', { class: 'row' }, h('button', { class: 'btn sm', 'aria-expanded': String(pcAll), text: pcAll ? 'Hide the rest' : 'Show everything that was checked (' + rest.length + ' more)', onclick: () => { pcAll = !pcAll; drawPanel(); } })) : null, pcAll ? rest.map(card) : null,
+    pc.at ? h('div', { class: 'hint', text: 'A clean result means nothing known was found. A well-hidden keylogger can escape any check like this one.' }) : null);
 }
 function drawThreat(body, title) {
   title.textContent = 'Link, QR & page safety';
@@ -454,7 +491,7 @@ function drawThreat(body, title) {
     body.append(h('div', { class: 'row' }, confirmBtn('Block all of these hosts', 'blkframes', () => call('frames:blockAll', 'block').then(n => { toast('Blocked ' + n + ' host(s) for all future visits. Reload the page.'); loadThreat(true); }))));
   }
   { const pv = !pg || pg.trusted ? 'ok' : (pg.verdict || 'ok'), cv = pg && pg.cert && (pg.cert.status === 'mismatch' || pg.cert.status === 'invalid') ? 'danger' : 'ok';
-    outer.append(foldSection('page', 'This page', worstOf([pv, cv]), body)); body = outer; }
+    outer.append(foldSection('page', 'This page', worstOf([pv, cv]), body), pcSection(set), askSection(set), typedSection(set)); body = outer; }
   body.append(h('div', { class: 'sh big', text: 'Check a link or QR text' }), h('div', { class: 'field' }, h('input', { type: 'text', id: 'thrin', placeholder: 'Paste a link or what a QR code says', value: thrCheck, autocomplete: 'off', oninput: e => { thrCheck = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') $('#thrgo').click(); } })),
     h('div', { class: 'row' }, h('button', { class: 'btn', id: 'thrgo', text: 'Check', onclick: () => { if (thrCheck.trim()) call('threat:check', thrCheck).then(() => { thrCheck = ''; loadThreat(); }); } })));
   body.append(h('div', { class: 'sh big', text: 'Read a QR code or analyze an image' }), h('div', { class: 'hint', text: 'Shows exactly what is hidden inside and where it leads, and checks it. Right-click any image on a page for “Analyze image”.' }),
@@ -1049,6 +1086,8 @@ window.silo.on('dl-done', () => dlPop(true)); $('#setbtn').onclick = () => openP
 $('#pclose').onclick = closePanel;
 window.silo.on('state', s => { S = s; render(); });
 window.silo.on('toast', toast);
+window.silo.on('pc-new', d => { if (d && d.open) thrOpen.pc = true; if (panel === 'threat') loadThreat(true); });
+window.silo.on('typed-new', () => { if (panel === 'threat') loadThreat(true); });
 /* A tab that tried to reach another tab: it shakes and a small 3D note rises above it.
    On the note, the status word (Blocked) opens a list: Blocked, Allowed, Info. Clicking the rest of the note opens Containers & guard at that entry. */
 const shakeAt = new Map(), pendingNote = new Map();   // pendingNote: tabs with an attempt the user has not looked at yet

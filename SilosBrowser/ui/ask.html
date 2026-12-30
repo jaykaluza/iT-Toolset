@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'">
+<title>Is this you?</title>
+<link rel="stylesheet" href="ask.css">
+<body>
+<h1>Is this you?</h1>
+<p id="what"></p>
+<pre id="more" hidden></pre>
+<form id="f" autocomplete="off">
+<canvas id="pic" width="440" height="112" role="img" aria-label="A five-digit code, shown as a picture"></canvas>
+<div class="row"><label for="code">Type the code above</label><input id="code" inputmode="numeric" maxlength="7" autocomplete="off" spellcheck="false"></div>
+<label class="row q" id="qrow" hidden><input type="checkbox" id="quiet"><span id="qtext"></span></label>
+<p id="msg" role="alert"></p>
+<div class="row end"><button type="button" id="no">Cancel</button><button id="yes">Yes, it's me</button></div>
+</form>
+<p class="why"><b>Why am I asked?</b> A program or an AI assistant can click and type as if it were you. This code is hidden from ordinary screenshots and screen sharing, so it takes a person at this screen to read it. If you did not start this, press Cancel.</p>
+<script src="ask.js"></script>

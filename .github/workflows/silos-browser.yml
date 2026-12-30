@@ -26,6 +26,7 @@ jobs:
           # on the packaged binaries (darwin is left until it is tested on a real Mac).
           node scripts/harden-fuses.js "dist/Silos Browser-win32-x64/Silos Browser.exe" "dist/Silos Browser-linux-x64/Silos Browser"
           mkdir -p out
+          node scripts/file-list.js "dist/Silos Browser-win32-x64" out/SILOS-FILES-zip.txt   # Silos compares itself with this list (PC safety check)
           for d in dist/*/; do n=$(basename "$d"); (cd "$d" && zip -qry9 "$GITHUB_WORKSPACE/SilosBrowser/out/${n// /-}.zip" .); done
           (cd out && sha256sum *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - name: Publish release
@@ -53,4 +54,5 @@ jobs:
           if ($env:GITHUB_REF_TYPE -eq 'branch') { $tag = 'browser-v' + (node -p "require('./package.json').version") }
           Get-ChildItem out\*.exe | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Out-File -Encoding ascii out\SHA256SUMS-windows.txt
           Get-Content out\SHA256SUMS-windows.txt
-          gh release upload $tag out\Silos-Browser-Setup.exe out\Silos-Browser-Portable.exe out\SHA256SUMS-windows.txt --clobber
+          node scripts/file-list.js out\win-unpacked out\SILOS-FILES-windows.txt out\Silos-Browser-Setup.exe; if ($LASTEXITCODE) { exit 1 }   # Silos compares itself with this list (PC safety check)
+          gh release upload $tag out\Silos-Browser-Setup.exe out\Silos-Browser-Portable.exe out\SHA256SUMS-windows.txt out\SILOS-FILES-windows.txt --clobber
