@@ -106,6 +106,7 @@ function render() {
   const starred = S.bookmarks.some(b => b.url === t.url); $('#star').firstElementChild.setAttribute('fill', starred ? 'currentColor' : 'none'); $('#star').classList.toggle('on', starred);
   const bl = t.blocked.requests + t.blocked.cookies; $('#shieldn').textContent = bl ? String(Math.min(bl, 99)) : '';
   $('#median').textContent = t.mediaCount ? String(t.mediaCount) : '';
+  $('#mediabtn').style.display = S.edition === 'drm' ? 'none' : '';
   $('#mediabtn').classList.toggle('on', !!recording()); $('#mediabtn').title = recording() ? 'Recording this tab. Open to stop.' : 'Download audio or video';
   $('#vpn').classList.toggle('on', t.proxied); $('#pdfbtn').classList.toggle('on', !!t.isPdf);
   const bm = $('#bm'); bm.textContent = '';
@@ -694,8 +695,8 @@ async function startRecording(audioOnly) {
 window.silo.on('rec:stop', id => { const mr = recorders.get(id); if (mr && mr.state !== 'inactive') mr.stop(); });
 const recording = () => S && S.downloads.find(d => d.kind === 'record' && d.state === 'progressing');
 
-let helperData = null, helperFmt = null, helperBusy = false;
-function loadHelper() { helperBusy = true; call('helper:scan').then(d => { helperData = d; helperBusy = false; if (panel === 'helper') drawPanel(); }).catch(() => { helperData = { items: [] }; helperBusy = false; if (panel === 'helper') drawPanel(); }); }
+let helperData = null;
+function loadHelper() { const done = d => { helperData = d; if (panel === 'media') drawPanel(); }; call('helper:scan').then(done).catch(() => done({ items: [] })); }
 function helperName(m) { try { const p = decodeURIComponent(new URL(m.url).pathname.split('/').filter(Boolean).pop() || ''); return (p || new URL(m.url).hostname).slice(0, 60); } catch (e) { return m.url.slice(0, 60); } }
 const fmtDur = s => s >= 3600 ? Math.floor(s / 3600) + ':' + String(Math.floor(s % 3600 / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0') : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 const probeRes = new Map(), probeTried = new Set();
@@ -781,7 +782,7 @@ function loadHistory() { call('history:get', histQuery).then(r => { if (r && pan
 let reportScope = 'tab', reportData = null, reportTimer = null;
 function loadReport() { if (reportScope === 'days') call('report:days').then(r => { if (r && panel === 'privacy') { repDays = r; drawPanel(); } }); else call('report:get', reportScope).then(r => { if (r && panel === 'privacy') { reportData = r; drawPanel(); } }); }
 
-function openPanel(name) { if (S.panelOpen && panel === name) { closePanel(); return; } clearInterval(reportTimer); if (name === 'circles') { cirData = null; vaultData = null; loadCircles(true); reportTimer = setInterval(loadCircles, 2000); } if (name === 'm365') { tokData = null; loadTok(true); reportTimer = setInterval(loadTok, 2000); } if (name === 'threat' || name === 'check') { thrData = null; loadThreat(true); reportTimer = setInterval(loadThreat, 2000); } if (name === 'live') { liveOpenD.clear(); liveData = null; loadLive(true); reportTimer = setInterval(loadLive, 1000); } if (name === 'perf') { perfData = null; loadPerf(true); reportTimer = setInterval(loadPerf, 1000); } if (name === 'inspect') { inspData = null; reportTimer = setInterval(loadInspect, 1200); loadInspect(true); } if (name === 'media') { loadTools(); helperData = null; loadHelper(); } if (name === 'helper') { helperData = null; helperFmt = null; loadHelper(); } if (name === 'history') { histData = null; histQuery = ''; } if (name === 'privacy') { reportData = null; repDays = null; reportTimer = setInterval(loadReport, 2500); } panel = name; call('panel', true); S.panelOpen = true; drawPanel(); $('#panel').hidden = false; }
+function openPanel(name) { if (S.panelOpen && panel === name) { closePanel(); return; } clearInterval(reportTimer); if (name === 'circles') { cirData = null; vaultData = null; loadCircles(true); reportTimer = setInterval(loadCircles, 2000); } if (name === 'm365') { tokData = null; loadTok(true); reportTimer = setInterval(loadTok, 2000); } if (name === 'threat' || name === 'check') { thrData = null; loadThreat(true); reportTimer = setInterval(loadThreat, 2000); } if (name === 'live') { liveOpenD.clear(); liveData = null; loadLive(true); reportTimer = setInterval(loadLive, 1000); } if (name === 'perf') { perfData = null; loadPerf(true); reportTimer = setInterval(loadPerf, 1000); } if (name === 'inspect') { inspData = null; reportTimer = setInterval(loadInspect, 1200); loadInspect(true); } if (name === 'media') { loadTools(); helperData = null; loadHelper(); } if (name === 'history') { histData = null; histQuery = ''; } if (name === 'privacy') { reportData = null; repDays = null; reportTimer = setInterval(loadReport, 2500); } panel = name; call('panel', true); S.panelOpen = true; drawPanel(); $('#panel').hidden = false; }
 function closePanel() { clearInterval(reportTimer); panel = null; call('panel', false); if (S) S.panelOpen = false; $('#panel').hidden = true; }
 function seg(options, current, onPick) { return h('div', { class: 'seg', role: 'group' }, options.map(([v, l]) => h('button', { type: 'button', 'aria-pressed': String(v === current), text: l, onclick: () => onPick(v) }))); }
 function sw(label, hint, checked, onChange) { return h('label', { class: 'sw' }, h('input', { type: 'checkbox', checked, onchange: e => onChange(e.target.checked) }), h('span', null, h('b', { text: label }), hint ? h('div', { class: 'hint', text: hint }) : null)); }
@@ -842,6 +843,9 @@ function drawPanel() {
       sw('Use QUIC for websites', 'QUIC is a newer way for the browser to talk to a site. It uses UDP instead of the usual TCP. YouTube, Google, Facebook and Cloudflare offer it. It starts connections faster and recovers better from lost packets, so on a weak or lossy connection (Wi-Fi far from the router, mobile data) video stutters less. On by default.', !!S.settings.quic, v => { call('settings:set', { quic: v }).then(() => { quicRestart = true; drawPanel(); }); }),
       h('div', { class: 'hint', text: 'Why you might turn it off: QUIC keeps a UDP socket open, and a firewall, VPN or network that only expects TCP can handle UDP badly (video that will not start, pages that hang, or traffic that bypasses a filter). With QUIC off, every site uses TCP and sites still work; they simply do not use the faster path. The Performance monitor tells you when video keeps running out of data.' }),
       quicRestart ? h('div', { class: 'row' }, h('span', { class: 'hint', text: 'The change applies after Silos restarts.' }), h('button', { class: 'btn pri', type: 'button', text: 'Restart now', onclick: () => call('app:restart') })) : null));
+  } else if (S.edition === 'drm' && ['media', 'mediahelp'].includes(panel)) {
+    title.textContent = 'Audio and video';
+    body.append(h('div', { class: 'hint', text: 'Silos with DRM Enabled is for watching only. It does not download or record video, sound or the screen.' }));
   } else if (panel === 'media') {
     title.textContent = 'Audio and video';
     const wrap = h('div', { class: 'mp' }); body.append(wrap);
@@ -851,25 +855,21 @@ function drawPanel() {
     const bv = biggest('video'), ba = biggest('audio');
     const ts = toolsInfo;
     const web = !!t && /^https?:/i.test(t.url || ''), noWeb = web ? null : 'Open a web page first';
-    // 1. Video Helper: pick a quality from a list
-    wrap.append(h('div', { class: 'sec' }, h('h3', null, '1. Download this page\u2019s video using Video Helper'),
-      h('div', { class: 'hint', text: web ? 'Shows the qualities this page offers, highest first, with their sizes. Pick one and press Download.' : 'Open a web page with a video first. This works on the page you are viewing.' }),
-      h('div', { class: 'row' }, h('button', { class: 'btn pri', disabled: !web, title: noWeb, text: 'Video Helper: pick a quality', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); call('vh:pop', r.right, r.bottom); } }))));
     // 2. the easy way
-    wrap.append(h('div', { class: 'sec' }, h('h3', null, '2. Download this page\u2019s video (one click)'),
+    wrap.append(h('div', { class: 'sec' }, h('h3', null, '1. Download this page\u2019s video (one click)'),
       h('div', { class: 'hint', text: web ? 'The simplest way. Gets the best picture and sound and joins them into one file.' : 'Open a web page with a video first. This works on the page you are viewing.' }),
       h('div', { class: 'field' }, h('label', { for: 'dvf', text: 'Save video as' }), h('select', { id: 'dvf', class: 'f', onchange: e => call('settings:set', { dlVideoFormat: e.target.value }) }, [['auto', 'Best (as the site has it)'], ['mp4', 'MP4'], ['mov', 'MOV'], ['mkv', 'MKV']].map(([v, l]) => h('option', { value: v, text: l, selected: (S.settings.dlVideoFormat || 'auto') === v })))),
       h('div', { class: 'row stack' }, h('button', { class: 'btn pri', disabled: !web, title: noWeb, text: 'Video with sound', onclick: () => call('media:page', false).then(started) }), h('button', { class: 'btn', disabled: !web, title: noWeb, text: 'Sound only (mp3)', onclick: () => call('media:page', true).then(started) }))));
-    // 2. what the page itself loads: a scrollable list with name, size, picture size and a download button
+    // what the page itself loads: a scrollable list with name, size, picture size and a download button
     const found = helperData && helperData.items ? helperData.items : S.media.map(m => ({ url: m.url, kind: m.kind, size: m.size || 0, variants: [], live: false, seconds: 0 }));
-    wrap.append(h('div', { class: 'sec' }, h('h3', null, '3. Found on this page (' + found.length + ')'),
+    wrap.append(h('div', { class: 'sec' }, h('h3', null, '2. Found on this page (' + found.length + ')'),
       bv && ba ? [h('div', { class: 'hint', text: 'This page keeps picture and sound in separate files. One button downloads both and joins them.' }),
         h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Download video with sound', onclick: () => call('media:download', { mode: 'together', videoUrl: bv.url, audioUrl: ba.url }).then(started) }))] : null,
       found.length ? h('div', { class: 'foundbox', role: 'list' }, found.map(foundRow)) : h('div', { class: 'hint', text: 'Nothing found yet. Press play on the page, then open this panel again.' }),
-      h('div', { class: 'row' }, h('button', { class: 'linkbtn', type: 'button', text: 'Scan again', onclick: () => { helperData = null; loadHelper(); drawPanel(); } }), h('button', { class: 'linkbtn', type: 'button', text: 'More options (Video Helper)', onclick: () => openPanel('helper') })),
-      bv && !ba ? h('div', { class: 'hint', text: 'Only a picture file was found. If the downloaded video has no sound, use option 2.' }) : null));
+      h('div', { class: 'row' }, h('button', { class: 'linkbtn', type: 'button', text: 'Scan again', onclick: () => { helperData = null; loadHelper(); drawPanel(); } })),
+      bv && !ba ? h('div', { class: 'hint', text: 'Only a picture file was found. If the downloaded video has no sound, use option 1.' }) : null));
     // 4. record the tab
-    wrap.append(h('div', { class: 'sec' }, h('h3', null, '4. ' + 'Record this tab'),
+    wrap.append(h('div', { class: 'sec' }, h('h3', null, '3. ' + 'Record this tab'),
       rc ? [h('div', { class: 'hint', text: 'Recording ' + rc.name + ' \u00b7 ' + fmt(rc.received) + '. Keep this tab in front.' }), h('div', { class: 'row' }, h('button', { class: 'btn dng', text: 'Stop and save', onclick: () => call('rec:stop', rc.id) }))]
         : [h('div', { class: 'hint', text: 'For pages the other options cannot download. Records what you see and hear.' }),
           h('div', { class: 'row2' },
@@ -881,70 +881,32 @@ function drawPanel() {
           web ? null : h('div', { class: 'hint', text: 'Open the page you want to record first.' }),
           ts && !ts.ffmpeg.ok ? h('div', { class: 'hint', text: 'Formats other than WebM need the video tools (below).' }) : null]));
     // 5. tools
-    wrap.append(h('div', { class: 'sec' }, h('h3', null, '5. ' + 'Video tools'),
+    wrap.append(h('div', { class: 'sec' }, h('h3', null, '4. ' + 'Video tools'),
       h('div', { class: 'hint', text: !ts ? 'Checking\u2026' : (ts.ytdlp.ok ? 'yt-dlp ready' : 'yt-dlp not installed') + ' \u00b7 ' + (ts.ffmpeg.ok ? 'ffmpeg ready' : ts.ffmpegInstallable ? 'ffmpeg not installed' : 'ffmpeg not installed (Mac: brew install ffmpeg)') }),
       ts && (!ts.ytdlp.ok || (!ts.ffmpeg.ok && ts.ffmpegInstallable)) ? h('div', { class: 'row' }, h('button', { class: 'btn pri', disabled: ts.installing, text: ts.installing ? 'Installing\u2026 see Downloads' : 'Install video tools', onclick: () => { call('tools:install').then(s => { toolsInfo = s; if (panel === 'media') drawPanel(); }); toolsInfo = Object.assign({}, ts, { installing: true }); drawPanel(); toast('Downloading from github.com and checking checksums'); } })) : null,
       h('div', { class: 'row' }, h('button', { class: 'linkbtn', type: 'button', text: mediaAdv ? 'Hide tool paths' : 'Tool paths\u2026', onclick: () => { mediaAdv = !mediaAdv; drawPanel(); } })),
       mediaAdv ? [h('div', { class: 'field' }, h('label', { for: 'ytp', text: 'yt-dlp' }), h('input', { type: 'text', id: 'ytp', value: S.settings.ytdlpPath, onchange: e => call('settings:set', { ytdlpPath: e.target.value }) })),
         h('div', { class: 'field' }, h('label', { for: 'ffp', text: 'ffmpeg' }), h('input', { type: 'text', id: 'ffp', value: S.settings.ffmpegPath, onchange: e => call('settings:set', { ffmpegPath: e.target.value }) }))] : null));
     wrap.append(h('div', { class: 'hint', text: 'Only download or record what you have the right to keep. Protected (DRM) video is not supported.' }));
-  } else if (panel === 'helper') {
-    title.textContent = 'Video Helper';
-    const wrap = h('div', { class: 'mp' }); body.append(wrap);
-    const web = !!t && /^https?:/i.test(t.url || '');
-    wrap.append(h('div', { class: 'mphead' }, h('button', { class: 'linkbtn', type: 'button', text: '\u2190 Audio and video', onclick: () => { panel = 'media'; loadTools(); drawPanel(); body.scrollTop = 0; } }), h('button', { class: 'linkbtn', type: 'button', text: 'Scan again', onclick: () => { helperData = null; loadHelper(); drawPanel(); } })));
-    wrap.append(h('div', { class: 'hint', text: web ? 'Videos and sounds this page offers. Press play on the page first if the list is empty, then scan again. Pick a quality and press Download.' : 'Open a web page with a video first.' }));
-    if (web) {
-      const items = helperData ? helperData.items : null;
-      wrap.append(h('div', { class: 'sec' }, h('h3', null, 'On this page' + (items ? ' (' + items.length + ')' : '')),
-        !items ? h('div', { class: 'hint', text: 'Looking\u2026' })
-          : !items.length ? h('div', { class: 'hint', text: 'Nothing found yet. Start the video, wait a few seconds, then press Scan again. If still nothing, use the site\u2019s own list below.' })
-          : items.map(m => {
-            const q = m.kind === 'hls' ? m.variants || [] : [];
-            return h('div', { class: 'item' },
-              h('div', null, h('span', { class: 'pill', text: m.kind === 'hls' ? 'STREAM' : m.kind === 'dash' ? 'DASH' : m.kind.toUpperCase() }), ' ' + (m.size ? fmt(m.size) : '') + (m.seconds ? ' \u00b7 ' + fmtDur(m.seconds) : '') + (m.live ? ' \u00b7 live' : '')),
-              h('div', { class: 'u', text: helperName(m), title: m.url }),
-              m.live ? h('div', { class: 'hint', text: 'A live stream cannot be saved as a file. Use Record in Audio and video.' }) : null,
-              h('div', { class: 'row' },
-                m.kind === 'hls' && !m.live ? [
-                  ...q.map(v => h('button', { class: 'btn', text: v.height + 'p' + (v.mbps ? ' \u00b7 ' + v.mbps + ' Mbps' : ''), onclick: () => call('media:download', { mode: 'hlsq', url: m.url, maxHeight: v.height }).then(started) })),
-                  q.length ? null : h('button', { class: 'btn pri', text: 'Download', onclick: () => call('media:download', { mode: 'hlsq', url: m.url }).then(started) }),
-                  h('button', { class: 'btn', text: 'Audio only', onclick: () => call('media:download', { mode: 'hlsq', url: m.url, audioOnly: true }).then(started) })]
-                : m.kind === 'dash' ? h('button', { class: 'btn pri', text: 'Download stream', onclick: () => call('media:download', { mode: 'stream', url: m.url }).then(started) })
-                : !m.live ? h('button', { class: 'btn pri', text: m.kind === 'audio' ? 'Download audio' : 'Download', onclick: () => call('media:download', { mode: 'direct', url: m.url }).then(started) }) : null));
-          })));
-      const f = helperFmt;
-      wrap.append(h('div', { class: 'sec' }, h('h3', null, 'From the site\u2019s own list'),
-        h('div', { class: 'hint', text: 'Asks the download tool (yt-dlp) which qualities the page address gives. Works for most well-known video sites.' }),
-        !f ? h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Check qualities', onclick: () => { helperFmt = { busy: true }; drawPanel(); call('helper:formats').then(x => { helperFmt = x; if (panel === 'helper') drawPanel(); }); } }))
-          : f.busy ? h('div', { class: 'hint', text: 'Checking\u2026 this can take up to a minute.' })
-          : !f.ok ? [h('div', { class: 'hint', text: f.error || 'Nothing found.' }), h('div', { class: 'row' }, h('button', { class: 'btn', text: 'Try again', onclick: () => { helperFmt = null; drawPanel(); } }))]
-          : [h('div', { class: 'u', text: f.title }), f.heights.length ? null : h('div', { class: 'hint', text: 'The site gives one version only. Use Download best.' }),
-            f.heights.length ? null : h('div', { class: 'row' }, h('button', { class: 'btn pri', text: 'Download best', onclick: () => call('media:download', { mode: 'page', url: t.url }).then(started) })),
-            h('div', { class: 'row' }, ...f.heights.map(x => h('button', { class: 'btn', text: x.height + 'p' + (x.fps > 30 ? ' ' + Math.round(x.fps) + 'fps' : '') + (x.size ? ' \u00b7 ' + fmt(x.size) : ''), onclick: () => call('media:download', { mode: 'page', url: t.url, maxHeight: x.height }).then(started) })), h('button', { class: 'btn', text: 'Audio only (mp3)', onclick: () => call('media:download', { mode: 'page', url: t.url, audioOnly: true }).then(started) }))]));
-    }
-    wrap.append(h('div', { class: 'hint', text: 'Only download what you have the right to keep. Protected (DRM) video is not supported.' }));
   } else if (panel === 'mediahelp') {
     title.textContent = 'How saving works';
     const wrap = h('div', { class: 'mp' }); body.append(wrap);
     const P = (t) => h('div', { class: 'hint', text: t });
     wrap.append(h('div', { class: 'mphead' }, h('button', { class: 'linkbtn', type: 'button', text: '\u2190 Back to Audio and video', onclick: () => { panel = 'media'; drawPanel(); body.scrollTop = 0; } })),
-      h('div', { class: 'sec' }, h('h3', { text: '1. Download this page\u2019s video using Video Helper' }),
-        P('Opens a small window listing the qualities the page offers, highest first, with their sizes. Type in the filter to narrow the list, pick one and press Download. When the page keeps picture and sound in separate files, they are joined into one.')),
-      h('div', { class: 'sec' }, h('h3', { text: '2. Download this page\u2019s video (one click)' }),
+      h('div', { class: 'sec' }, h('h3', { text: '1. Download this page\u2019s video (one click)' }),
         P('Uses the yt-dlp tool to find the best picture and the best sound for the page, then ffmpeg joins them into one file. It works on most video sites. The file goes to Downloads and its progress shows under the download arrow.'),
         P('\u201cDownload sound only (mp3)\u201d does the same but keeps just the sound.')),
-      h('div', { class: 'sec' }, h('h3', { text: '3. Found on this page' }),
+      h('div', { class: 'sec' }, h('h3', { text: '2. Found on this page' }),
         P('These are the media files the page itself loaded while you watched. A plain video or audio file is downloaded exactly as it is. A stream (HLS or DASH) is put together from its pieces, which needs ffmpeg.'),
         P('Many sites send the picture and the sound as two files. When both are found you get one button that downloads both and joins them.')),
-      h('div', { class: 'sec' }, h('h3', { text: '4. Record this tab' }),
+      h('div', { class: 'sec' }, h('h3', { text: '3. Record this tab' }),
         P('Unlike a download, nothing is copied from the site. It works like a screen recording of this one tab, with its sound, so you get what you see and hear. Use it when the other options cannot download the page. Keep the tab in front while it records, then press Stop and save.'),
         P('WebM is saved right away. MKV keeps the recording as it is, with no loss of quality. MP4 and MOV are converted to H.264 video with AAC sound, which plays almost everywhere; this takes a moment after you stop. MP3 and M4A keep only the sound. All formats except WebM need ffmpeg.'),
         P('Recordings stay on your computer. If a conversion fails, the original WebM file is kept.')),
-      h('div', { class: 'sec' }, h('h3', { text: '5. Video tools' }),
+      h('div', { class: 'sec' }, h('h3', { text: '4. Video tools' }),
         P('yt-dlp and ffmpeg are downloaded from their official GitHub releases into this app\u2019s own folder, and their checksums are verified. Nothing is installed system-wide. If you already have them, enter their paths under \u201cTool paths\u201d.')),
       h('div', { class: 'sec' }, h('h3', { text: 'Protected (DRM) video' }),
-        P(S.edition === 'drm' ? 'Protected video such as Netflix records as a black picture or with no sound, and cannot be saved. Allow protected video per site in the shield panel to play it.' : 'Protected video such as Netflix records as a black picture or with no sound, and cannot be saved. To play it, use \u201cSilos with DRM Enabled\u201d from nesiam.com/browser. This standard build does not include it.')),
+        P('Protected video such as Netflix cannot be played, recorded or saved in this build. To watch it, use \u201cSilos with DRM Enabled\u201d from nesiam.com/browser, which is for watching only: it does not download or record anything.')),
       h('div', { class: 'sec' }, h('h3', { text: 'Your responsibility' }),
         P('Only download or record what you have the right to keep. Some sites\u2019 terms forbid downloading, and that is up to you.')));
   } else if (panel === 'addc') {

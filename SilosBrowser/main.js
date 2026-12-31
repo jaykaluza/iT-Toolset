@@ -26,6 +26,8 @@ const { Store } = require('./src/store');
    Google's Widevine module, and is marked by "siloEdition": "drm" in package.json at build time (never by an environment variable or flag). */
 const DRM = (() => { try { return require('./package.json').siloEdition === 'drm'; } catch (e) { return false; } })();
 const APP_NAME = DRM ? 'Silos with DRM Enabled' : 'Silos by nesiam.com';
+/* The DRM edition is for watching only: it does not download or record video, sound or the screen. */
+const NO_SAVE = 'Silos with DRM Enabled is for watching only. It does not download or record video, sound or the screen.';
 app.setName(APP_NAME);
 /* "New window": Silos keeps one window per running copy, so a second window is a second copy of Silos with its own clean, temporary profile (its own cookies, bookmarks and settings;
    nothing is shared with this window, and its folder is erased when it closes). The address to open first, if any, is the last argument. */
@@ -1661,7 +1663,7 @@ function wireTab(tab) {
     if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Where does this link go?\u2026', click: () => openLinkPopup(tab, { mode: 'link', url: p.linkURL }) });
     if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Check this link\u2019s safety', click: () => { const lr = analyzeText(p.linkURL, 'link you right-clicked'); autoFollow(lr); toUi('hold-result', { ids: [lr.id], text: p.linkURL }); } }, ...trustItems(p.linkURL));
     if (p.mediaType === 'image' && p.srcURL) items.push({ label: 'Analyze image / read QR code', click: async () => { try { const ir = imageReport(await fetchImageBuf(tab, p.srcURL), 'image on ' + (tab.topHost || 'page')); toUi('hold-result', { ids: [ir.id], text: /^https?:/i.test(p.srcURL) ? p.srcURL : '' }); } catch (er) { toUi('toast', 'Could not read that image: ' + er.message); } } }, { type: 'separator' });
-    if (p.mediaType === 'video' || p.mediaType === 'audio') {
+    if (!DRM && (p.mediaType === 'video' || p.mediaType === 'audio')) {
       /* Same as the download-arrow pane: the page is handed to the video tool, which fetches the best picture and sound and joins them. A plain link to the file is only the fallback. */
       const pageOk = /^https?:/i.test(tab.url || ''), isV = p.mediaType === 'video', hasSound = !p.mediaFlags || p.mediaFlags.hasAudio !== false;
       const fall = () => { if (/^https?:/i.test(p.srcURL || '')) startMedia(tab.id, { mode: 'direct', url: p.srcURL, audioOnly: !isV }); else toUi('toast', 'This ' + p.mediaType + ' has no address Silos can download.'); };
@@ -2530,6 +2532,8 @@ let dangerAsk = false, dangerLast = 0;
 function onDownload(ses, e, item, wc) {
   const name = item.getFilename();
   if (probes.has(ses)) { e.preventDefault(); const p = probes.get(ses); if (p.note) p.note('download', name); return; }   // the site test never saves anything
+  /* also covers "Download" in a video player's own menu and "Save link as" on a video or sound file */
+  if (DRM && (/^(video|audio)\//i.test(item.getMimeType()) || MEDIA_EXT.test(name))) { e.preventDefault(); toUi('toast', NO_SAVE); return; }
   const danger = policy.dangerousFile(name);
   if (danger && (dangerAsk || Date.now() - dangerLast < 3000 || !win || win.isDestroyed())) { e.preventDefault(); return; }
   if (danger) { dangerAsk = true; dangerLast = Date.now(); }
@@ -2746,6 +2750,7 @@ async function mediaFailover(rec, tabId, ctx, firstError) {
 }
 /* true: started. false: refused (a message was shown). null: you closed the Save window. */
 async function startMedia(tabId, req) {
+  if (DRM) { toUi('toast', NO_SAVE); return false; }
   const tab = tabs.get(tabId); if (!tab) return false;
   const audioOnly = !!req.audioOnly;
   const title = media.safeName(tab.title && tab.title !== 'New tab' ? tab.title : policy.hostOf(tab.url)).slice(0, 60);
@@ -3348,60 +3353,6 @@ async function helperScan(tab) {
   }));
   return items.map(m => ({ url: m.url, kind: m.kind, size: m.size || 0, type: m.type || '', variants: m.variants || [], live: !!m.live, seconds: m.seconds || 0, note: m.note || '' }));
 }
-/* The small "pick a quality" window: every quality the page offers, highest first, with size, a Download button and a Cancel button while it runs. */
-let vhWin = null, vhClosedAt = 0, vhRows = [], vhStart = 0, vhSeen = 0;
-const vhOk = e => !!vhWin && !vhWin.isDestroyed() && e.sender === vhWin.webContents;
-async function vhBuild(tab, site) {
-  const rows = [], add = o => rows.push(Object.assign({ id: rows.length, h: 0, size: 0, est: false, audio: false, note: '' }, o));
-  const ffOk = tools.resolve('ffmpeg', S().ffmpegPath, path.join(app.getPath('userData'), 'tools')).ok, items = await helperScan(tab), nm = m => { try { return decodeURIComponent(new URL(m.url).pathname.split('/').filter(Boolean).pop() || new URL(m.url).hostname).slice(0, 70); } catch (e) { return m.url.slice(0, 70); } };
-  for (const m of items) {
-    if (m.live) continue;
-    if (m.kind === 'hls') {
-      if (m.variants && m.variants.length) for (const v of m.variants) add({ h: v.height, label: v.height + 'p', name: nm(m), size: m.seconds && v.bw ? Math.round(v.bw * m.seconds / 8) : 0, est: true, note: v.mbps ? v.mbps + ' Mbps' : '', act: { mode: 'hlsq', url: m.url, maxHeight: v.height } });
-      else add({ label: 'Stream', name: nm(m), act: { mode: 'hlsq', url: m.url } });
-    } else if (m.kind === 'dash') add({ label: 'Stream', name: nm(m), note: 'DASH', act: { mode: 'stream', url: m.url } });
-    else if (m.kind === 'video') {   // when the page keeps the sound in a separate file, one download fetches both and joins them
-      const snd = !ffOk ? null : items.filter(x => x.kind === 'audio' && !x.live).sort((x, y) => (y.size || 0) - (x.size || 0))[0];
-      add(snd ? { label: 'Video', name: nm(m), size: (m.size || 0) + (snd.size || 0), note: 'picture + sound joined', act: { mode: 'together', url: m.url, videoUrl: m.url, audioUrl: snd.url } } : { label: 'Video', name: nm(m), size: m.size, act: { mode: 'direct', url: m.url } });
-    }
-    else if (m.kind === 'audio') add({ label: 'Audio', name: nm(m), size: m.size, audio: true, act: { mode: 'direct', url: m.url } });
-  }
-  await Promise.all(rows.filter(r => r.label === 'Video').slice(0, 6).map(async r => { const p = await withTimeout(probeVideo(r.act.url), 12000).catch(() => null); if (p && p.h) { r.h = p.h; r.label = p.h + 'p'; } }));
-  const firstHls = items.find(m => m.kind === 'hls' && !m.live); if (firstHls) add({ label: 'Audio only', name: nm(firstHls), audio: true, act: { mode: 'hlsq', url: firstHls.url, audioOnly: true } });
-  let error = '';
-  if (site) {
-    const f = await ytFormats();
-    if (f && f.ok) { for (const x of f.heights) add({ h: x.height, label: x.height + 'p', name: f.title || 'The site\u2019s own list', size: x.size, est: true, note: 'site list' + (x.fps > 30 ? ', ' + Math.round(x.fps) + ' fps' : ''), act: { mode: 'page', url: tab.url, maxHeight: x.height } });
-      add({ label: 'Audio only', name: f.title || 'The site\u2019s own list', audio: true, note: 'mp3', act: { mode: 'page', url: tab.url, audioOnly: true } }); if (!f.heights.length) error = 'The site gives one version only.'; }
-    else error = (f && f.error) || 'The site\u2019s own list did not answer.';
-  }
-  rows.sort((a, b) => (a.audio - b.audio) || (b.h - a.h) || (b.size - a.size)); rows.forEach((r, i) => { r.id = i; });
-  return { rows, error };
-}
-ipcMain.handle('vh:list', async (e, site) => {
-  if (!vhOk(e)) return null; const t = act(); if (!t || t.special || !/^https?:/i.test(t.url || '')) return { rows: [], error: 'Open a web page with a video first.' };
-  const r = await vhBuild(t, !!site); vhRows = r.rows; return { rows: r.rows.map(x => ({ id: x.id, h: x.h, label: x.label, name: x.name, size: x.size, est: x.est, audio: x.audio, note: x.note })), error: r.error };
-});
-ipcMain.handle('vh:get', async (e, id) => {
-  if (!vhOk(e) || !Number.isInteger(id)) return { ok: false }; const row = vhRows[id], t = act(); if (!row || !t) return { ok: false, msg: 'Scan again.' };
-  vhStart = dlSeq; const a = row.act; const ok = await startMedia(t.id, { maxHeight: +a.maxHeight || 0, mode: a.mode, url: String(a.url || ''), videoUrl: String(a.videoUrl || ''), audioUrl: String(a.audioUrl || ''), audioOnly: !!a.audioOnly }); return ok ? { ok: true } : { ok: false, msg: ok === null ? 'Cancelled.' : '' };
-});
-ipcMain.handle('vh:status', e => { if (!vhOk(e)) return []; return downloads.filter(d => d.id > vhStart && (d.kind === 'file' || d.kind === 'media')).slice(0, 1).map(d => ({ id: d.id, name: d.name, state: d.state, error: String(d.error || '').slice(0, 200), pct: d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0 })); });
-ipcMain.handle('vh:cancel', (e, id) => { if (vhOk(e) && Number.isInteger(id)) cancelRecord(downloads.find(x => x.id === id)); });
-ipcMain.on('vh:close', e => { if (vhOk(e)) vhWin.close(); });
-ipcMain.on('vh:size', (e, h) => { if (!vhOk(e)) return; h = Number(h); if (!isFinite(h)) return; const [w] = vhWin.getSize(); vhWin.setSize(w, Math.max(110, Math.min(390, Math.round(h)))); });
-handle('vh:pop', (r, b) => {
-  if (!win) return; r = Number(r); b = Number(b); if (!isFinite(r) || !isFinite(b)) return;
-  if (vhWin && !vhWin.isDestroyed()) { vhWin.close(); return; } if (Date.now() - vhClosedAt < 350) return;
-  const cb = win.getContentBounds(), W = 390;
-  vhWin = new BrowserWindow({ parent: win, x: Math.round(cb.x + Math.min(Math.max(0, r - W), Math.max(0, cb.width - W))), y: Math.round(cb.y + b + 2), width: W, height: 160, frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, show: false, backgroundColor: '#ffffff',
-    webPreferences: { preload: path.join(__dirname, 'ui', 'vhpop-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
-  const z = vhWin; z.setMenuBarVisibility(false); z.webContents.on('will-navigate', ev => ev.preventDefault()); z.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  z.once('ready-to-show', () => { if (z.isDestroyed()) return; if (TEST && process.env.MTL_SHOW !== '1') return; z.show(); });
-  z.on('blur', () => { if (!TEST && !z.isDestroyed()) z.close(); });
-  z.on('closed', () => { vhClosedAt = Date.now(); if (vhWin === z) vhWin = null; });
-  z.loadFile(path.join(__dirname, 'ui', 'vhpop.html'));
-});
 handle('helper:scan', async () => { const t = act(); if (!t || t.special || !/^https?:/i.test(t.url || '')) return { title: '', url: '', items: [] }; return { title: t.title || '', url: t.url, items: await helperScan(t) }; });
 const probeCache = new Map();
 async function probeVideo(url) {   // the picture size of a video file the page loads (read by ffmpeg from the first bytes)
@@ -3417,25 +3368,6 @@ async function probeVideo(url) {   // the picture size of a video file the page 
   if (probeCache.size > 200) probeCache.clear(); probeCache.set(u, res); return res;
 }
 handle('helper:probe', url => probeVideo(url));
-async function ytFormats() {   // the qualities yt-dlp can get for the page address
-  const t = act(); if (!t || !/^https?:/i.test(t.url || '')) return { ok: false, error: 'Open a web page first.' };
-  const toolDir = path.join(app.getPath('userData'), 'tools'), yt = tools.resolve('yt-dlp', S().ytdlpPath, toolDir);
-  if (!yt.ok) return { ok: false, error: 'yt-dlp is not installed. Use “Install video tools” in Audio and video.' };
-  const onProxy = proxiedFor(t); let ua = ''; try { ua = t.ses.getUserAgent(); } catch (e) { /* default */ }
-  const args = ['-J', '--no-playlist', '--no-warnings', '--no-exec', '--socket-timeout', '20']; if (onProxy) args.push('--proxy', String(proxyRule())); if (ua) args.push('--user-agent', ua); args.push('--', media.safeHttpUrl(t.url));
-  return await new Promise(resolve => {
-    let out = '', err = '', child; try { child = spawn(yt.path, args, { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return resolve({ ok: false, error: e.message }); }
-    const timer = setTimeout(() => { killTree(child); }, 60000);
-    child.stdout.on('data', b => { if (out.length < 8e6) out += b; }); child.stderr.on('data', b => { err += b; });
-    child.on('error', e => { clearTimeout(timer); resolve({ ok: false, error: e.message }); });
-    child.on('close', () => { clearTimeout(timer); try {
-      const j = JSON.parse(out), hs = new Map();
-      for (const f of j.formats || []) if (f.vcodec && f.vcodec !== 'none' && f.height) { const o = hs.get(f.height) || { height: f.height, size: 0, fps: 0 }; o.size = Math.max(o.size, f.filesize || f.filesize_approx || 0); o.fps = Math.max(o.fps, f.fps || 0); hs.set(f.height, o); }
-      resolve({ ok: true, title: String(j.title || '').slice(0, 120), duration: j.duration || 0, heights: [...hs.values()].sort((a, b) => b.height - a.height) });
-    } catch (e) { resolve({ ok: false, error: (err.split(/\r?\n/).filter(l => /ERROR/.test(l)).pop() || 'This page has no video the tool can read.').replace(/^ERROR:\s*(\[[^\]]+\]\s*)?/, '').slice(0, 160) }); } });
-  });
-}
-handle('helper:formats', () => ytFormats());
 handle('threat:get', () => { const t = tabs.get(activeId); if (t) t.threatPending = false; const pg = t && t.threat ? Object.assign({}, t.threat, { frames: (t.threat.frames || []).map(f => Object.assign({ rule: hostRuleOf(f.host) }, f)) }) : null; return { page: pg, typed: typedLog, pc: Object.assign({}, pcState), results: scanResults.slice(0, 60), feeds: feeds ? feeds.status() : { updated: 0, lists: [] } }; });
 handle('check:run', text => { text = String(text || '').trim().slice(0, 4000); if (!text) return null; const em = /^(mailto:)?([^\s@<>]{1,64}@[^\s@<>]{3,253})$/i.exec(text); if (em) return emailCheck(em[2], '', 'typed or pasted'); const r = analyzeText(text, 'typed or pasted'); autoFollow(r); return r; });
 handle('threat:check', text => { text = String(text || '').trim().slice(0, 4000); if (!text) return null; return analyzeText(text, 'typed or pasted'); });
@@ -3870,7 +3802,7 @@ function setupCapture() {
     const t = p && tabs.get(p.tabId);
     const fromToolbar = !!(win && request.frame && request.frame === win.webContents.mainFrame);
     const fromRecorder = !!(recWin && !recWin.isDestroyed() && request.frame && request.frame === recWin.webContents.mainFrame);
-    if (!p || Date.now() - p.at > 15000) { cb(); return; }
+    if (DRM || !p || Date.now() - p.at > 15000) { cb(); return; }
     if (p.mode === 'screen' || p.mode === 'screen-area') {   // a whole screen, with the sound the PC plays (Windows)
       if (!fromRecorder) { cb(); return; }
       desktopCapturer.getSources({ types: ['screen'] }).then(srcs => { const src = srcs.find(x => String(x.display_id) === String(p.displayId)) || srcs[0]; cb(src ? Object.assign({ video: src }, process.platform === 'win32' ? { audio: 'loopback' } : {}) : undefined); }).catch(() => cb());
@@ -3931,6 +3863,7 @@ function chooseArea(bounds) {
   });
 }
 handle('rec:area', async mode => {
+  if (DRM) throw new Error(NO_SAVE);
   if (mode !== 'screen-area' && mode !== 'tab-area') return null;
   const disp = screen.getDisplayMatching(win.getBounds());
   if (mode === 'tab-area') {   // a box on the page in front: only that part is kept, with the tab's own sound
@@ -3963,6 +3896,7 @@ function askRecPath(base, format) {
   if (!f) return null; const p = path.parse(f); return { dir: p.dir, base: media.safeName(p.name) || base };
 }
 handle('rec:begin', (tabId, audioOnly, format, mode) => {
+  if (DRM) throw new Error(NO_SAVE);
   mode = ['tab-area', 'screen', 'screen-area'].includes(mode) && !audioOnly ? mode : 'tab';
   if (mode !== 'tab') return beginExternal(tabId, format, mode);
   const t = tabs.get(tabId);
