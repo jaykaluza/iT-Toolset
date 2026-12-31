@@ -2714,7 +2714,7 @@ async function mediaFailover(rec, tabId, ctx, firstError) {
     if (m.kind === 'hls') {   // 1. the built-in downloader: no other program needed, and it goes through the tab's own connection (so also through your proxy)
       rec.received = 10; pushState();
       try { const r = await builtinStream(rec, tab, m.url, ctx, ac, ref); if (gone()) { removeAll(r.path); return; } return ok(r.path, r.note); }
-      catch (e) { if (gone()) return; why('built-in stream saver', e); if (e && e.code === 'drm') throw new Error('Could not save it. This video is protected by DRM, which Silos does not get around. You can try "Record this tab".'); }
+      catch (e) { if (gone()) return; why('built-in stream saver', e); if (e && e.code === 'drm') throw new Error('Could not save it. This video is protected by DRM, which Silos does not get around.'); }
     }
     if (ctx.onProxy) { why('stream', 'ffmpeg skipped, it cannot go through your proxy'); continue; }
     if (!ctx.ffOk) { why('stream', 'ffmpeg is not installed'); continue; }
