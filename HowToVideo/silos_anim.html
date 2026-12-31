@@ -69,7 +69,7 @@ const SCENES = [
   [4.5, 'qr', 'Hold', 'Pictures work too: <b>press and hold</b> an image', {move: [637, 318], hold: true}],
   [6, 'hold-image', 'Hold', 'It looks <b>inside the picture</b>, reads the QR code and says it is dangerous', {ring: [914, 188, 350, 442]}],
   [4, 'fake', 'Page safety', 'Open a fake sign-in page and Silos raises a red <b>Threat</b> by itself', {move: [975, 240], click: true}],
-  [7, 'fake-open', 'Page safety', 'It says who the page <b>pretends to be</b>, what the real address is, and why. Don\'t type anything', {ring: [904, 176, 340, 300]}],
+  [7, 'fake-open', 'Page safety', 'It says who the page <b>pretends to be</b>, what the real address is, and why. Don\'t type anything', {ring: [906, 258, 348, 258]}],
   [3.5, 'qr', 'QR codes', 'A QR code on a page? <b>Right-click</b> the page', {move: [760, 330], click: 'right'}],
   [3.5, 'qr', 'QR codes', 'Choose <b>Scan this page for QR codes</b> (or check the page\'s safety)', {menu: [PAGE, 770, 300, 'Scan this page for QR codes'], move: [870, 317], click: true}],
   [6.5, 'qr-result', 'QR codes', 'You see <b>exactly what the code contains</b> and whether it\'s dangerous, before your phone opens it', {ring: [904, 540, 340, 100]}],
@@ -87,12 +87,12 @@ const SCENES = [
   [3, 'starred', 'Tokens', 'Check who you are signed in to: open the <b>Tab</b> menu', {move: [84, 14], click: true}],
   [3.5, 'starred', 'Tokens', 'Choose <b>Sign-ins and tokens</b>', {menu: [TAB, 62, 27, 'Sign-ins and tokens…'], move: [150, 130], click: true}],
   [4, 'tokens', 'Tokens', 'Every active sign-in is listed, with how <b>powerful</b> it is. Click one', {move: [1063, 416], click: true}],
-  [6.5, 'tokens-open', 'Tokens', 'Who issued it, what it can do and which tabs can use it. The secret value is <b>never shown</b>', {ring: [904, 370, 368, 260]}],
+  [6.5, 'tokens-open', 'Tokens', 'Who issued it, what it can do and which tabs can use it. The secret value is <b>never shown</b>', {ring: [906, 394, 366, 244]}],
   [3, 'starred', 'Screenshots', 'Press the <b>camera</b>, or Ctrl+Shift+S', {move: [748, 81], click: true}],
   [5, 'shot-menu', 'Screenshots', 'What is on screen, the <b>entire page</b>, a long page, an area or one panel', {move: [631, 160], click: true}],
-  [5.5, 'shot-done', 'Screenshots', 'Check it, crop it, then <b>copy</b> it or save it as a picture or PDF', {ring: [90, 10, 1100, 44]}],
+  [5.5, 'shot-done', 'Screenshots', 'Check it, crop it, then <b>copy</b> it or save it as a picture or PDF', {ring: [110, 60, 1060, 42]}],
   [3, 'starred', 'PDF tools', 'Press the <b>PDF</b> button', {move: [784, 81], click: true}],
-  [7, 'pdf', 'PDF tools', '<b>Merge, split, reorder, rotate</b> and delete pages. Convert to Word, or extract text with OCR', {ring: [96, 52, 1088, 56]}],
+  [7, 'pdf', 'PDF tools', '<b>Merge, split, reorder, rotate</b> and delete pages. Convert to Word, or extract text with OCR', {ring: [110, 62, 1060, 112]}],
   [3, 'starred', 'Live', 'What is this page talking to? Open the <b>View</b> menu', {move: [156, 14], click: true}],
   [3.5, 'starred', 'Live', 'Choose <b>Live connections</b>', {menu: [VIEW, 134, 27, 'Live connections…'], move: [200, 70], click: true}],
   [7, 'live', 'Live', 'Every server the page contacts, what Silos <b>stopped</b>, with Block and Details. You can also <b>test a site</b>', {ring: [904, 110, 368, 520]}],
@@ -102,7 +102,7 @@ const SCENES = [
   [3.5, 'starred', 'Video', 'To save or record video, press the <b>Audio and video</b> button', {move: [932, 81], click: true}],
   [8, 'media', 'Download', 'Download a page\'s video <b>only if you have the right to keep it</b>. Protected (DRM) video can\'t be saved', {ring: [914, 474, 346, 134]}],
   [6, 'record', 'Record', 'Or record the tab, an area or the whole screen, with sound', {move: [996, 392], click: true}],
-  [7, 'record', 'Record', 'Press <b>Stop and save</b> when done. Record <b>only what you have the right to keep</b>: it\'s your responsibility', {over: ['recording', 900, 105, 380, 535], ring: [914, 576, 346, 44]}]];
+  [7, 'record', 'Record', 'Press <b>Stop and save</b> when done. Record <b>only what you have the right to keep</b>: it\'s your responsibility', {over: ['recording', 900, 105, 380, 535], ring: [906, 573, 362, 50]}]];
 const TITLE = 4, END = 5.5;
 let at = TITLE;
 let pointer = [700, 420];
