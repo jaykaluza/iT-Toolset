@@ -6,6 +6,7 @@ import os
 import pathlib
 import shutil
 import struct
+import sys
 import time
 
 from cdp import Browser
@@ -15,7 +16,9 @@ ROOT = os.path.dirname(HERE)
 WORK = os.path.join(HERE, 'work')   # everything generated; not kept in git
 os.makedirs(WORK, exist_ok=True)
 FPS, W, H = 30, 1280, 720
-OUT = os.path.join(WORK, 'how-to-run.mp4')
+# "py render.py" makes the website's video; "py render.py silos_anim.html how-it-works" makes the Silos browser's
+ANIM, NAME = (sys.argv[1], sys.argv[2]) if len(sys.argv) > 2 else ('anim.html', 'how-to-run')
+OUT = os.path.join(WORK, NAME + '.mp4')
 
 
 # ---------------------------------------------------------------- MP4 (one H.264 video track, index at the front)
@@ -58,7 +61,7 @@ def mp4(samples, keys, avcc):
 b = Browser(os.path.join(WORK, 'profile-render'))
 second = Browser(os.path.join(WORK, 'profile-encode'), 9346)   # its own browser: a page in a background tab is photographed very slowly
 try:
-    stage = b.tab(pathlib.Path(HERE, 'anim.html').as_uri(), W, H, 1)
+    stage = b.tab(pathlib.Path(HERE, ANIM).as_uri(), W, H, 1)
     length = stage.js('LENGTH')
     pathlib.Path(WORK, 'enc.html').write_text('<!doctype html><title>encoder</title>', encoding='utf-8')
     enc = second.tab(pathlib.Path(WORK, 'enc.html').as_uri(), 320, 200)
@@ -88,7 +91,7 @@ try:
     assert answer == 'ok', answer
     count, started = int(round(length * FPS)), time.time()
     for i in range(count):
-        stage.js(f'frame({i / FPS})')
+        stage.js(f'frame({i / FPS})')   # (may be async: the answer is waited for)
         picture = stage.call('Page.captureScreenshot', format='jpeg', quality=97)['data']
         error = enc.js(f'add("{picture}", {i})')
         assert not error, error
@@ -105,7 +108,7 @@ try:
     stage.call('Page.bringToFront')
     stage.js('frame(1)')
     time.sleep(.5)
-    open(os.path.join(WORK, 'how-to-run.jpg'), 'wb').write(stage.shot(format='jpeg', quality=88))
+    open(os.path.join(WORK, NAME + '.jpg'), 'wb').write(stage.shot(format='jpeg', quality=88))
     print('saved', OUT, f'{len(data) / 1e6:.1f} MB', f'{count / FPS:.1f} s')
 finally:
     b.close()

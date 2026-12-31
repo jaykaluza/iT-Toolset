@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Silos: how it works</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1280px;height:720px;overflow:hidden;font-family:"Segoe UI",system-ui,sans-serif;background:#161617;position:relative}
+.layer{position:absolute;display:none}
+#shot{left:0;top:0;width:1280px;height:640px;display:block}
+#menu{background:#fff;border:1px solid #c6cbd4;border-radius:8px;box-shadow:0 12px 34px -8px rgba(10,20,40,.4);padding:5px 0;font-size:14px;line-height:23px;color:#16202e;min-width:290px}
+#menu div{padding:0 26px 0 16px;white-space:nowrap}
+#menu hr{border:0;border-top:1px solid #e0e3e9;margin:4px 0}
+#menu div.on{background:#0f6b8f;color:#fff}
+#menu div.head{color:#6b7480}
+.full{left:0;top:0;width:1280px;height:720px;background:#161617;color:#f5f5f7;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.full h1{font-size:58px;font-weight:600}.full h1 small{font-size:24px;font-weight:400;color:#a1a1a6;margin-left:12px}
+.full h2{font-size:38px;font-weight:600;margin-top:30px}
+.full p{font-size:22px;color:#a1a1a6;margin-top:16px;line-height:1.7}
+#over{background-repeat:no-repeat;background-size:1280px 640px}
+#held{width:62px;height:62px;margin:-31px 0 0 -31px;border-radius:50%;-webkit-mask:radial-gradient(circle,transparent 22px,#000 23px);mask:radial-gradient(circle,transparent 22px,#000 23px)}
+.cards{display:flex;gap:26px;margin-top:46px}.cards div{width:340px;border:1px solid #3a3a3e;border-radius:18px;padding:30px 20px;background:#1f1f22}
+.cards b{display:inline-grid;place-items:center;width:52px;height:52px;border-radius:50%;background:#8c1515;font-size:26px}
+.cards h3{font-size:28px;margin:18px 0 10px}.cards span{font-size:19px;color:#c3c3c8;line-height:1.6}
+#cap{left:40px;top:648px;width:1200px;height:64px;align-items:center;gap:18px;font-size:21px;color:#fff;line-height:1.3}
+#num{flex:none;min-width:132px;height:40px;border-radius:20px;background:#8c1515;display:grid;place-items:center;font-weight:700;font-size:16px;padding:0 14px}
+#text b{color:#ffd54a;font-weight:600}
+#ring{border:4px solid #ff2d1f;border-radius:12px;box-shadow:0 0 0 6px rgba(255,45,31,.22)}
+#ripple{width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;border:4px solid #ff2d1f}
+#cursor{width:28px;height:40px;filter:drop-shadow(0 3px 4px rgba(0,0,0,.35));z-index:50}
+</style></head><body>
+<img class="layer" id="shot" alt="">
+<div class="layer" id="over"></div>
+<div class="layer" id="menu"></div>
+<div class="layer" id="held"></div>
+<div class="layer" id="ring"></div>
+<div class="layer" id="ripple"></div>
+<svg class="layer" id="cursor" viewBox="0 0 17 24"><path d="M1 1v19l4.6-4.3 3 7.1 3.3-1.4-3-7h6.3z" fill="#fff" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/></svg>
+<div class="layer" id="cap"><span id="num"></span><span id="text"></span></div>
+<div class="layer full" id="title"><h1>Silos<small>by nesiam.com</small></h1><h2>How it works</h2><p>A browser where every tab is its own sealed silo.<br>Check links, pages, QR codes and sign-ins before you trust them.</p></div>
+<div class="layer full" id="ways"><h2>Three ways to check before you trust</h2><div class="cards">
+  <div><b>1</b><h3>Right-click</h3><span>on a link, picture or page<br>and pick a check</span></div>
+  <div><b>2</b><h3>Press and hold</h3><span>the left mouse button on a link,<br>picture or email address</span></div>
+  <div><b>3</b><h3>Menu bar</h3><span>Tab menu: check this page,<br>scan for QR codes, check this PC</span></div></div></div>
+<div class="layer full" id="end"><h1>Silos<small>by nesiam.com</small></h1><h2>Not sure? Check before you click.</h2><p>Right-click and pick a check. Free for Windows, Mac and Linux.<br>Warnings are guidance, not a guarantee. Download at nesiam.com/browser</p></div>
+<script>
+const $ = id => document.getElementById(id);
+const clamp = v => Math.max(0, Math.min(1, v));
+const ease = v => v < .5 ? 4 * v * v * v : 1 - Math.pow(-2 * v + 2, 3) / 2;
+// the menus are the browser's own entries (silos_capture.js reads them; '-' is a line)
+const NEWTAB = ['#Open a new tab in:', '-', 'Isolated: sealed, forgets everything when closed', 'Work: keeps its sign-ins', 'Personal: keeps its sign-ins', '-', 'Add container…'];
+const LINK = ['Open link in new tab', 'Open link in new tab and switch to it', 'Open link in new window (separate, nothing shared)', 'Open link in a new isolated silo tab', 'Copy link address', '-', 'Where does this link go?…', 'Check this link’s safety', 'Scan this page for QR codes', 'Check this page’s safety', 'Live connections and site test…', 'Links on this page…', '-', 'Back', 'Reload', 'Full screen'];
+const PAGE = ['Scan this page for QR codes', 'Check this page’s safety', 'Live connections and site test…', 'Links on this page…', '-', 'Back', 'Reload', 'Full screen', '-', 'Print…', 'Save page as PDF…', 'Screenshot…'];
+const VIEW = ['Theme  ▸', '-', 'Live connections…', 'Performance monitor…', 'Developer tools for this tab'];
+const IMAGE = ['Open link in new tab', 'Open link in a new isolated silo tab', 'Copy link address', 'Save image as…', '-', 'Where does this link go?…', 'Check this link’s safety', 'Analyze image / read QR code', '-', 'Scan this page for QR codes', 'Check this page’s safety'];
+const TAB = ['Scan this page for QR codes', 'Check this page’s safety', 'Check this PC…', 'Trusted sites and links…', 'Sign-ins and tokens…', 'Downloads', 'History'];
+/* One scene: [seconds, picture, label, caption, what happens]
+   move: [x, y] the pointer goes there; click: true / 'right' when it arrives; menu: [items, x, y, chosen] opens after the click; ring: [x, y, w, h] */
+const SCENES = [
+  [5, 'home', 'Silos', 'Every tab is <b>sealed</b>: tabs can\'t see each other, your computer or your network. Pin sites as tiles', {ring: [76, 222, 940, 148]}],
+  [3.5, 'home', 'Containers', 'Press <b>▾</b> next to + to choose where a new tab opens', {move: [272, 42], click: true}],
+  [4.5, 'home', 'Containers', 'An <b>isolated</b> tab forgets everything. <b>Work</b> and <b>Personal</b> keep their own sign-ins', {menu: [NEWTAB, 258, 56, 'Work: keeps its sign-ins'], move: [350, 135], keep: true}],
+  [4, 'work', 'Containers', 'The address bar shows which container the tab is in', {ring: [147, 67, 50, 28]}],
+  [3, 'work', 'Containers', 'Open <b>Containers and guard</b> to manage them', {move: [1076, 81], click: true}],
+  [5, 'containers', 'Containers', 'See your containers, share text through an encrypted vault, and catch tabs <b>reaching for other tabs</b>', {}],
+  [6, null, 'Check', 'Three ways to run a security check', {}],
+  [3.5, 'mail', 'Links', '<b>Way 1: right-click.</b> A message wants you to click a link', {move: [130, 394], click: 'right'}],
+  [4.5, 'mail', 'Right-click', 'Pick <b>Where does this link go?</b> from the menu', {menu: [LINK, 140, 190, 'Where does this link go?…'], move: [235, 345], click: true}],
+  [6.5, 'linkpop', 'Links', 'Every redirect is followed <b>without opening the page</b>. This one ends on a fake Microsoft address', {ring: [262, 250, 416, 345]}],
+  [4.5, 'mail', 'Hold', '<b>Way 2: press and hold</b> the left mouse button on a link, for about a second', {move: [148, 442], hold: true}],
+  [6, 'hold-link', 'Hold', 'The check opens beside the page. This link goes to a <b>dangerous</b> lookalike address. Don\'t open it', {ring: [914, 352, 346, 266]}],
+  [4.5, 'qr', 'Hold', 'Pictures work too: <b>press and hold</b> an image', {move: [637, 318], hold: true}],
+  [6, 'hold-image', 'Hold', 'It looks <b>inside the picture</b>, reads the QR code and says it is dangerous', {ring: [914, 188, 350, 442]}],
+  [4, 'fake', 'Page safety', 'Open a fake sign-in page and Silos raises a red <b>Threat</b> by itself', {move: [975, 240], click: true}],
+  [7, 'fake-open', 'Page safety', 'It says who the page <b>pretends to be</b>, what the real address is, and why. Don\'t type anything', {ring: [904, 176, 340, 300]}],
+  [3.5, 'qr', 'QR codes', 'A QR code on a page? <b>Right-click</b> the page', {move: [760, 330], click: 'right'}],
+  [3.5, 'qr', 'QR codes', 'Choose <b>Scan this page for QR codes</b> (or check the page\'s safety)', {menu: [PAGE, 770, 300, 'Scan this page for QR codes'], move: [870, 317], click: true}],
+  [6.5, 'qr-result', 'QR codes', 'You see <b>exactly what the code contains</b> and whether it\'s dangerous, before your phone opens it', {ring: [904, 540, 340, 100]}],
+  [3.5, 'qr', 'Menu bar', '<b>Way 3: the menu bar.</b> Open the <b>Tab</b> menu', {move: [84, 14], click: true}],
+  [4, 'qr', 'Menu bar', 'Choose <b>Scan this page for QR codes</b> or <b>Check this page\'s safety</b>', {menu: [TAB, 62, 27, 'Scan this page for QR codes'], move: [160, 45], click: true}],
+  [4.5, 'qr-result', 'Menu bar', 'The same result opens beside the page', {}],
+  [4, 'banner', 'Images', 'A picture can be a <b>hidden link</b>. Where would a click take you? <b>Right-click</b> it', {move: [640, 325], click: 'right'}],
+  [4, 'banner', 'Images', 'Choose <b>Where does this link go?</b>', {menu: [IMAGE, 650, 130, 'Where does this link go?…'], move: [720, 280], click: true}],
+  [7, 'banner-goes', 'Images', 'The click would pass two redirects and land on a <b>fake Microsoft sign-in</b>. Nothing was opened', {ring: [700, 192, 420, 348]}],
+  [4, 'banner', 'Images', 'Right-click again and choose <b>Analyze image / read QR code</b>', {menu: [IMAGE, 650, 130, 'Analyze image / read QR code'], move: [720, 320], click: true}],
+  [6, 'image-result', 'Images', 'It checks <b>inside the picture</b>: hidden data, scripts, location information and QR codes', {ring: [914, 312, 350, 142]}],
+  [4, 'starred', 'Bookmarks', 'Add a bookmark with the <b>star</b>, or Ctrl+D', {move: [676, 81], click: true}],
+  [3, 'starred', 'Bookmarks', 'It appears in the <b>Bookmarks</b> bar at the top', {move: [366, 16], click: true}],
+  [6, 'bookmarks', 'Bookmarks', 'Open the list to sort, add folders and manage them. The Bookmarks menu also <b>imports and exports</b>', {ring: [326, 100, 298, 135]}],
+  [3, 'starred', 'Tokens', 'Check who you are signed in to: open the <b>Tab</b> menu', {move: [84, 14], click: true}],
+  [3.5, 'starred', 'Tokens', 'Choose <b>Sign-ins and tokens</b>', {menu: [TAB, 62, 27, 'Sign-ins and tokens…'], move: [150, 130], click: true}],
+  [4, 'tokens', 'Tokens', 'Every active sign-in is listed, with how <b>powerful</b> it is. Click one', {move: [1063, 416], click: true}],
+  [6.5, 'tokens-open', 'Tokens', 'Who issued it, what it can do and which tabs can use it. The secret value is <b>never shown</b>', {ring: [904, 370, 368, 260]}],
+  [3, 'starred', 'Screenshots', 'Press the <b>camera</b>, or Ctrl+Shift+S', {move: [748, 81], click: true}],
+  [5, 'shot-menu', 'Screenshots', 'What is on screen, the <b>entire page</b>, a long page, an area or one panel', {move: [631, 160], click: true}],
+  [5.5, 'shot-done', 'Screenshots', 'Check it, crop it, then <b>copy</b> it or save it as a picture or PDF', {ring: [90, 10, 1100, 44]}],
+  [3, 'starred', 'PDF tools', 'Press the <b>PDF</b> button', {move: [784, 81], click: true}],
+  [7, 'pdf', 'PDF tools', '<b>Merge, split, reorder, rotate</b> and delete pages. Convert to Word, or extract text with OCR', {ring: [96, 52, 1088, 56]}],
+  [3, 'starred', 'Live', 'What is this page talking to? Open the <b>View</b> menu', {move: [156, 14], click: true}],
+  [3.5, 'starred', 'Live', 'Choose <b>Live connections</b>', {menu: [VIEW, 134, 27, 'Live connections…'], move: [200, 70], click: true}],
+  [7, 'live', 'Live', 'Every server the page contacts, what Silos <b>stopped</b>, with Block and Details. You can also <b>test a site</b>', {ring: [904, 110, 368, 520]}],
+  [3, 'starred', 'Performance', 'Page or video feeling slow? Open <b>View</b> again', {move: [156, 14], click: true}],
+  [3.5, 'starred', 'Performance', 'Choose <b>Performance monitor</b>', {menu: [VIEW, 134, 27, 'Performance monitor…'], move: [200, 90], click: true}],
+  [7, 'perf', 'Performance', 'Live figures for the <b>video</b>, your <b>connection</b> and Silos itself, and a report you can copy', {ring: [904, 110, 368, 520]}],
+  [3.5, 'starred', 'Video', 'To save or record video, press the <b>Audio and video</b> button', {move: [932, 81], click: true}],
+  [8, 'media', 'Download', 'Download a page\'s video <b>only if you have the right to keep it</b>. Protected (DRM) video can\'t be saved', {ring: [914, 474, 346, 134]}],
+  [6, 'record', 'Record', 'Or record the tab, an area or the whole screen, with sound', {move: [996, 392], click: true}],
+  [7, 'record', 'Record', 'Press <b>Stop and save</b> when done. Record <b>only what you have the right to keep</b>: it\'s your responsibility', {over: ['recording', 900, 105, 380, 535], ring: [914, 576, 346, 44]}]];
+const TITLE = 4, END = 5.5;
+let at = TITLE;
+let pointer = [700, 420];
+for (const s of SCENES) { const o = s[4]; o.from = pointer; if (o.move) pointer = o.move; s.start = at; at += s[0]; }
+const LENGTH = at + END;
+const images = {};
+for (const n of SCENES.flatMap(s => [s[1], s[4].over && s[4].over[0]]).filter(Boolean)) if (!images[n]) { const i = new Image(); i.src = `work/silos/${n}.png`; images[n] = i; }
+const ready = Promise.all(Object.values(images).map(i => i.decode()));
+let drawnMenu = '';
+function show(el, on, how = 'block') { el.style.display = on ? how : 'none'; }
+async function frame(t) {
+  const scene = SCENES.find(s => t >= s.start && t < s.start + s[0]);
+  show($('title'), t < TITLE, 'flex');
+  show($('end'), t >= LENGTH - END, 'flex');
+  if (!scene) { for (const id of ['shot', 'over', 'ways', 'menu', 'ring', 'ripple', 'cursor', 'held', 'cap']) show($(id), false); return; }
+  const [seconds, picture, label, text, o] = scene, u = t - scene.start;
+  show($('ways'), !picture, 'flex');
+  if (!picture) { for (const id of ['shot', 'over', 'menu', 'ring', 'ripple', 'cursor', 'held', 'cap']) show($(id), false); return; }
+  show($('over'), !!o.over);
+  if (o.over) { const [n, x, y, w, h] = o.over; Object.assign($('over').style, {left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px', backgroundImage: `url(${images[n].src})`, backgroundPosition: `-${x}px -${y}px`}); }
+  // press and hold: the circle fills while the button stays down
+  const held = o.hold ? clamp((u - 1.6) / 1.6) : 0;
+  show($('held'), !!o.hold && u > 1.6);
+  if (o.hold) Object.assign($('held').style, {left: o.move[0] + 'px', top: o.move[1] + 'px', background: `conic-gradient(#ff9f0a ${held * 360}deg, rgba(255,159,10,.25) 0)`});
+  if ($('shot').dataset.name !== picture) { $('shot').dataset.name = picture; $('shot').src = images[picture].src; await $('shot').decode(); }
+  show($('shot'), true);
+  show($('cap'), true, 'flex'); $('num').textContent = label; $('text').innerHTML = text;
+  // pointer: travels in the first 1.2 s, clicks at 1.6 s
+  const k = ease(clamp((u - .3) / 1.2)), goal = o.move || o.from;
+  const x = o.from[0] + (goal[0] - o.from[0]) * k, y = o.from[1] + (goal[1] - o.from[1]) * k;
+  show($('cursor'), true); $('cursor').style.left = x + 'px'; $('cursor').style.top = y + 'px';
+  const c = (u - 1.8) / .7, clicking = o.click && c >= 0 && c <= 1;
+  show($('ripple'), clicking);
+  if (clicking) { Object.assign($('ripple').style, {left: goal[0] + 'px', top: goal[1] + 'px', transform: `scale(${.3 + c})`, opacity: 1 - c, borderColor: o.click === 'right' ? '#ff9f0a' : '#ff2d1f'}); }
+  // menu (already open in this scene)
+  show($('menu'), !!o.menu);
+  if (o.menu) {
+    const [items, mx, my, chosen] = o.menu, key = scene.start + '';
+    if (drawnMenu !== key) { drawnMenu = key; $('menu').innerHTML = items.map(i => i === '-' ? '<hr>' : i[0] === '#' ? `<div class="head">${i.slice(1)}</div>` : `<div data-item="${i}">${i}</div>`).join(''); }
+    $('menu').style.left = mx + 'px'; $('menu').style.top = Math.min(my, 636 - $('menu').offsetHeight) + 'px';
+    for (const d of $('menu').querySelectorAll('[data-item]')) {
+      const on = d.dataset.item === chosen && u > 1.2; d.classList.toggle('on', on);
+      if (d.dataset.item === chosen && o.move) {   // the pointer ends on the chosen line, wherever the menu landed
+        const r = d.getBoundingClientRect(), gx = r.left + Math.min(r.width - 40, 190), gy = r.top + r.height / 2;
+        const cx = o.from[0] + (gx - o.from[0]) * k, cy = o.from[1] + (gy - o.from[1]) * k;
+        $('cursor').style.left = cx + 'px'; $('cursor').style.top = cy + 'px';
+        if (clicking) { $('ripple').style.left = gx + 'px'; $('ripple').style.top = gy + 'px'; }
+      }
+    }
+  }
+  show($('ring'), !!o.ring && u > .5);
+  if (o.ring) { const [rx, ry, rw, rh] = o.ring; Object.assign($('ring').style, {left: rx + 'px', top: ry + 'px', width: rw + 'px', height: rh + 'px', opacity: clamp((u - .5) / .4)}); }
+}
+</script>
+</body></html>
