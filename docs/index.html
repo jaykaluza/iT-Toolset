@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b0c12">
 <meta name="color-scheme" content="only light">
-<title>My Tools</title>
+<title>Tools</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Cdefs%3E%3CradialGradient id=%22r%22 cx=%22.32%22 cy=%22.28%22 r=%22.85%22%3E%3Cstop offset=%220%22 stop-color=%22%23fff%22/%3E%3Cstop offset=%22.1%22 stop-color=%22%23ff8a80%22/%3E%3Cstop offset=%22.42%22 stop-color=%22%23ff1400%22/%3E%3Cstop offset=%221%22 stop-color=%22%23f00000%22/%3E%3C/radialGradient%3E%3CradialGradient id=%22b%22 cx=%22.32%22 cy=%22.28%22 r=%22.85%22%3E%3Cstop offset=%220%22 stop-color=%22%23fff%22/%3E%3Cstop offset=%22.1%22 stop-color=%22%236fc3ff%22/%3E%3Cstop offset=%22.42%22 stop-color=%22%230090ff%22/%3E%3Cstop offset=%221%22 stop-color=%22%230060ff%22/%3E%3C/radialGradient%3E%3CradialGradient id=%22g%22 cx=%22.32%22 cy=%22.28%22 r=%22.85%22%3E%3Cstop offset=%220%22 stop-color=%22%23fff%22/%3E%3Cstop offset=%22.1%22 stop-color=%22%237dffa8%22/%3E%3Cstop offset=%22.42%22 stop-color=%22%2300ff55%22/%3E%3Cstop offset=%221%22 stop-color=%22%2300d13f%22/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23161617%22/%3E%3Ccircle cx=%2219.5%22 cy=%2224%22 r=%224%22 fill=%22url%28%23r%29%22/%3E%3Cpath d=%22M7.5 27V12.5M7.5 18c0-4 2.6-6.2 6-6.2s6 2.2 6 6.2V27%22 fill=%22none%22 stroke=%22%23fff%22 stroke-width=%224%22/%3E%3Ccircle cx=%2219%22 cy=%226.5%22 r=%224%22 fill=%22url%28%23b%29%22/%3E%3Ccircle cx=%2227%22 cy=%2224%22 r=%223.6%22 fill=%22url%28%23g%29%22/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -40,7 +40,7 @@ header button{font:inherit;font-size:11px;font-weight:500;color:#111;background:
 header button:hover{background:#e6e3f7}
 
 main{max-width:1080px;margin:0 auto;padding:46px 40px 12px}
-.display{font:400 clamp(30px,3.6vw,46px)/1.08 Inter,sans-serif;letter-spacing:-.035em;margin:0;max-width:none;color:var(--ink)}
+.display{font:400 clamp(24px,2.4vw,30px)/1.08 Inter,sans-serif;letter-spacing:-.035em;margin:0;max-width:none;color:var(--ink)}
 .display .bar{font-weight:300;color:#b9b6cf;margin:0 .3em 0 .2em}
 .display span{font-style:normal;font-weight:400}
 .rule{display:none}
@@ -364,12 +364,12 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
 /* short windows: the panel on the right goes first, the intro text only when there is really no room */
 @media (max-height:700px){.hero{display:block}.hero-side{display:none}main{padding-top:28px}.title-row{margin-bottom:10px}.lede{margin-bottom:16px}}
 /* short windows: drop the intro line so the screenshots keep their room */
-@media (max-height:660px){main{padding-top:20px}.title-row{margin-bottom:8px}.display{font-size:clamp(26px,3vw,36px)}}
+@media (max-height:660px){main{padding-top:20px}.title-row{margin-bottom:8px}.display{font-size:clamp(22px,2.2vw,26px)}}
 @media (max-height:460px){.lede{display:none}}
 @media (max-width:900px){
   .lede{font-size:15px;margin-bottom:14px}
   .title-row{margin-bottom:14px}
-  .display{font-size:26px}
+  .display{font-size:22px}
   main{padding:26px 16px 12px}
   #authBox p.nopass{display:none}
   footer{padding:0 16px 10px}
@@ -388,7 +388,7 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
 <section class="band" aria-labelledby="bandTitle">
   <div class="band-in">
     <div>
-      <h2 id="bandTitle">My Tools</h2>
+      <h2 id="bandTitle">Tools</h2>
       <p>A collection of tools to keep your computer healthy and secure. Everything runs on your PC, and your scan results stay there.</p>
       <!-- wording rule: say results stay on the PC, never "nothing leaves it" (some tools look up the public IP or download threat lists) -->
       <details class="private"><summary><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg><b>Private by design</b></summary>
@@ -414,7 +414,7 @@ code{font:12px Consolas,monospace;background:var(--lav);border-radius:5px;paddin
 
 <main>
   <div class="title-row">
-    <h2 class="display">My Tools</h2>
+    <h2 class="display">Tools</h2>
     <button type="button" class="howto-btn" id="howtoBtn" aria-haspopup="dialog">How to run it</button>
   </div>
   <div class="rule" aria-hidden="true"></div>
