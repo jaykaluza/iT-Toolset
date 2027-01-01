@@ -111,7 +111,7 @@ Hover a host in the privacy report for a plain-English note on who it is and the
 ## Tabs
 Click the container label in the address bar (for example *Isolated*) to move the tab to another container or open a new tab in one. The **Bookmarks:** button offers export, import and your pinned bookmarks.
 
-Right-click any tab: Move to container (Isolated, Anonymous or any container, current one ticked), Reload, Close, Close other tabs.
+Right-click any tab: Move to container (Isolated, Anonymous or any container, current one ticked), Reload, **Stop loading other tabs**, Close, Close other tabs. Stop loading other tabs helps when many tabs load at once and slow each other down; it is also in the Tab menu. A stopped tab that had not shown its page yet loads it when you click it.
 
 ## New tab button
 The small arrow next to + opens a menu: new tab in Isolated, Anonymous or any container (right-click + does the same).

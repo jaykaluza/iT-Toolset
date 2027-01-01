@@ -2515,6 +2515,16 @@ function pumpWaiting() {
     loadingNow++; afterLoad(t, 8000, () => { loadingNow--; pumpWaiting(); }); loadPending(t);
   }
 }
+/* Stop loading every tab except one. A tab that was waiting its turn, or had not shown anything yet, opens its page when you click it. */
+const busyTabs = except => [...tabs.values()].filter(t => t.id !== except && !t.wc.isDestroyed() && (t.loading || t.pending && waiting.includes(t)));
+function stopOne(t) {
+  if (!tabs.has(t.id) || t.wc.isDestroyed()) return;
+  if (isAnon(t) && t.arming && !t.armed) { t.arming.then(() => stopOne(t)); return; }   // a moment later, once it is locked
+  const shown = (() => { try { return /^https?:/i.test(t.wc.mainFrame.url); } catch (e) { return false; } })(), url = t.pending || t.url;
+  t.wc.stop(); if (!shown && !t.special && /^https?:/i.test(url || '')) t.pending = url; t.loading = false;
+}
+function stopOthers(except) { const l = busyTabs(except); waiting.length = 0; l.forEach(stopOne); pushState(); toUi('toast', l.length === 1 ? 'Stopped loading 1 tab. Click it to load its page.' : 'Stopped loading ' + l.length + ' tabs. Click a tab to load its page.'); return l.length; }
+const stopItems = id => (n => [{ label: n ? 'Stop loading other tabs (' + n + ')' : 'Stop loading other tabs', enabled: n > 0, click: () => stopOthers(id) }])(busyTabs(id).length);
 /* once, when the tab has finished loading, or after the time limit (a page that never finishes must not hold up the rest) */
 function afterLoad(t, ms, fn) {
   let done = false; const wc = t.wc, go = () => { if (done) return; done = true; clearTimeout(timer); if (!wc.isDestroyed()) wc.removeListener('did-stop-loading', go); fn(); };
@@ -3697,7 +3707,8 @@ function tabMenuTemplate(id) {
     isAnon(t) ? { label: 'Anonymous: cannot be moved to a container', enabled: false } : { label: 'Move to container', submenu: containerChoices(t) },
     { type: 'separator' },
     { label: 'Go to current tab', click: () => toUi('reveal-tab') },
-    { label: 'Reload', click: () => t.wc.reload() },
+    t.loading ? { label: 'Stop loading this tab', click: () => { stopOne(t); pushState(); } } : { label: 'Reload', click: () => t.wc.reload() },
+    ...stopItems(id),
     { label: 'Clone tab', enabled: !t.special && /^https?:/i.test(t.url || ''), click: () => cloneTab(id) },
     { label: t.wc.audioMuted ? 'Unmute tab' : 'Mute tab', click: () => setMuted(id, !t.wc.audioMuted) },
     (anyLoud => ({ label: anyLoud ? 'Mute all tabs' : 'Unmute all tabs', enabled: tabs.size > 1 || anyLoud === false, click: () => setAllMuted(anyLoud) }))([...tabs.values()].some(x => !x.wc.isDestroyed() && !x.wc.audioMuted)),
@@ -4085,6 +4096,7 @@ function buildMenu() {
       { label: 'Close tab', accelerator: ctrl + '+W', click: () => closeTab(activeId) },
       { type: 'separator' },
       { label: 'Reload', accelerator: ctrl + '+R', click: go(t => t.wc.reload()) },
+      ...stopItems(activeId),
       { label: 'Bookmark this page', accelerator: ctrl + '+D', click: () => { ipcMain.emit('x'); const t = act(); if (t && t.url) { const i = store.data.bookmarks.findIndex(b => b.url === t.url); if (i >= 0) store.data.bookmarks.splice(i, 1); else store.data.bookmarks.push({ title: (t.title || t.url).slice(0, 80), url: t.url, added: bmStamp() }); store.save(); pushState(); } } },
       { label: 'Downloads', accelerator: ctrl + '+J', click: () => toUi('open-panel', 'downloads') },
       { label: 'History', accelerator: ctrl + '+H', click: () => toUi('open-panel', 'history') },
@@ -4189,7 +4201,7 @@ app.whenReady().then(widevineGate).then(() => {
   if (S().pcCheckStart !== false && process.platform === 'win32' && (!TEST || process.env.SILO_PC_START)) setTimeout(() => pcCheck(true), TEST ? 2000 : 20000);   // after the window and the first tabs have had their turn
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { syncMine, liveGet, liveLog, probeSite, probeView, followChain, checkTab, scanLinks, linkVerdicts, linkVerdictFor, openLinkPopup, lnkData, tabs, setAllMuted, perfBundle, perfS, cleanUA, makeShortcut, shortcutUrl, cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, armAnon, moveTabTo, containerMenuTemplate, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (TEST) global.__silo = { syncMine, liveGet, liveLog, probeSite, probeView, followChain, checkTab, scanLinks, linkVerdicts, linkVerdictFor, openLinkPopup, lnkData, tabs, setAllMuted, perfBundle, perfS, cleanUA, makeShortcut, shortcutUrl, cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, armAnon, stopOthers, busyTabs, moveTabTo, containerMenuTemplate, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', (e, argv) => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); const u = shortcutUrl(argv); if (u && shortcutAllowed()) createTab({ url: u }); } });

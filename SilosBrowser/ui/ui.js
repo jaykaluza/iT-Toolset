@@ -85,16 +85,16 @@ function render() {
   if (pressed && !document.body.classList.contains('reorder') && Date.now() - pressedAt < 2000) { renderLater = true; return; }   // see the pointerdown handler below
   renderLater = false;
   applyTheme();
-  const strip = $('#tabs'), keepScroll = strip.scrollLeft; strip.textContent = '';
+  const strip = $('#tabs'), keepScroll = strip.scrollLeft, row = [];
   for (const t of S.tabs) {
     const shaken = shakeAt.get(t.id), shk = shaken && Date.now() - shaken < 650;   // keep the shake going across re-draws
     const pend = pendingNote.get(t.id);
-    strip.append(h('div', { class: 'tab' + (t.anon ? ' anon' : '') + (shk ? ' shake' : ''), style: shk ? 'animation-delay:-' + (Date.now() - shaken) + 'ms' : false, 'data-tid': t.id, role: 'tab', 'aria-selected': String(t.id === S.activeId), title: t.title + ' · ' + t.containerLabel, onclick: () => call('tab:activate', t.id), onauxclick: e => { if (e.button === 1) call('tab:close', t.id); }, oncontextmenu: e => { e.preventDefault(); e.stopPropagation(); call('tab:menu', t.id); } },
-      pend ? h('button', { class: 'chip alert', type: 'button', title: 'This tab tried to reach other tabs. Click for details.', text: '!', onclick: e => { e.stopPropagation(); showGuard(pend.gid, false); } }) : null,
+    row.push(h('div', { class: 'tab' + (t.anon ? ' anon' : '') + (shk ? ' shake' : ''), style: shk ? 'animation-delay:-' + (Date.now() - shaken) + 'ms' : false, 'data-tid': t.id, role: 'tab', 'aria-selected': String(t.id === S.activeId), title: t.title + ' · ' + t.containerLabel, onclick: () => call('tab:activate', t.id), onauxclick: e => { if (e.button === 1) call('tab:close', t.id); }, oncontextmenu: e => { e.preventDefault(); e.stopPropagation(); call('tab:menu', t.id); } },
+      pend ? h('button', { class: 'chip alert', type: 'button', 'data-gid': pend.gid, title: 'This tab tried to reach other tabs. Click for details.', text: '!', onclick: e => { e.stopPropagation(); showGuard(pend.gid, false); } }) : null,
       h('span', { class: 'lock ' + (t.secure === 'secure' ? 'secure' : t.secure === 'insecure' ? 'insecure' : ''), title: t.secure === 'secure' ? 'Encrypted connection' : t.secure === 'insecure' ? 'Not encrypted' : 'Built-in page' }), t.m365 ? h('span', { class: 'chip m', title: 'Microsoft 365 session' + (t.tokenCount ? ': ' + t.tokenCount + ' token' + (t.tokenCount > 1 ? 's' : '') + ' protected' : ''), text: '365' }) : null, t.sens ? h('span', { class: 'chip s ' + t.sens, title: 'Label: ' + t.sens, text: t.sens === 'restricted' ? 'R' : t.sens === 'confidential' ? 'C' : t.sens === 'public' ? 'P' : 'I' }) : null, t.loading ? h('span', { class: 'spin' }) : null,
       h('span', { class: 't', text: t.title }), t.audible || t.muted ? h('button', { class: 'snd' + (t.muted ? ' off' : ''), type: 'button', title: t.muted ? 'Sound is off. Click to unmute' : 'Playing sound. Click to mute', 'aria-label': t.muted ? 'Unmute tab' : 'Mute tab', text: t.muted ? '\u{1F507}' : '\u{1F50A}', onclick: e => { e.stopPropagation(); call('tab:mute', t.id); } }) : null, h('button', { class: 'x', 'aria-label': 'Close tab', text: '×', onclick: e => { e.stopPropagation(); call('tab:close', t.id); } })));
   }
-  strip.scrollLeft = keepScroll; tabsFit(S.activeId !== lastActiveTab); lastActiveTab = S.activeId;
+  tabsKeep(strip, row); if (strip.scrollLeft !== keepScroll) strip.scrollLeft = keepScroll; tabsFit(S.activeId !== lastActiveTab); lastActiveTab = S.activeId;
   const t = active(); if (!t) return;
   $('#back').disabled = !t.canBack; $('#fwd').disabled = !t.canForward;
   $('#reload').innerHTML = t.loading ? RELOAD_STOP : RELOAD_ICON; $('#reload').title = t.loading ? 'Stop' : 'Reload';
@@ -1205,13 +1205,22 @@ window.silo.invoke('state').then(s => { S = s; render(); });
 
 /* Many tabs: they keep a readable width and the row scrolls left and right (mouse wheel, the arrows, or a touchpad). The active tab is brought into view when it changes. */
 let lastActiveTab = 0;
+/* Put the new row in place without taking away the tabs that did not change. Rebuilding all of them on every update cut off a scroll that was still moving. A tab you are scrolling over is replaced only once the wheel has been still for a moment. */
+let wheelAt = 0, wheelOn = null, wheelT = null;
+function tabsKeep(strip, row) {
+  const old = new Map([...strip.children].map(e => [e.dataset.tid, e])); let later = false;
+  const want = row.map(n => { const o = old.get(n.dataset.tid); if (!o) return n; if (o.isEqualNode(n)) return o; if (o === wheelOn && Date.now() - wheelAt < 700) { later = true; return o; } return n; });
+  const keep = new Set(want); for (const e of [...strip.children]) if (!keep.has(e)) { const i = want.findIndex(n => n.dataset.tid === e.dataset.tid); if (i >= 0) e.replaceWith(want[i]); else e.remove(); }
+  want.forEach((n, i) => { if (strip.children[i] !== n) strip.insertBefore(n, strip.children[i] || null); });
+  if (later) { clearTimeout(wheelT); wheelT = setTimeout(render, 750); }
+}
 function tabsFit(reveal) {
   const strip = $('#tabs'), L = $('#tabL'), R = $('#tabR'); if (!strip) return;
   if (reveal) { const el = strip.querySelector('.tab[aria-selected="true"]'); if (el) { const a = el.offsetLeft - strip.offsetLeft, b = a + el.offsetWidth; if (a < strip.scrollLeft) strip.scrollLeft = a - 4; else if (b > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = b - strip.clientWidth + 4; } }
   const over = strip.scrollWidth > strip.clientWidth + 1; L.hidden = R.hidden = !over;
   if (over) { L.disabled = strip.scrollLeft <= 0; R.disabled = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1; }
 }
-$('#tabstrip').addEventListener('wheel', e => { const s = $('#tabs'); if (s.scrollWidth <= s.clientWidth) return; e.preventDefault(); s.scrollLeft += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY; }, { passive: false });   // anywhere on the tab row, arrows and free space included
+$('#tabstrip').addEventListener('wheel', e => { const s = $('#tabs'); if (s.scrollWidth <= s.clientWidth) return; e.preventDefault(); if (Date.now() - wheelAt > 700) wheelOn = e.target.closest && e.target.closest('.tab'); wheelAt = Date.now(); s.scrollLeft += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY; }, { passive: false });   // anywhere on the tab row, arrows and free space included
 $('#tabs').addEventListener('scroll', () => tabsFit(false));
 $('#tabL').onclick = () => $('#tabs').scrollBy({ left: -260, behavior: 'smooth' });
 $('#tabR').onclick = () => $('#tabs').scrollBy({ left: 260, behavior: 'smooth' });
