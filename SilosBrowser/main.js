@@ -407,10 +407,10 @@ function chainReasons(f) {
   return [...new Set(out)].slice(0, 4);
 }
 const pathText = f => ((f && f.hops) || []).map(h => h.url).join('  \u2192  ');
-function linkVerdictFor(href, text, pageHost, hidden) {
+function linkVerdictFor(href, text, pageHost, hidden, cover) {
   const reg = h => policy.registrable(h) || h;
-  const ctx = { reg, brandOf: h => { const b = phish.brandOfHost(h); return b ? b.name : ''; }, pageHost };
-  const a = assessUrlFull(href), w = a.wrapped, s = a.trusted || (w && (!w.url || trustedUrl(w.url))) ? { level: 'ok', notes: [] } : linkscan.analyze({ href: w ? w.url : href, text, hidden }, ctx);   // the text is compared with where the link really leads
+  const ctx = { reg, brandOf: h => { const b = phish.brandOfHost(h); return b ? b.name : ''; }, pageHost, lists: phish.listsSites(pageHost) };
+  const a = assessUrlFull(href), w = a.wrapped, s = a.trusted || (w && (!w.url || trustedUrl(w.url))) ? { level: 'ok', notes: [] } : linkscan.analyze({ href: w ? w.url : href, text, hidden, cover }, ctx);   // the text is compared with where the link really leads
   const host = policy.hostOf(href);
   const staticLevel = a.trusted ? 'ok' : phish.verdictOf((a.reasons || []).filter(x => x.code !== 'short')).verdict;
   const reasons = [...(a.trusted ? [] : (a.reasons || []).filter(x => x.code !== 'short' && (x.level === 'high' || x.level === 'warn')).map(x => x.text)), ...s.notes];
@@ -436,8 +436,8 @@ async function scanLinks(tab) {
   const links = new Map(), todo = [], mail = linkscan.isWebmail(url0);   // never follow links of a message by itself: that can tell the sender you read it
   for (const l of list.slice(0, 400)) {
     if (!l || typeof l.href !== 'string' || !/^https?:\/\//i.test(l.href)) continue;
-    const v = linkVerdictFor(l.href, String(l.text || ''), pageHost, !!l.hidden);
-    links.set(l.href, { href: l.href, text: String(l.text || '').slice(0, 120), hidden: !!l.hidden, level: v.level, reasons: v.reasons });
+    const v = linkVerdictFor(l.href, String(l.text || ''), pageHost, !!l.hidden, !!l.cover);
+    links.set(l.href, { href: l.href, text: String(l.text || '').slice(0, 120), hidden: !!l.hidden, cover: !!l.cover, level: v.level, reasons: v.reasons });
     const off = (policy.registrable(v.host) || v.host) !== pageReg;
     if (off && !isAnon(tab) && S().linkResolve !== false && (!policy.isPrivateHost(v.host) || (TEST && process.env.SILO_ALLOW_LOCAL_FOLLOW)) && (hidesTarget(l.href) || v.level !== 'ok') && !mail && !linkscan.looksOneTime(l.href)) todo.push(l.href);
   }
@@ -446,7 +446,7 @@ async function scanLinks(tab) {
     if (tab.linkScanId !== my || tab.wc.isDestroyed()) return;
     const mk = [];
     for (const [href, e] of links) {
-      const v = linkVerdictFor(href, e.text, pageHost, e.hidden); e.level = v.level; e.reasons = v.reasons;
+      const v = linkVerdictFor(href, e.text, pageHost, e.hidden, e.cover); e.level = v.level; e.reasons = v.reasons;
       if (e.level !== 'ok') linkVerdicts.set(href, { level: e.level, reasons: e.reasons.slice(), t: Date.now(), tabId: tab.id, text: e.text, pageHost, hidden: e.hidden, mail }); else { const o = linkVerdicts.get(href); if (o && (o.tabId === tab.id || !tabs.has(o.tabId))) linkVerdicts.delete(href); }
       if (e.level !== 'ok') mk.push([href, e.level]);
     }
@@ -507,7 +507,7 @@ function clickRecheck(tab, url) {
   const r = { url };
   return Promise.race([autoFollow(r, true), new Promise(res => setTimeout(res, 4000))]).then(() => {
     if (!r.follow || r.follow.busy || r.follow.error) return true;
-    linkChains.set(url, { r, t: Date.now() }); const n = linkVerdictFor(url, v.text, v.pageHost, v.hidden); v.level = n.level === 'ok' ? 'suspicious' : n.level; v.reasons = n.reasons; v.t = Date.now();
+    linkChains.set(url, { r, t: Date.now() }); const n = linkVerdictFor(url, v.text, v.pageHost, v.hidden, v.cover); v.level = n.level === 'ok' ? 'suspicious' : n.level; v.reasons = n.reasons; v.t = Date.now();
     return v.level !== 'danger';
   }).catch(() => true);
 }
@@ -737,7 +737,7 @@ function lnkData() {
   if (st.mode === 'link') {
     const f = st.r.follow, tab = st.tab && !st.tab.wc.isDestroyed() ? st.tab : null;
     const pageHost = tab ? policy.hostOf(tab.url || '') : '', e = tab && tab.links && tab.links.get(st.url);
-    const own = linkVerdictFor(st.url, (e && e.text) || '', pageHost, !!(e && e.hidden));
+    const own = linkVerdictFor(st.url, (e && e.text) || '', pageHost, !!(e && e.hidden), !!(e && e.cover));
     const hops = f && f.hops ? f.hops.map(h => ({ url: h.url, status: h.status, note: h.note || '', level: hopLevel(h.assess), reasons: ((h.assess && !h.assess.trusted && h.assess.reasons) || []).filter(x => x.code !== 'short' && (x.level === 'high' || x.level === 'warn')).map(x => x.text).slice(0, 3) })) : [];
     return { mode: 'link', url: st.url, text: (e && e.text) || '', ask: !!st.ask, busy: !st.ask && (!f || !!f.busy), error: (f && f.error) || '', hops, final: f ? f.final : '', redirected: !!(f && f.redirected), level: own.level, wrapped: (() => { const w = mailwrap.unwrap(st.url); return w ? { vendor: w.vendor, url: w.url } : null; })(), trust: (() => { const t = trustTarget(st.url); return t && !isTrustedTarget(t) && (own.level !== 'ok') ? t.label : ''; })(), notes: own.reasons, tips: f && !f.busy ? f.tips : [], canBack: !!st.back };
   }
@@ -896,7 +896,55 @@ async function convertImage(buf, ext) {
     const img = nativeImage.createFromBuffer(out), sz = img.getSize(); return require('./src/gif').encodeGif(img.toBitmap(), sz.width, sz.height);
   } finally { if (!w.isDestroyed()) w.destroy(); }
 }
+/* ---- Where to save. Every Save window starts in Downloads when Silos starts, and after that in the folder used last. That folder is kept in memory only.
+   A folder that is gone, or that cannot be written to, is never swapped for another one in silence: Silos says so and asks. ---- */
+let lastDir = '';
+const isDir = d => { try { return fs.statSync(d).isDirectory(); } catch (e) { return false; } };
+const noAsk = () => TEST && !process.env.SILO_FOLDER_ASK;
+const WHY = { EACCES: 'Windows or the owner of that folder does not allow Silos to write there.', EPERM: 'Windows does not allow Silos to write there, or the file is protected.', EROFS: 'That place can only be read, not written to.', ENOSPC: 'The disk is full.', EBUSY: 'The file is open in another program.', ENOENT: 'The folder or drive is not there, or Windows is blocking it.', EIO: 'The disk reported an error.', EISDIR: 'A folder with that name is already there.' };
+const whyNot = e => (e && WHY[e.code]) || String((e && e.message) || e).slice(0, 200);
+/* 'made' (the folder is there now), 'other' (pick another) or 'cancel' */
+async function askFolder(dir, why, parent) {
+  const root = path.parse(path.resolve(dir)).root, drive = isDir(root), buttons = drive ? ['Create folder', 'Choose another folder', 'Cancel'] : ['Choose another folder', 'Cancel'];
+  const r = await dialog.showMessageBox(parent || win, { type: 'question', noLink: true, buttons, defaultId: 0, cancelId: buttons.length - 1, title: 'Folder not found', message: why, detail: dir + '\n\n' + (drive ? 'Create it and save there?' : 'The drive or network location ' + root + ' is not connected, so the folder cannot be created.') });
+  const pick = buttons[r.response]; if (pick === 'Choose another folder') return 'other'; if (pick !== 'Create folder') return 'cancel';
+  try { fs.mkdirSync(dir, { recursive: true }); return 'made'; } catch (e) { return await cannotSave(dir, e, parent, 'Silos could not create that folder.') ? 'other' : 'cancel'; }
+}
+/* Says that saving there is not possible and why. True when the user wants to choose another folder. */
+async function cannotSave(where, e, parent, what) {
+  const r = await dialog.showMessageBox(parent || win, { type: 'warning', noLink: true, buttons: ['Choose another folder', 'Cancel'], defaultId: 0, cancelId: 1, title: 'Could not save', message: what || 'Silos cannot save there.', detail: where + '\n\n' + whyNot(e) });
+  return r.response === 0;
+}
+/* The same news when there is nothing left to choose. */
+function saveFailed(where, e, kept) { if (win && !win.isDestroyed()) dialog.showMessageBox(win, { type: 'warning', noLink: true, buttons: ['OK'], title: 'Could not save', message: 'The file could not be saved.', detail: (where ? where + '\n\n' : '') + whyNot(e) + (kept ? '\n\n' + kept : '') }).catch(() => { /* window closed */ }); }
+/* Null when a file can be written there, otherwise the reason. Nothing is left behind and an existing file is not changed. */
+function writeProblem(file) {
+  try {
+    if (fs.existsSync(file)) { fs.closeSync(fs.openSync(file, 'r+')); return null; }
+    const p = path.join(path.dirname(file), '.silos-' + require('crypto').randomBytes(6).toString('hex') + '.tmp'); fs.closeSync(fs.openSync(p, 'wx')); fs.unlinkSync(p); return null;
+  } catch (e) { return e; }
+}
+/* The folder a Save window starts in. Null when the user gives up. */
+async function startDir(parent) {
+  const down = app.getPath('downloads'), dir = lastDir || down; if (isDir(dir)) return dir; if (noAsk()) return down;
+  const a = await askFolder(dir, lastDir ? 'The folder you saved to last time is not there any more.' : 'Your Downloads folder is not there.', parent); if (a === 'cancel') return null; if (a === 'made') return dir;
+  lastDir = ''; return isDir(down) ? down : app.getPath('home');
+}
+/* The system's Save window. A plain file name in defaultPath is put in the folder used last; comes back only with a place that can be written to. */
+async function saveDialog(parent, opts) {
+  const none = { canceled: true, filePath: '' };
+  if (!path.isAbsolute(opts.defaultPath)) { const d = await startDir(parent); if (!d) return none; opts = { ...opts, defaultPath: path.join(d, opts.defaultPath) }; }
+  for (;;) {
+    const r = await dialog.showSaveDialog(parent, opts); if (r.canceled || !r.filePath) return none; const dir = path.dirname(r.filePath);
+    if (!noAsk()) {
+      if (!isDir(dir)) { const a = await askFolder(dir, 'The folder you chose does not exist.', parent); if (a === 'cancel') return none; if (a === 'other') continue; }
+      const bad = writeProblem(r.filePath); if (bad) { if (await cannotSave(r.filePath, bad, parent)) continue; return none; }
+    }
+    lastDir = dir; return r;
+  }
+}
 async function saveImageAs(tab, url) {
+  let out = '';
   try {
     const buf = await fetchImageBuf(tab, url), fmt = imginfo.analyze(buf).format, orig = IMG_EXT[fmt] || 'png';
     let base = 'image'; try { if (/^https?:/i.test(url)) base = decodeURIComponent(path.basename(new URL(url).pathname)).replace(/\.[A-Za-z0-9]{2,5}$/, '') || base; } catch (e) { /* keep default */ }
@@ -904,15 +952,13 @@ async function saveImageAs(tab, url) {
     const filters = [{ name: 'Original (' + orig.toUpperCase() + ')', extensions: [orig] }];
     for (const [n, e] of [['JPEG', 'jpg'], ['PNG', 'png'], ['WebP', 'webp'], ['GIF', 'gif']]) if (e !== orig) filters.push({ name: n + (e === 'gif' ? ' (256 colours, still picture)' : ''), extensions: [e] });
     filters.push({ name: 'All files', extensions: ['*'] });
-    let dir = store.data.lastImageDir; try { if (!fs.statSync(dir).isDirectory()) dir = ''; } catch (e) { dir = ''; }   // start where the last picture was saved, if that folder is still there
-    const r = await dialog.showSaveDialog(win, { title: 'Save image as', properties: isAnon(tab) ? ['dontAddToRecent'] : [], defaultPath: path.join(dir || app.getPath('downloads'), base + '.' + orig), filters });
+    const r = await saveDialog(win, { title: 'Save image as', properties: isAnon(tab) ? ['dontAddToRecent'] : [], defaultPath: base + '.' + orig, filters });
     if (r.canceled || !r.filePath) return;
     let ext = path.extname(r.filePath).slice(1).toLowerCase(); if (ext === 'jpeg') ext = 'jpg';
     const data = ['jpg', 'png', 'webp', 'gif'].includes(ext) && ext !== orig ? await convertImage(buf, ext) : buf;
-    fs.writeFileSync(r.filePath, data);
-    store.data.lastImageDir = path.dirname(r.filePath); store.save();
+    out = r.filePath; fs.writeFileSync(out, data);
     listSaved(r.filePath);
-  } catch (er) { toUi('toast', 'Could not save that image: ' + er.message); }
+  } catch (er) { if (out) saveFailed(out, er); else toUi('toast', 'Could not save that image: ' + er.message); }
 }
 async function fetchImageBuf(tab, url) {
   if (/^data:image\//i.test(url)) { const i = url.indexOf(','); return /;base64/i.test(url.slice(0, i)) ? Buffer.from(url.slice(i + 1), 'base64') : Buffer.from(decodeURIComponent(url.slice(i + 1))); }
@@ -1927,7 +1973,7 @@ function pdfMenu(tab) {
 }
 const ptSave = async (title, name, ext, data) => {
   if (TEST && process.env.SILO_PDFT_DIR) { const f = path.join(process.env.SILO_PDFT_DIR, name); fs.writeFileSync(f, data); return { ok: true, path: f }; }   // tests: no dialog
-  const r = await dialog.showSaveDialog(win, { title, defaultPath: path.join(app.getPath('downloads'), name), filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
+  const r = await saveDialog(win, { title, defaultPath: name, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
   if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
   const file = new RegExp('\\.' + ext + '$', 'i').test(r.filePath) ? r.filePath : r.filePath + '.' + ext; fs.writeFileSync(file, data); noteSaved(file); return { ok: true, path: file };
 };
@@ -1953,8 +1999,9 @@ ipcMain.handle('pdft:split', async (e, groups, name) => {
   if (!ptOk(e)) return { ok: false, msg: 'not allowed' };
   try {
     if (!Array.isArray(groups) || !groups.length || groups.length > 2000) return { ok: false, msg: 'nothing to split' };
-    const r = TEST && process.env.SILO_PDFT_DIR ? { filePaths: [process.env.SILO_PDFT_DIR] } : await dialog.showOpenDialog(ptWin, { title: 'Choose a folder for the split files', defaultPath: app.getPath('downloads'), properties: ['openDirectory', 'createDirectory'] });
+    const r = TEST && process.env.SILO_PDFT_DIR ? { filePaths: [process.env.SILO_PDFT_DIR] } : await dialog.showOpenDialog(ptWin, { title: 'Choose a folder for the split files', defaultPath: await startDir(ptWin) || app.getPath('downloads'), properties: ['openDirectory', 'createDirectory'] });
     if (r.canceled || !r.filePaths[0]) return { ok: false, cancelled: true };
+    const bad = writeProblem(path.join(r.filePaths[0], 'x.pdf')); if (bad) return { ok: false, msg: 'Silos cannot save in that folder. ' + whyNot(bad) + ' Choose another one.' }; if (!TEST) lastDir = r.filePaths[0];
     const base = baseName(name), pad = String(groups.length).length; let n = 0;
     for (const g of groups) { const s = ptSources(g), data = await require('./src/pdfcompose').compose(s.sources, s.order); const out = media.uniquePath(r.filePaths[0], base + '-part-' + String(++n).padStart(pad, '0'), '.pdf', fs.existsSync); fs.writeFileSync(out, data); noteSaved(out); }
     return { ok: true, path: r.filePaths[0], msg: 'Saved ' + n + ' file(s) in ' + r.filePaths[0] };
@@ -1996,13 +2043,13 @@ async function savePagePdf(t, pathOverride) {
   try {
     const site = siteName(t.url), ttl = String(t.title || '').trim(), base = media.safeName(ttl && ttl.toLowerCase().includes(site.split('.')[0].toLowerCase()) ? ttl : (ttl ? site + ' - ' + ttl : site)).slice(0, 100) || 'page';
     let file = pathOverride;
-    if (!file) { const r = await dialog.showSaveDialog(win, { title: 'Save page as PDF', properties: isAnon(act()) ? ['dontAddToRecent'] : [], defaultPath: path.join(app.getPath('downloads'), base + '.pdf'), filters: [{ name: 'PDF', extensions: ['pdf'] }] }); if (r.canceled || !r.filePath) return { ok: false, cancelled: true }; file = /\.pdf$/i.test(r.filePath) ? r.filePath : r.filePath + '.pdf'; }
+    if (!file) { const r = await saveDialog(win, { title: 'Save page as PDF', properties: isAnon(act()) ? ['dontAddToRecent'] : [], defaultPath: base + '.pdf', filters: [{ name: 'PDF', extensions: ['pdf'] }] }); if (r.canceled || !r.filePath) return { ok: false, cancelled: true }; file = /\.pdf$/i.test(r.filePath) ? r.filePath : r.filePath + '.pdf'; }
     const data = await t.wc.printToPDF({ printBackground: true, preferCSSPageSize: true });
     fs.writeFileSync(file, data); const n = data.length;
     downloads.unshift({ id: ++dlSeq, name: path.basename(file), kind: 'file', state: 'completed', received: n, total: n, path: file, error: '' }); pushState(); toUi('dl-done');
     toUi('toast', 'Saved ' + path.basename(file) + '.');
     return { ok: true, path: file };
-  } catch (e) { toUi('toast', 'Could not save the PDF: ' + String(e.message || e).slice(0, 100)); return { ok: false }; }
+  } catch (e) { if (e && e.code && !pathOverride) saveFailed('', e); else toUi('toast', 'Could not save the PDF: ' + String(e.message || e).slice(0, 100)); return { ok: false }; }
 }
 const JPG_MAX = 65000;   // a JPG cannot be taller than about 65,500 pixels
 const SHOT_MAX = 16384, SHOT_AREA = 60e6, SHOT_TAIL = 700, SHOT_SLICES = 600, SHOT_BYTES = 8e9;
@@ -2097,12 +2144,11 @@ async function savePngWhole(f, out) {
 /* Where to save a screenshot: asks, starting in the folder used last. Null when cancelled. */
 async function askShotPath(fmt) {
   const ext = fmt === 'pdf1' ? '.pdf' : '.' + fmt, base = media.safeName(shotData ? shotData.host : 'page') + ' screenshot ' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-  let dir = store.data.lastShotDir; try { if (!fs.statSync(dir).isDirectory()) dir = ''; } catch (e) { dir = ''; } dir = dir || app.getPath('downloads');
+  const dir = await startDir(shotWin || win); if (!dir) return null;
   if (TEST && !process.env.SILO_SHOT_ASK) return { dir, base, ext, exact: '' };
-  const r = await dialog.showSaveDialog(shotWin || win, { title: 'Save screenshot as', defaultPath: path.join(dir, base + ext), filters: [{ name: ext.slice(1).toUpperCase(), extensions: ext === '.jpg' ? ['jpg', 'jpeg'] : [ext.slice(1)] }] });
+  const r = await saveDialog(shotWin || win, { title: 'Save screenshot as', defaultPath: path.join(dir, base + ext), filters: [{ name: ext.slice(1).toUpperCase(), extensions: ext === '.jpg' ? ['jpg', 'jpeg'] : [ext.slice(1)] }] });
   if (r.canceled || !r.filePath) return null;
   const ok = path.extname(r.filePath).toLowerCase() === ext || (ext === '.jpg' && /\.jpeg$/i.test(r.filePath)), name = path.basename(r.filePath);
-  store.data.lastShotDir = path.dirname(r.filePath); store.save();
   return { dir: path.dirname(r.filePath), base: ok ? name.slice(0, -path.extname(name).length) : name, ext, exact: ok ? r.filePath : '' };   // the dialog asked about replacing exactly this file, no other
 }
 const shotOut = (to, name, ext) => to.exact && name === to.base ? to.exact : media.uniquePath(to.dir, name, ext, fs.existsSync);
@@ -2611,25 +2657,31 @@ function layout() {
 const MEDIA_EXT = /\.(mp4|m4v|mov|mkv|webm|avi|ts|ogv|mp3|m4a|aac|ogg|opus|wav|flac)$/i;
 const wantSave = new Map();   // address -> where the next plain download of it goes
 async function askMediaPath(base, ext, audio, tab) {
-  let dir = store.data.lastMediaDir; try { if (!fs.statSync(dir).isDirectory()) dir = ''; } catch (e) { dir = ''; }
-  let file = media.uniquePath(dir || app.getPath('downloads'), base, ext, fs.existsSync);
+  const dir = await startDir(win); if (!dir) return null;
+  let file = media.uniquePath(dir, base, ext, fs.existsSync);
   if (!TEST || process.env.SILO_MEDIA_ASK) {
-    const r = await dialog.showSaveDialog(win, { title: audio ? 'Save sound as' : 'Save video as', properties: isAnon(tab) ? ['dontAddToRecent'] : [], defaultPath: file, filters: [{ name: ext.slice(1).toUpperCase(), extensions: [ext.slice(1)] }, { name: 'All files', extensions: ['*'] }] });
+    const r = await saveDialog(win, { title: audio ? 'Save sound as' : 'Save video as', properties: isAnon(tab) ? ['dontAddToRecent'] : [], defaultPath: file, filters: [{ name: ext.slice(1).toUpperCase(), extensions: [ext.slice(1)] }, { name: 'All files', extensions: ['*'] }] });
     if (r.canceled || !r.filePath) return null;
     file = r.filePath;
   }
-  store.data.lastMediaDir = path.dirname(file); store.save();
   return { anon: isAnon(tab), file, dir: path.dirname(file), base: path.basename(file).replace(MEDIA_EXT, ''), stage: fs.mkdtempSync(path.join(app.getPath('temp'), 'silo-dl-')) };
 }
 /* Moves a finished file from the temporary folder to the chosen place. A file type that differs from the chosen one keeps its own ending, and never overwrites anything. */
 async function placeMedia(rec) {
   if ((rec.anonTab || (rec.where && rec.where.anon)) && rec.path && anon.fileIsProgram(rec.path)) { removeAll(rec.path); throw new Error('This file is a program, and an Anonymous tab refuses programs. It was deleted.'); }
   const w = rec.where; if (!w || !rec.path || path.resolve(path.dirname(rec.path)).toLowerCase() !== path.resolve(w.stage).toLowerCase() || !fs.existsSync(rec.path)) return;
-  const ext = path.extname(rec.path); let to = path.join(w.dir, w.base + ext);
-  if (to.toLowerCase() !== w.file.toLowerCase() && fs.existsSync(to)) to = media.uniquePath(w.dir, w.base, ext, fs.existsSync);
-  try {
-    try { await fs.promises.rename(rec.path, to); } catch (e) { await fs.promises.copyFile(rec.path, to); removeAll(rec.path); }   // another drive: copy
-  } catch (e) { w.keep = true; throw new Error('Could not save to the chosen folder (' + e.code + '). The finished file is in ' + rec.path); }
+  const ext = path.extname(rec.path), ready = '\u201c' + (w.base + ext).slice(0, 80) + '\u201d is ready, but '; let to = '';
+  const giveUp = e => { w.keep = true; throw new Error('Could not save to the chosen folder (' + e.code + '). The finished file is in ' + rec.path); };
+  const another = async () => { const r = await saveDialog(win, { title: 'Save as', properties: w.anon ? ['dontAddToRecent'] : [], defaultPath: path.join(isDir(app.getPath('downloads')) ? app.getPath('downloads') : app.getPath('home'), w.base + ext) }); if (r.canceled) return false; w.file = path.extname(r.filePath).toLowerCase() === ext.toLowerCase() ? r.filePath : r.filePath + ext; w.dir = path.dirname(w.file); w.base = path.basename(w.file, path.extname(w.file)); return true; };
+  for (;;) {   // the folder can be gone, full or locked by the time the file is finished
+    if (!isDir(w.dir) && !noAsk()) { const a = await askFolder(w.dir, ready + 'the folder you chose is not there any more.'); if (a === 'cancel' || (a === 'other' && !await another())) giveUp({ code: 'ENOENT' }); }
+    to = path.join(w.dir, w.base + ext); if (to.toLowerCase() !== w.file.toLowerCase() && fs.existsSync(to)) to = media.uniquePath(w.dir, w.base, ext, fs.existsSync);
+    const had = fs.existsSync(to);
+    try {
+      try { await fs.promises.rename(rec.path, to); } catch (e) { await fs.promises.copyFile(rec.path, to); removeAll(rec.path); }   // another drive: copy
+      break;
+    } catch (e) { if (!had) removeAll(to); if (noAsk() || !await cannotSave(to, e, win, ready + 'it could not be saved there.') || !await another()) giveUp(e); }
+  }
   rec.path = to; removeAll(w.stage); rec.where = null;
 }
 const mediaDir = rec => rec.where ? rec.where.stage : app.getPath('downloads');
@@ -2670,14 +2722,14 @@ function onDownload(ses, e, item, wc) {
     const ac = new AbortController(); rec.kill = () => ac.abort(); rec.state = 'progressing'; rec.error = ''; rec.received = 0; rec.total = 100; rec.name = path.basename(out) + ' · trying again'; pushState();
     fetchToFile(ses, media.safeHttpUrl(srcUrl), out, f => { rec.received = Math.round(f * 100); pushState(); }, ac.signal, refUrl, '')
       .then(async () => { if (rec.cancelled) { removeAll(out); return; } await placeMedia(rec); rec.state = 'completed'; rec.received = rec.total = 100; rec.name = path.basename(rec.path); rec.kill = null; pushState(); toUi('dl-done'); })
-      .catch(err => { removeAll(out); if (rec.cancelled) return; rec.state = 'failed'; rec.error = String((err && err.message) || err).slice(0, 160); rec.name = path.basename(out); rec.kill = null; pushState(); });
+      .catch(err => { removeAll(out); if (rec.cancelled) return; rec.state = 'failed'; rec.error = (err && WHY[err.code]) || (/net::ERR_(CONTENT_LENGTH_MISMATCH|CONNECTION|INCOMPLETE|EMPTY_RESPONSE|NETWORK|INTERNET)/.test(String(err && err.message)) ? 'The connection broke off before the file was complete.' : String((err && err.message) || err).slice(0, 160)); rec.name = path.basename(out); rec.kill = null; pushState(); toUi('toast', 'Could not save ' + rec.name.slice(0, 80) + '. ' + rec.error); });
   };
   item.once('done', async (ev, st) => {
     rec.received = item.getReceivedBytes();
     if (rec.swap && !rec.cancelled) { rec.swap = false; removeAll(out); again(); return; }
     if (st === 'interrupted' && !rec.cancelled && !rec.retried && /^https?:/i.test(srcUrl)) { rec.retried = true; removeAll(out); again(); return; }
     if (st === 'completed' && !rec.cancelled && (rec.where || rec.anonTab)) { try { await placeMedia(rec); rec.name = path.basename(rec.path); } catch (e) { rec.state = 'failed'; rec.error = e.message; rec.kill = null; if (!rec.anonTab) note('Download', rec.name, 'failed'); pushState(); return; } }
-    if (!rec.cancelled) rec.state = st; if (!rec.anonTab) note('Download', rec.name, rec.cancelled ? 'cancelled' : st); if (st !== 'completed') removeAll(out); rec.kill = null; pushState(); if (st === 'completed' && !rec.cancelled) toUi('dl-done');
+    if (!rec.cancelled) rec.state = st; if (!rec.anonTab) note('Download', rec.name, rec.cancelled ? 'cancelled' : st); if (st !== 'completed') removeAll(out); rec.kill = null; pushState(); if (st === 'completed' && !rec.cancelled) toUi('dl-done'); else if (!rec.cancelled) toUi('toast', 'Could not save ' + rec.name.slice(0, 80) + '. The download did not finish.');
   });
   pushState();
 }
@@ -3026,10 +3078,10 @@ handle('audit:verify', () => (audit ? audit.verify() : { ok: false, entries: 0, 
 handle('audit:export', async () => {
   if (!audit) return { ok: false, msg: 'The log is not available.' };
   if (!await askYou({ key: 'export', what: 'Someone is saving your activity log to a file.' })) return { ok: false, msg: 'Not confirmed. Nothing was exported.' };
-  const r = await dialog.showSaveDialog(win, { title: 'Export the activity log', defaultPath: path.join(app.getPath('documents'), 'silos-activity-' + new Date().toISOString().slice(0, 10) + '.jsonl') });
+  const r = await saveDialog(win, { title: 'Export the activity log', defaultPath: 'silos-activity-' + new Date().toISOString().slice(0, 10) + '.jsonl' });
   if (r.canceled || !r.filePath) return { ok: false, msg: 'Nothing was exported.' };
   const v = audit.verify();
-  fs.writeFileSync(r.filePath, audit.files().map(f => fs.readFileSync(f, 'utf8')).join(''));
+  try { fs.writeFileSync(r.filePath, audit.files().map(f => fs.readFileSync(f, 'utf8')).join('')); } catch (e) { return { ok: false, msg: 'Could not save the log. ' + whyNot(e) }; }
   note('Exported the activity log', path.basename(r.filePath), v.ok ? 'check passed' : 'check failed: ' + v.problem);
   return { ok: true, msg: 'Exported ' + v.entries + ' entries. ' + (v.ok ? 'The log check passed.' : 'The log check FAILED: ' + v.problem + '.') };
 });
@@ -3228,8 +3280,8 @@ handle('update:run', async () => {
 handle('update:download', async () => {
   if (!updInfo || !updInfo.exe || !updInfo.sums || process.platform !== 'win32') return { ok: false, msg: 'Nothing to download. Check for updates first.' };
   // Ask where to save it (the Save dialog also asks before replacing a file that is already there).
-  const dir = app.getPath('downloads'); let def = path.join(dir, UPD.exe), n = 1; while (fs.existsSync(def)) def = path.join(dir, UPD.exe.replace(/\.exe$/, '') + '-' + (++n) + '.exe');
-  const pick = TEST && process.env.SILO_UPD_SAVE ? { filePath: process.env.SILO_UPD_SAVE } : await dialog.showSaveDialog(win, { title: 'Save the Silos update', defaultPath: def, filters: [{ name: 'Installer (.exe)', extensions: ['exe'] }] });
+  const dir = await startDir(win); if (!dir) return { ok: false, msg: 'Download cancelled. Nothing was saved.' }; let def = path.join(dir, UPD.exe), n = 1; while (fs.existsSync(def)) def = path.join(dir, UPD.exe.replace(/\.exe$/, '') + '-' + (++n) + '.exe');
+  const pick = TEST && process.env.SILO_UPD_SAVE ? { filePath: process.env.SILO_UPD_SAVE } : await saveDialog(win, { title: 'Save the Silos update', defaultPath: def, filters: [{ name: 'Installer (.exe)', extensions: ['exe'] }] });
   if (pick.canceled || !pick.filePath) return { ok: false, msg: 'Download cancelled. Nothing was saved.' };
   let out = pick.filePath; if (!/\.exe$/i.test(out)) out += '.exe';
   try { fs.rmSync(out, { force: true }); } catch (e) { return { ok: false, msg: 'Cannot write there: ' + String(e.message || e).slice(0, 120) }; }
@@ -3260,7 +3312,7 @@ const unEsc = s => String(s).replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').repla
 async function bmExport() {
   if (!await askYou({ key: 'export', what: 'Someone is saving your bookmarks to a file.' })) return { ok: false, msg: 'Not confirmed. Nothing was exported.' };
   if (!win) return { msg: '' }; const list = store.data.bookmarks || [];
-  const r = TEST && process.env.SILO_BM_FILE ? { filePath: process.env.SILO_BM_FILE } : await dialog.showSaveDialog(win, { title: 'Export bookmarks', defaultPath: path.join(app.getPath('downloads'), 'silos-bookmarks.html'), filters: [{ name: 'Bookmarks (HTML)', extensions: ['html'] }, { name: 'Bookmarks (JSON)', extensions: ['json'] }] });
+  const r = TEST && process.env.SILO_BM_FILE ? { filePath: process.env.SILO_BM_FILE } : await saveDialog(win, { title: 'Export bookmarks', defaultPath: 'silos-bookmarks.html', filters: [{ name: 'Bookmarks (HTML)', extensions: ['html'] }, { name: 'Bookmarks (JSON)', extensions: ['json'] }] });
   if (r.canceled || !r.filePath) return { msg: '' };
   try {
     const out = /\.json$/i.test(r.filePath) ? JSON.stringify({ app: 'silos-browser', bookmarks: list.map(b => ({ title: b.title, url: b.url })) }, null, 2)
@@ -3946,7 +3998,7 @@ function finishRecording(id, ok) {
   const r = recs.get(id); if (!r) return; closeRecUi();
   recs.delete(id); try { fs.closeSync(r.fd); } catch (e) { /* already closed */ }
   const rec = r.rec; rec.kill = null; rec.received = r.bytes; rec.total = r.bytes;
-  if (!ok || r.bytes < 1) { rec.state = 'failed'; rec.error = rec.error || 'Nothing was recorded.'; removeAll(rec.path); } else if (rec.state === 'progressing') { if (rec.format && rec.format !== 'webm') convertRecording(rec); else { rec.state = 'completed'; remuxRecording(rec); } }
+  if (r.bad) rec.state = 'failed'; else if (!ok || r.bytes < 1) { rec.state = 'failed'; rec.error = rec.error || 'Nothing was recorded.'; removeAll(rec.path); } else if (rec.state === 'progressing') { if (rec.format && rec.format !== 'webm') convertRecording(rec); else { rec.state = 'completed'; remuxRecording(rec); } }
   pushState();
 }
 /* The recording is a .webm; make the format the user chose (MKV, MP4, MOV, MP3 or M4A) from it. If that fails, the .webm is kept and the list says so. */
@@ -4018,13 +4070,14 @@ const recSender = e => !!recWin && !recWin.isDestroyed() && e.sender === recWin.
 ipcMain.handle('recw:chunk', (e, id, buf) => { if (!recSender(e)) throw new Error('forbidden'); return recChunk(id, buf); });
 ipcMain.handle('recw:end', (e, id, ok, msg) => { if (!recSender(e)) throw new Error('forbidden'); const r = recs.get(id); if (r && msg && !ok) r.rec.error = String(msg).slice(0, 200); return finishRecording(id, ok !== false); });
 ipcMain.on('recpill:stop', e => { if (pillWin && !pillWin.isDestroyed() && e.sender === pillWin.webContents) { for (const [id, r] of recs) if (r.rec.external) { r.rec.kill && r.rec.kill(); } } });
-/* Recordings ask where to save: a standard Save As window, starting in Downloads with a ready name. Returns { dir, base } or null when cancelled. */
-function askRecPath(base, format) {
+/* Recordings ask where to save: a standard Save As window with a ready name. Returns { dir, base } or null when cancelled. */
+async function askRecPath(base, format) {
   if (TEST && !process.env.SILO_REC_SAVEAS) return { dir: app.getPath('downloads'), base };
-  const f = TEST ? process.env.SILO_REC_SAVEAS : dialog.showSaveDialogSync(win, { title: 'Save the recording as', defaultPath: path.join(app.getPath('downloads'), base + '.' + format), filters: [{ name: String(format).toUpperCase(), extensions: [format] }] });
-  if (!f) return null; const p = path.parse(f); return { dir: p.dir, base: media.safeName(p.name) || base };
+  const r = TEST && process.env.SILO_REC_SAVEAS !== 'ask' ? { filePath: process.env.SILO_REC_SAVEAS } : await saveDialog(win, { title: 'Save the recording as', defaultPath: base + '.' + format, filters: [{ name: String(format).toUpperCase(), extensions: [format] }] });
+  if (r.canceled || !r.filePath) return null; if (recs.size) throw new Error('A recording is already running. Stop it first.');
+  const p = path.parse(r.filePath); return { dir: p.dir, base: media.safeName(p.name) || base };
 }
-handle('rec:begin', (tabId, audioOnly, format, mode) => {
+handle('rec:begin', async (tabId, audioOnly, format, mode) => {
   if (DRM) throw new Error(NO_SAVE);
   mode = ['tab-area', 'screen', 'screen-area'].includes(mode) && !audioOnly ? mode : 'tab';
   if (mode !== 'tab') return beginExternal(tabId, format, mode);
@@ -4034,7 +4087,8 @@ handle('rec:begin', (tabId, audioOnly, format, mode) => {
   format = media.recFormat(audioOnly ? 'audio' : 'video', format);
   if (format !== 'webm' && !tools.resolve('ffmpeg', S().ffmpegPath, path.join(app.getPath('userData'), 'tools')).ok) { toUi('open-panel', 'media'); throw new Error('Saving as ' + format.toUpperCase() + ' needs ffmpeg. Press \u201cInstall video tools\u201d in this panel (or pick WebM), then record again.'); }
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-  const where = askRecPath((audioOnly ? 'sound-' : 'video-') + media.safeName(policy.hostOf(t.url) || 'page') + '-' + stamp, format); if (!where) return { ok: false, cancelled: true };
+  const where = await askRecPath((audioOnly ? 'sound-' : 'video-') + media.safeName(policy.hostOf(t.url) || 'page') + '-' + stamp, format); if (!where) return { ok: false, cancelled: true };
+  if (!tabs.has(tabId) || activeId !== tabId) throw new Error('Keep the page you want to record in front.');
   const out = media.uniquePath(where.dir, where.base, '.webm', fs.existsSync);
   const fd = fs.openSync(out, 'w');
   const rec = { id: ++dlSeq, name: path.basename(out), kind: 'record', state: 'progressing', received: 0, total: 0, path: out, error: '', started: Date.now(), format, audioOnly: !!audioOnly };
@@ -4047,10 +4101,15 @@ handle('rec:begin', (tabId, audioOnly, format, mode) => {
 function recChunk(id, buf) {
   const r = recs.get(id); if (!r) return false;
   const b = Buffer.from(buf); if (b.length > 64 * 1024 * 1024) throw new Error('chunk too large');
-  fs.writeSync(r.fd, b); r.bytes += b.length; r.rec.received = r.bytes; pushState(); return true;
+  if (r.bad) return false;
+  try { fs.writeSync(r.fd, b); } catch (e) {   // disk full or drive unplugged: stop and say so, instead of recording into nothing
+    r.bad = true; r.rec.error = 'The recording stopped early. ' + whyNot(e); saveFailed(r.rec.path, e, 'The recording was stopped. What was saved before that is kept, if the drive is still there.');
+    try { r.rec.kill && r.rec.kill(); } catch (x) { /* already stopping */ } return false;
+  }
+  r.bytes += b.length; r.rec.received = r.bytes; pushState(); return true;
 }
 handle('rec:chunk', (id, buf) => recChunk(id, buf));
-function beginExternal(tabId, format, mode) {
+async function beginExternal(tabId, format, mode) {
   if ([...recs.values()].length) throw new Error('A recording is already running. Stop it first.');
   format = media.recFormat('video', format);
   if (format !== 'webm' && !tools.resolve('ffmpeg', S().ffmpegPath, path.join(app.getPath('userData'), 'tools')).ok) { toUi('open-panel', 'media'); throw new Error('Saving as ' + format.toUpperCase() + ' needs ffmpeg. Press \u201cInstall video tools\u201d in this panel (or pick WebM), then record again.'); }
@@ -4062,7 +4121,8 @@ function beginExternal(tabId, format, mode) {
     if (r !== 1) return { ok: false, cancelled: true };
   }
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-  const where = askRecPath((mode === 'screen' ? 'screen-' : mode === 'screen-area' ? 'screen-area-' : 'area-') + stamp, format); if (!where) return { ok: false, cancelled: true };
+  const where = await askRecPath((mode === 'screen' ? 'screen-' : mode === 'screen-area' ? 'screen-area-' : 'area-') + stamp, format); if (!where) return { ok: false, cancelled: true };
+  if (mode === 'tab-area' && (!tabs.has(tabId) || activeId !== tabId)) throw new Error('Keep the page you want to record in front.');
   const out = media.uniquePath(where.dir, where.base, '.webm', fs.existsSync);
   const fd = fs.openSync(out, 'w');
   const rec = { id: ++dlSeq, name: path.basename(out), kind: 'record', state: 'progressing', received: 0, total: 0, path: out, error: '', started: Date.now(), format, audioOnly: false, external: true };
@@ -4184,6 +4244,7 @@ app.whenReady().then(widevineGate).then(() => {
   if (!gotLock) return;
   startupLog('started ' + app.getVersion() + ' on ' + process.platform + ' ' + process.arch);
   store = new Store(app.getPath('userData'));
+  if (['lastImageDir', 'lastShotDir', 'lastMediaDir'].filter(k => k in store.data && delete store.data[k]).length) store.save();   // older versions wrote the last save folder to disk
   store.noteVersion(app.getVersion());
   if (!store.data.settings.quicChosen) store.data.settings.quic = true;   // never chosen: follow the default (see quicOn above)
   /* Containers are always available (the old "strict mode" switch is gone). Tabs are Isolated unless you pick a container; Microsoft 365 and Google sign-ins get theirs automatically. */
@@ -4201,7 +4262,7 @@ app.whenReady().then(widevineGate).then(() => {
   if (S().pcCheckStart !== false && process.platform === 'win32' && (!TEST || process.env.SILO_PC_START)) setTimeout(() => pcCheck(true), TEST ? 2000 : 20000);   // after the window and the first tabs have had their turn
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { syncMine, liveGet, liveLog, probeSite, probeView, followChain, checkTab, scanLinks, linkVerdicts, linkVerdictFor, openLinkPopup, lnkData, tabs, setAllMuted, perfBundle, perfS, cleanUA, makeShortcut, shortcutUrl, cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, armAnon, stopOthers, busyTabs, moveTabTo, containerMenuTemplate, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (TEST) global.__silo = { syncMine, liveGet, liveLog, probeSite, probeView, followChain, checkTab, scanLinks, linkVerdicts, linkVerdictFor, openLinkPopup, lnkData, tabs, setAllMuted, perfBundle, perfS, cleanUA, makeShortcut, shortcutUrl, cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, saveImageAs, askMediaPath, askShotPath, placeMedia, saveDialog, askRecPath, recChunk, finishRecording, recs, lastDir: () => lastDir, armAnon, stopOthers, busyTabs, moveTabTo, containerMenuTemplate, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', (e, argv) => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); const u = shortcutUrl(argv); if (u && shortcutAllowed()) createTab({ url: u }); } });

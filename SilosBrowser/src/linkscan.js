@@ -16,9 +16,10 @@ function collect() {
     text = text.slice(0, 200);
     const r = a.getBoundingClientRect(), cs = getComputedStyle(a);
     const hidden = r.width < 2 || r.height < 2 || cs.visibility === 'hidden' || cs.display === 'none' || cs.opacity === '0';
+    const cover = cs.opacity === '0' && cs.pointerEvents !== 'none' && r.width * r.height > innerWidth * innerHeight / 2;   // an unseen link lying over the page
     const prev = seen.get(h);
-    if (prev) { if (!prev.text && text) prev.text = text; if (!hidden) prev.hidden = false; continue; }
-    const rec = { href: h, text, hidden, blank: a.target === '_blank' };
+    if (prev) { if (!prev.text && text) prev.text = text; if (!hidden) prev.hidden = false; if (cover) prev.cover = true; continue; }
+    const rec = { href: h, text, hidden, cover, blank: a.target === '_blank' };
     seen.set(h, rec); out.push(rec);
   }
   return out;
@@ -52,13 +53,15 @@ function analyze(link, ctx) {
   const notes = []; let level = 'ok'; const up = l => { if (l === 'danger' || (l === 'suspicious' && level === 'ok')) level = l; };
   let to = ''; try { to = new URL(link.href).hostname.toLowerCase(); } catch (e) { return { level, notes }; }
   const shown = shownHost(link.text);
-  if (shown && ctx.reg(shown) !== ctx.reg(to)) {
+  const stays = ctx.reg(to) === ctx.reg(ctx.pageHost);   // a site's own page about another site: a list, an encyclopedia, search results
+  if (shown && ctx.reg(shown) !== ctx.reg(to) && !(stays && (ctx.lists || !ctx.brandOf(shown)))) {
     const brand = ctx.brandOf(shown);
     if (brand && !ctx.brandOf(to)) { notes.push('The link says ' + shown + ' but goes to ' + to + '. It pretends to be ' + brand + '.'); up('danger'); }
     else { notes.push('The link says ' + shown + ' but goes to ' + to + '.'); up('suspicious'); }
   }
   if (/^xn--|\.xn--/.test(to)) { notes.push('The address uses disguised (punycode) letters: ' + to + '.'); up('suspicious'); }
-  if (link.hidden && ctx.reg(to) !== ctx.reg(ctx.pageHost)) { notes.push('The link is invisible on the page (a hidden link to another site).'); up('suspicious'); }
+  /* closed menus and picture rows are full of links nobody can see or click; only one laid over the page can catch a click */
+  if (link.cover && !stays) { notes.push('An invisible link to another site lies over the page, so a click anywhere would open it.'); up('suspicious'); }
   return { level, notes };
 }
 

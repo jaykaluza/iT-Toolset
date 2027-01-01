@@ -19,6 +19,32 @@ const BRANDS = [
   { id: 'okta', name: 'Okta / SSO', domains: ['okta.com', 'oktapreview.com', 'okta-emea.com'], names: ['okta'], cdn: /okta/i, label: /\bokta\b/i },
   { id: 'wetransfer', name: 'WeTransfer', domains: ['wetransfer.com', 'we.tl'], names: ['wetransfer'], cdn: /wetransfer/i, label: /wetransfer/i }
 ];
+/* More addresses that really belong to these companies. Without them the real site was called a fake of itself (google.pl, adobesign.com). */
+const MORE = {
+  google: ('google.dev googleblog.com googletagmanager.com googlesyndication.com googleadservices.com google-analytics.com googlevideo.com ' +
+    'ad ae al am as at az ba be bf bg bi bj bs bt by ca cat cd cf cg ch ci cl cm cn cv cz de dj dk dm dz ee es fi fm fr ga ge gg gl gm gr gy hn hr ht hu ie im iq is it je jo kg ki kz la li lk lt lu lv md me mg mk ml mn mu mv mw ne nl no nr nu pl pn ps pt ro rs ru rw sc se sh si sk sm sn so sr st td tg tl tm tn to tt vu ws ' +
+    'com.af com.ag com.ar com.au com.bd com.bh com.bn com.bo com.br com.bz com.co com.cu com.cy com.do com.ec com.eg com.et com.fj com.gh com.gi com.gt com.hk com.jm com.kh com.kw com.lb com.ly com.mm com.mt com.mx com.my com.na com.ng com.ni com.np com.om com.pa com.pe com.pg com.ph com.pk com.pr com.py com.qa com.sa com.sb com.sg com.sl com.sv com.tj com.tr com.tw com.ua com.uy com.vc com.vn ' +
+    'co.ao co.bw co.ck co.cr co.id co.il co.in co.jp co.ke co.kr co.ls co.ma co.mz co.nz co.th co.tz co.ug co.uz co.ve co.vi co.za co.zm co.zw').split(' ').map(x => /^google/.test(x) ? x : 'google.' + x),
+  amazon: 'pl nl se ie sg ae sa eg cn com.mx com.br com.tr com.be co.jp co.za'.split(' ').map(x => 'amazon.' + x).concat('aboutamazon.com', 'amazon.jobs'),
+  adobe: ['adobesign.com', 'echosign.com'], apple: ['cdn-apple.com'], meta: ['facebook.net', 'fbsbx.com', 'threads.net'], okta: ['oktacdn.com'],
+  dropbox: ['dropboxstatic.com', 'dropboxapi.com', 'dropboxforum.com'], github: ['github.blog', 'githubstatus.com', 'githubcopilot.com']
+};
+for (const b of BRANDS) if (MORE[b.id]) b.domains.push(...MORE[b.id]);
+/* Well-known, unrelated companies whose own name happens to contain one of these names. */
+const UNRELATED = new Set(['9to5google.com', 'appleinsider.com', 'applebees.com', 'snapple.com', 'applevacations.com', 'outlookindia.com', 'outlookbusiness.com']);
+/* Companies that use several addresses: signing in on one leads back to the other. */
+const FAMILIES = [['atlassian.com', 'atlassian.net', 'trello.com', 'bitbucket.org'], ['yahoo.com', 'aol.com']];
+const family = (a, b) => FAMILIES.some(f => f.includes(a) && f.includes(b));
+/* Search engines: their pages are made of other sites' names, icons and pictures. Exact addresses only. */
+const SEARCH_HOST = /^((www|html|lite|noai|safe|start)\.)?duckduckgo\.com$|^((www|cn)\.)?bing\.com$|^search\.brave\.com$|^(www\.)?ecosia\.org$|^((www|eu|us)\.)?startpage\.com$|^([a-z]{2}\.)?(images\.|video\.|news\.)?search\.yahoo\.com$|^search\.aol\.com$|^(www\.|lite\.)?qwant\.com$|^kagi\.com$|^(www\.)?mojeek\.com$|^(www\.)?yandex\.(com|ru)$|^(www|image)\.baidu\.com$/;
+const isSearch = host => { host = String(host || '').toLowerCase(); return SEARCH_HOST.test(host) || (/^(www|images|news)\.google\./.test(host) && (domainBrand(host) || {}).id === 'google'); };
+/* Sites that list other sites by name ("github.com" as the label of their own page about it). */
+const listsSites = host => isSearch(host) || /(^|\.)(wikipedia\.org|ycombinator\.com)$/.test(String(host || ''));
+/* "Sign in with Google" buttons and the files behind them: thousands of honest sites have them. */
+const BUTTONS = /(sign|log)\s*(in|up|on)\s*(with|using|via)[^\n]{0,40}|(continue|connect|register|join)\s*(with|using|via)[^\n]{0,40}/gi;
+const BUTTON_FILES = /appleid\.cdn-apple\.com\/appleauth\/static\/jsapi|^alcdn\.msauth\.net|paypalobjects\.com\/(api|sdk)\//i;
+/* Does the file really come from the brand's own servers? The brand's name in the rest of the address ("icons/stock.adobe.com.ico") says nothing about that. */
+function fromBrand(b, file) { const host = String(file).replace(/^https?:\/\//i, '').split('/')[0].toLowerCase(); return !!host && b.cdn.test(file) && !BUTTON_FILES.test(String(file).replace(/^https?:\/\//i, '')) && (b.cdn.test(host) || domainBrand(host) === b); }
 const SHORTENERS = new Set(['bit.ly', 't.co', 'tinyurl.com', 'is.gd', 'ow.ly', 'cutt.ly', 'rb.gy', 'buff.ly', 'goo.gl', 'shorturl.at', 't.ly', 'tiny.cc', 'qrco.de', 'qr.link', 'bl.ink', 'lnkd.in', 'rebrand.ly', 'soo.gd', 'v.gd', 'shorte.st', 'adf.ly', 'l.ead.me', 'urlz.fr', 'hyperurl.co', 'qrcodechimp.com', 'me-qr.com', 'qr-code-generator.com', 'bitly.com', 'shrtco.de']);
 const CHEAP_TLDS = new Set(['zip', 'mov', 'top', 'xyz', 'click', 'link', 'work', 'support', 'rest', 'gq', 'ml', 'tk', 'cf', 'ga', 'icu', 'cyou', 'cfd', 'sbs', 'buzz', 'monster', 'quest', 'surf', 'live', 'vip', 'shop', 'online', 'site', 'fit', 'bond', 'lol']);
 const FREE_HOSTS = /(\.|^)(pages\.dev|workers\.dev|web\.app|firebaseapp\.com|netlify\.app|vercel\.app|glitch\.me|herokuapp\.com|r2\.dev|weebly\.com|wixsite\.com|blogspot\.com|000webhostapp\.com|webflow\.io|godaddysites\.com|square\.site|ipfs\.io|ipfs\.dweb\.link|cloudfront\.net|blob\.core\.windows\.net|web\.core\.windows\.net|s3\.amazonaws\.com|storage\.googleapis\.com|typedream\.app|carrd\.co|framer\.website|sites\.google\.com|forms\.gle|notion\.site|surge\.sh|repl\.co|replit\.dev|trycloudflare\.com|ngrok\.io|ngrok-free\.app|loca\.lt|pythonanywhere\.com)$/i;
@@ -47,6 +73,8 @@ function embeddedTargets(u) {
   return out.slice(0, 4);
 }
 
+/* An address inside the address that is only shown, not gone to: the picture of an image search, a page kept by the web archive. */
+const shownOnly = (p, t) => /^the "(iai|mediaurl|imgurl|imgrefurl|thumburl|image_?url)"/i.test(t.via) || /^(web\.)?archive\.org$/.test(p.host);
 function assessUrl(url, ctx) {
   ctx = ctx || {}; const reasons = []; const add = (level, code, text) => reasons.push({ level, code, text });
   const p = parts(url);
@@ -59,7 +87,7 @@ function assessUrl(url, ctx) {
   if (/[^\x00-\x7f]/.test(p.host)) add('high', 'unicode', 'The name contains non-English look-alike letters.');
   const brand = brandOfHost(p.host);
   const shared = policy.sharedHost(p.host), platform = shared ? domainBrand(p.host) : null;   // the company that runs the hosting: its name in the address is expected
-  if (!brand) {
+  if (!brand && !UNRELATED.has(p.reg)) {
     const labels = p.host.split('.'); const flat = norm(p.host.replace(/\.[a-z0-9-]+$/, ''));
     for (const b of BRANDS) {
       if (b === platform) continue;
@@ -75,7 +103,7 @@ function assessUrl(url, ctx) {
     if ((FREE_HOSTS.test(p.host) || shared) && /login|sign|verify|secure|account|office|docu|share|invoice|pay|wallet|update|auth|mail/i.test(p.path + p.search.replace(/[?&]X-(Amz|Goog)-[^&]*/gi, '') + (shared ? '' : p.host))) add('warn', 'freehost', 'Hosted on a free website platform (' + p.reg + ') but talking about logins/documents. Attackers use these to build fake pages quickly.');
   }
   if (SHORTENERS.has(p.host) || SHORTENERS.has(p.reg)) add('warn', 'short', 'A link shortener or QR service (' + p.host + ') hides where this really goes. Use "Follow redirects" to see the final destination.');
-  for (const t of embeddedTargets(p.u)) { const inner = parts(t.url); if (inner && inner.reg !== p.reg && !(brand && brandOfHost(inner.host) === brand) && !(brand && brandOfHost(inner.host) && /^(redirect_uri|post_logout_redirect_uri|return_?url|returnTo|continue|service|wreply)/i.test(t.via.replace(/^the "/, '')))) add('warn', 'embedded', 'This address passes you on to another site hidden in ' + t.via + ': ' + inner.host + '. Open redirects are used to make bad links look like they come from a trusted site.'); }
+  for (const t of embeddedTargets(p.u)) { const inner = parts(t.url); if (inner && inner.reg !== p.reg && !family(inner.reg, p.reg) && !shownOnly(p, t) && !(brand && brandOfHost(inner.host) === brand) && !(brand && brandOfHost(inner.host) && /^(redirect_uri|post_logout_redirect_uri|return_?url|returnTo|continue|service|wreply)/i.test(t.via.replace(/^the "/, '')))) add('warn', 'embedded', 'This address passes you on to another site hidden in ' + t.via + ': ' + inner.host + '. Open redirects are used to make bad links look like they come from a trusted site.'); }
   if (/#.*[\w.+-]+@[\w-]+\.[\w.-]+/.test(p.hash) || /[?&](email|e|user|username|login)=[^&]*@/i.test(p.search)) add('warn', 'prefill', 'Your email address appears inside the link. Phishing kits do this so the fake login page already shows your account name.');
   if (p.scheme === 'http' && !policy.isPrivateHost(p.host)) add('info', 'http', 'Not encrypted (http).');
   if (!brand && p.u.href.length > 300) add('info', 'long', 'Very long address, which is often used to hide the real destination.');
@@ -91,40 +119,49 @@ function assessPage(info, ctx) {
   const hay = [info.title, info.siteName, info.appName, info.desc, info.ogTitle].filter(Boolean).join(' \n ');
   const body = String(info.text || '');
   const claimed = [];
-  for (const b of BRANDS) {
-    let strength = 0; const why = [];
+  const login = !!(info.hasPassword || info.loginWords), lists = isSearch(p.host) && !info.hasPassword;
+  /* Does the page call itself by its own name ("... - Wikipedia" on wikipedia.org)? A name made only of words like "secure login", or on free hosting, does not count. */
+  const own_ = String(p.reg).split('.')[0], plain = own_.replace(/login|signin|secure|security|account|office|mail|portal|online|verify|support|service|document|docs?|web|auth|sso|cloud|share|file|home|page|site|update|help|view|team|user|app|my|[-_\d]/gi, '');
+  const named = own_.length >= 3 && plain.length >= 3 && !policy.sharedHost(p.host) && !FREE_HOSTS.test(p.host) && !BRANDS.some(b => b.label.test(own_)) && hay.toLowerCase().includes(own_);
+  const reads = named && !login;   // an article, a shop or a forum, with nothing to sign in to
+  const said = body.slice(0, 4000).replace(BUTTONS, ' ');
+  for (const b of lists || reads ? [] : BRANDS) {
+    let strength = 0; const why = []; const titled = b.label.test(hay);
     /* A brand name in the title alone is weak: a video, a news story or a blog post about Facebook is not Facebook. It counts fully only on a page that asks for a password or talks about signing in. */
-    if (b.label.test(hay)) { strength += (info.hasPassword || info.loginWords) ? 2 : 1; why.push('page title / metadata'); }
+    if (titled) { strength += login && !named ? 2 : 1; why.push('page title / metadata'); }
     /* A page that calls itself by its own domain name ("Sophos" on sophos.com) and never shows this brand's name is not posing as it just because it loads a file from it: sign-in services, buttons and statistics scripts do that. */
-    const own_ = String(p.reg).split('.')[0], ownName = own_.length >= 3 && [hay, ...(info.imgAlts || [])].join(' ').toLowerCase().includes(own_);
+    const ownName = own_.length >= 3 && [hay, ...(info.imgAlts || [])].join(' ').toLowerCase().includes(own_);
     const shows = b.label.test(hay) || (info.imgAlts || []).some(a => b.label.test(a)) || b.names.some(x => body.slice(0, 4000).toLowerCase().includes(x));
-    if ((shows || !ownName) && ((info.resHosts || []).some(h => b.cdn.test(h)) || b.cdn.test(info.favicon || ''))) { strength += 2; why.push('its logo or sign-in files are loaded from ' + b.name + ' servers'); }
-    if (new RegExp('(sign\\s*in|log\\s*in|login|continue|verify|account).{0,40}(' + b.names.map(n => n.replace(/ /g, '\\s*')).join('|') + ')|(' + b.names.map(n => n.replace(/ /g, '\\s*')).join('|') + ').{0,30}(account|password|sign\\s*in|login|document|sign)', 'i').test(body.slice(0, 4000))) { strength += 1; why.push('page text'); }
+    const served = (info.resHosts || []).some(h => fromBrand(b, h)) || fromBrand(b, info.favicon || '');
+    if ((shows || !ownName) && served) { strength += 2; why.push('its logo or sign-in files are loaded from ' + b.name + ' servers'); }
+    else if (login && shows && !named && (info.resHosts || []).concat(info.favicon || '').some(h => b.cdn.test(h) && !BUTTON_FILES.test(h))) { strength += 2; why.push('it uses files named after ' + b.name); }   // a copied logo kept on the fake's own server
+    if (new RegExp('(sign\\s*in|log\\s*in|login|continue|verify|account).{0,40}(' + b.names.map(n => n.replace(/ /g, '\\s*')).join('|') + ')|(' + b.names.map(n => n.replace(/ /g, '\\s*')).join('|') + ').{0,30}(account|password|sign\\s*in|login|document|sign)', 'i').test(said)) { strength += 1; why.push('page text'); }
     if (info.imgAlts && info.imgAlts.some(a => b.label.test(a))) { strength += 1; why.push('image labels'); }
-    if (strength >= 2) claimed.push({ brand: b, strength, why });
+    if (strength >= 2 && !(named && !titled && !served)) claimed.push({ brand: b, strength, why });
   }
   for (const c of claimed) {
     const b = c.brand; const legit = own === b;
     if (!legit) {
       const lvl = info.hasPassword || info.loginWords ? 'high' : 'warn';
       add(lvl, 'impersonation', 'This page presents itself as ' + b.name + ' (' + c.why.join(', ') + ') but it is hosted on ' + p.reg + ', which does not belong to ' + b.name + '.');
-      if ((info.resHosts || []).some(h => b.cdn.test(h))) add('high', 'hotlink', 'It borrows images and files straight from ' + b.name + ' to look authentic. Real ' + b.name + ' sign-in pages are only served from ' + b.name + ' addresses.');
+      if ((info.resHosts || []).some(h => fromBrand(b, h))) add(login ? 'high' : 'warn', 'hotlink', 'It borrows images and files straight from ' + b.name + ' to look authentic. Real ' + b.name + ' sign-in pages are only served from ' + b.name + ' addresses.');
     }
   }
   const claimsSomeone = claimed.some(c => c.brand !== own);
   if (info.hasPassword) {
     for (const a of info.formActions || []) { const ap = parts(a); if (ap && ap.reg !== p.reg) add(claimsSomeone || !brandOfHost(ap.host) ? 'high' : 'info', 'formaway', 'The password form sends what you type to ' + ap.host + ', a different site than the page you are on (' + p.host + ').'); }
     if (p.scheme === 'http' && !policy.isPrivateHost(p.host)) add('high', 'pwhttp', 'A password box on an unencrypted page. Anyone on the network can read what you type.');
-    if (!own && /(sign\s*in|log\s*in|password).{0,60}(microsoft|office|outlook|google|docusign|account|sharepoint|onedrive)/i.test(body.slice(0, 3000)) && !claimed.length) add('warn', 'genericlogin', 'A login page for an account of a well-known service that is not hosted by that service.');
+    if (!own && !named && /(sign\s*in|log\s*in|password).{0,60}(microsoft|office|outlook|google|docusign|account|sharepoint|onedrive)/i.test(said.slice(0, 3000)) && !claimed.length) add('warn', 'genericlogin', 'A login page for an account of a well-known service that is not hosted by that service.');
     if (info.emailInUrl) add('warn', 'prefill', 'Your email is already filled in from the link. Real sites rarely do this; phishing kits do.');
     if (info.pwFields > 1 && !/new|confirm|sign\s*up|register|create/i.test(body.slice(0, 1500))) add('info', 'multipw', 'Several password fields on a page that is not a sign-up form.');
   }
-  if (!own && /(document|file|invoice|voicemail|statement|payment|contract|agreement).{0,60}(shared|waiting|review|sign|view|download|access)/i.test(body.slice(0, 3000)) && (info.hasPassword || (info.inputs || []).some(n => /mail|user|login/i.test(n))))
+  const quiet = lists || reads;   // these pages talk about such things; they do not ask for them
+  if (!own && !quiet && /(document|file|invoice|voicemail|statement|payment|contract|agreement).{0,60}(shared|waiting|review|sign|view|download|access)/i.test(body.slice(0, 3000)) && (info.hasPassword || (info.inputs || []).some(n => /mail|user|login/i.test(n))))
     add(claimed.length ? 'warn' : 'warn', 'lure', 'Looks like a "document shared with you / review and sign" lure that asks you to log in to see it. A real shared document would not require a password on an unrelated site.');
   /* "Your password expires today", "keep the same password", "mailbox full / account suspended": the classic account-expiry lure, and the fake DocuSign "review and sign" one. */
   const lureText = body.slice(0, 3500);
-  const expiry = LURE.expiry.test(lureText);
-  const dsLure = LURE.docusign.test(lureText);
+  const expiry = !quiet && LURE.expiry.test(lureText);
+  const dsLure = !quiet && LURE.docusign.test(lureText);
   if (!own && expiry && (info.hasPassword || (info.inputs || []).some(n => /mail|user|login|pass/i.test(n || '')))) add('high', 'expirylure', 'Warns that your password or account is about to expire or be suspended and asks you to log in to prevent it. Real services send you to their own site to change a password; this is the standard credential-theft lure.');
   else if (!own && expiry && claimsSomeone) add('warn', 'expirylure', 'Uses an "account expiring / action required" warning while presenting itself as another company.');
   if (!own && dsLure && (info.hasPassword || claimsSomeone || (info.inputs || []).some(n => /mail|user|login|pass/i.test(n || '')))) add(claimed.some(c => c.brand.id === 'docusign') ? 'high' : 'warn', 'docusignlure', 'A "document to review and sign" page that asks you to log in. Real DocuSign signing pages never ask for your email password or Microsoft/Google login, and they are only on docusign.com and docusign.net.');
@@ -140,7 +177,7 @@ function assessPage(info, ctx) {
   }
   /* A real sign-in page of a known brand (accounts.google.com, login.microsoftonline.com) loads hidden frames from its own company's sites to keep you signed in. Only frames from OTHER sites are a red flag there. */
   const foreignFrames = (info.hiddenFrames || []).filter(u => { const fp = parts(u); return fp && fp.reg !== p.reg && !(own && brandOfHost(fp.host) === own); });
-  if (info.hiddenIframes && !(own && !foreignFrames.length)) { const risky = info.hasPassword || claimsSomeone; add(risky ? 'warn' : 'info', 'iframe', info.hiddenIframes + ' invisible frame' + (info.hiddenIframes > 1 ? 's are' : ' is') + ' loading other sites inside this page. ' + (risky ? 'On a page that asks for a password this is a red flag.' : 'On news and shopping sites these are usually ad, measurement and sign-in-sync frames. They are listed below so you can block them.')); }
+  if (info.hiddenIframes && !(own && !foreignFrames.length)) { const risky = claimsSomeone; add(risky ? 'warn' : 'info', 'iframe', info.hiddenIframes + ' invisible frame' + (info.hiddenIframes > 1 ? 's are' : ' is') + ' loading other sites inside this page. ' + (risky ? 'On a page that poses as another company this is a red flag.' : 'These are usually ad, measurement, robot-check and sign-in frames. They are listed below so you can block them.')); }
   if (info.obfuscated) add('warn', 'obfusc', 'The page runs scrambled code (' + info.obfuscated + '). Legitimate login pages rarely hide what their scripts do.');
   if (info.noRightClick || info.devtoolsTrap) add('info', 'antiinspect', 'The page tries to stop you from inspecting it (right-click or developer tools disabled).');
   if (info.metaRefresh && info.metaRefresh.host && info.metaRefresh.host !== p.host) add('warn', 'metarefresh', 'The page automatically forwards you to ' + info.metaRefresh.host + '.');
@@ -157,4 +194,4 @@ const ADVICE = {
   fakegate: 'Close this tab. Do not slide or click the box, and do not type anything on the pages after it.',
   lookalike: 'Check the address letter by letter. This one is a copy with small changes.'
 };
-module.exports = { LURE, BRANDS, SHORTENERS, parts, assessUrl, assessPage, embeddedTargets, brandOfHost, verdictOf, lev, norm, ADVICE };
+module.exports = { isSearch, listsSites, LURE, BRANDS, SHORTENERS, parts, assessUrl, assessPage, embeddedTargets, brandOfHost, verdictOf, lev, norm, ADVICE };

@@ -583,7 +583,7 @@ test('link scanner: text versus address', () => {
   r = L.analyze({ href: 'https://paypal.com/signin', text: 'paypal.com' }, ctx); assert.equal(r.level, 'ok');
   r = L.analyze({ href: 'https://sub.example.com/a', text: 'example.com' }, ctx); assert.equal(r.level, 'ok');
   r = L.analyze({ href: 'https://xn--pypal-4ve.com/', text: 'Sign in' }, ctx); assert.equal(r.level, 'suspicious');
-  r = L.analyze({ href: 'https://tracker.example.net/', text: '', hidden: true }, ctx); assert.equal(r.level, 'suspicious');
+  r = L.analyze({ href: 'https://tracker.example.net/', text: '', hidden: true, cover: true }, ctx); assert.equal(r.level, 'suspicious');
   assert.equal(L.worse('ok', 'danger'), 'danger'); assert.equal(L.worse('danger', 'suspicious'), 'danger');
   const code = L.markCode([['https://a.example/?q=</style>\u2028', 'danger']]); assert.doesNotThrow(() => new Function(code)); assert.ok(!/\u2028/.test(code));
 });
@@ -900,4 +900,46 @@ test('anonymous tabs: what may be saved, which cookies pass, and what is left ou
   assert.equal(A.hide('Warned https://www.Example.com/secret', new Set(['example.com', 'www.example.com'])), 'Warned https://anonymous-tab/secret'); assert.equal(A.hide('a+b', new Set(['x.y(z'])), 'a+b');
   assert.ok(A.mentions({ url: 'https://EXAMPLE.com/a', b: Buffer.from('x') }, ['example.com'])); assert.ok(!A.mentions({ url: 'https://other.org' }, ['example.com']));
   assert.ok(M.buildYtDlpArgs('https://example.com/v', { outDir: 'x', noTraces: true }).includes('--no-cache-dir')); assert.ok(!M.buildYtDlpArgs('https://example.com/v', { outDir: 'x' }).includes('--no-cache-dir'));
+});
+
+test('false alarms: search engines, articles, shops and sign-in buttons are left alone, fakes are not', () => {
+  const P = require('../src/phish'), L = require('../src/linkscan'), pol = require('../src/policy');
+  const page = o => P.assessPage(Object.assign({ title: '', text: '', hasPassword: false, loginWords: false, inputs: [], resHosts: [], formActions: [], imgAlts: [] }, o));
+  /* honest pages */
+  const ok = {
+    duck: { url: 'https://duckduckgo.com/?q=hula+hoop+adobe+stock&ia=web', title: 'hula hoop adobe stock at DuckDuckGo', imgAlts: ['Adobe Stock'], resHosts: ['external-content.duckduckgo.com/ip3/stock.adobe.com.ico'], hiddenIframes: 1, hiddenFrames: ['https://links.duckduckgo.com/x'] },
+    duckLogin: { url: 'https://duckduckgo.com/?q=paypal+login', title: 'paypal login at DuckDuckGo', text: 'Log in to your PayPal account' },
+    google: { url: 'https://www.google.pl/search?q=adobe+sign+in', title: 'adobe sign in - Google Search', text: 'Sign in to Adobe. Review and sign documents with DocuSign, view', inputs: ['email'] },
+    wiki: { url: 'https://en.wikipedia.org/wiki/DocuSign', title: 'Docusign - Wikipedia', text: 'DocuSign lets people review and sign documents', inputs: ['user', 'search'], resHosts: ['upload.wikimedia.org/wikipedia/commons/DocuSign_logo.svg'] },
+    forum: { url: 'https://www.reddit.com/r/sysadmin/', title: 'Sysadmin', text: 'Log in. Continue with Google. Continue with Apple', loginWords: true, inputs: ['email'], resHosts: ['appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/'] },
+    login: { url: 'https://www.notion.com/login', title: 'Notion - Log in', text: 'Log in to your Notion account\nContinue with Google\nContinue with Microsoft\nSign in with Apple', hasPassword: true, formActions: ['https://www.notion.com/login'], imgAlts: ['Google', 'Microsoft'], hiddenIframes: 2, hiddenFrames: ['https://accounts.google.com/gsi', 'https://recaptcha.net/x'] },
+    sign: { url: 'https://secure.adobesign.com/public/login', title: 'Adobe Acrobat Sign Login', text: 'Sign in to your Adobe account', hasPassword: true, formActions: ['https://secure.adobesign.com/x'], resHosts: ['www.adobe.com/favicon.ico'] },
+    trello: { url: 'https://id.atlassian.com/login?continue=https%3A%2F%2Ftrello.com%2Fauth', title: 'Log in with Atlassian account', text: 'Log in to continue', loginWords: true, inputs: ['email'] }
+  };
+  for (const [k, v] of Object.entries(ok)) assert.equal(page(v).verdict, 'ok', k + ': ' + page(v).reasons.map(r => r.level + ' ' + r.text).join(' | '));
+  /* fakes: every one must still be stopped */
+  const bad = {
+    adobe: { url: 'https://files-view.example.top/a', title: 'Adobe Document Cloud - Sign in', hasPassword: true, resHosts: ['files-view.example.top/img/adobe-logo.png'] },
+    hotlink: { url: 'https://docs.example.top/', title: 'Sign in to your account', hasPassword: true, resHosts: ['aadcdn.msftauth.net/shared/1.0/content/images/logo.svg'] },
+    ownWord: { url: 'https://login-secure.example/', title: 'Microsoft login-secure', text: 'Sign in to Microsoft', hasPassword: true },
+    emailFirst: { url: 'https://portal-view.example.top/', title: 'PayPal', text: 'Log in to your PayPal account', loginWords: true, inputs: ['email'] },
+    fakeSearch: { url: 'https://duckduckgo.com.example.top/', title: 'PayPal: log in', text: 'Log in to your PayPal account', hasPassword: true },
+    buttons: { url: 'https://quick-docs.example.top/', title: 'Microsoft 365', text: 'Sign in with Microsoft', hasPassword: true },
+    freeHost: { url: 'https://notes-view.pages.dev/', title: 'notes-view DocuSign', text: 'A completed document is waiting. Review and sign now. Docusign', loginWords: true, inputs: ['email'] },
+    expiry: { url: 'https://acme-mail.example.top/', title: 'acme-mail', text: 'Your password expires today. Keep the same password', hasPassword: true, inputs: ['password'] }
+  };
+  for (const [k, v] of Object.entries(bad)) assert.equal(page(v).verdict, 'danger', k + ': ' + JSON.stringify(page(v).reasons));
+  /* addresses */
+  for (const u of ['https://www.google.pl/', 'https://www.google.co.uk/', 'https://www.amazon.pl/', 'https://secure.adobesign.com/', 'https://9to5google.com/', 'https://appleinsider.com/', 'https://duckduckgo.com/?q=a&iax=images&iai=https%3A%2F%2Fas2.ftcdn.net%2Fa.jpg', 'https://web.archive.org/web/2024/https://www.docusign.com/']) assert.equal(P.assessUrl(u).verdict, 'ok', u);
+  for (const u of ['https://google.pl.example.top/', 'https://www.google.top/', 'https://adobesign-login.com/', 'https://amazon-pl.com/', 'https://appleinsider.com.evil.top/']) assert.equal(P.assessUrl(u).verdict, 'danger', u);
+  assert.notEqual(P.assessUrl('https://site.example/go?url=https%3A%2F%2Fevil.top%2F').verdict, 'ok');
+  assert.ok(P.isSearch('duckduckgo.com') && P.isSearch('www.google.com') && !P.isSearch('sites.google.com') && !P.isSearch('duckduckgo.com.evil.top') && !P.isSearch('www.google.evil.top'));
+  /* links */
+  const look = (pageHost, href, text, o) => L.analyze(Object.assign({ href, text }, o), { reg: h => pol.registrable(h) || h, brandOf: h => (P.brandOfHost(h) || {}).name || '', pageHost, lists: P.listsSites(pageHost) }).level;
+  assert.equal(look('news.ycombinator.com', 'https://news.ycombinator.com/from?site=github.com', 'github.com'), 'ok');
+  assert.equal(look('chase.com', 'https://www.jpmorgan.com/', 'J.P. Morgan', { hidden: true }), 'ok');
+  assert.equal(look('evil.top', 'https://evil.top/login', 'paypal.com'), 'danger');
+  assert.equal(look('blog.example', 'https://evil.top/', 'www.paypal.com'), 'danger');
+  assert.equal(look('duckduckgo.com', 'https://evil.top/', 'www.paypal.com'), 'danger');
+  assert.equal(look('blog.example', 'https://evil.top/', '', { hidden: true, cover: true }), 'suspicious');
 });
