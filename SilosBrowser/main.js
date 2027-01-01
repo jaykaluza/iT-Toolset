@@ -1278,7 +1278,7 @@ async function perfTick() {
     if (st.stalled) { if (!perfS.stallRun) { perfS.stallWarm = warm; perfS.stallAhead = main.ahead; } perfS.stallRun++; perfS.stallKind = st.kind; perfS.stallAhead = Math.min(perfS.stallAhead, main.ahead); }
     else { if (perfS.stallRun >= 1 && st.playing && perfS.stallWarm) { perfS.stalls.push({ ts: now, kind: perfS.stallKind, ahead: perfS.stallAhead }); perfLog('stall' + now, 'The video stopped for about ' + perfS.stallRun + ' s (' + (perfS.stallKind === 'data' ? 'waiting for data' : 'had data but did not play it') + ', buffer was ' + perfS.stallAhead.toFixed(1) + ' s)'); } perfS.stallRun = 0; }
     perfS.samples.push({ ts: now, v: main, hid: page.hid, warm }); if (perfS.samples.length > 40) perfS.samples.shift();
-    if (main && prev && prev.v) { const dt = main.total - prev.v.total, dd = main.dropped - prev.v.dropped; if (dt >= 15 && dd / dt >= 0.1) perfLog('drop', 'Dropped ' + dd + ' of ' + dt + ' frames in the last second'); }
+    if (main && prev && prev.v) { const dt = main.total - prev.v.total, dd = main.dropped - prev.v.dropped; if (dt >= 15 && dd / dt >= 0.1) { if (now - (perfS.fsAt || 0) < 4000) perfLog('dropfs', 'Dropped ' + dd + ' of ' + dt + ' frames while the page changed size, such as full screen on or off (a short hitch is normal)'); else perfLog('drop', 'Dropped ' + dd + ' of ' + dt + ' frames in the last second'); } }
     perfS.cur = { present: !!main, main, hid: page.hid };
   } else perfS.cur = null;
   perfS.stalls = perfS.stalls.filter(s => now - s.ts < 60000);
@@ -1681,8 +1681,8 @@ function wireTab(tab) {
   wc.on('did-navigate', (e, url) => { if (!url.startsWith('data:')) { tab.special = ''; tab.url = url; if (/^https?:/i.test(url)) tab.title = cleanTitle(wc.getTitle(), url); tab.topHost = policy.hostOf(url); tab.media.clear(); tab.blocked = { requests: 0, cookies: 0 }; if (hist && S().keepHistory && !isAnon(tab) && /^https?:/i.test(url)) hist.addPage({ url, title: wc.getTitle() }); } pushState(); });
   wc.on('did-navigate-in-page', (e, url, isMain) => { if (isMain && !url.startsWith('data:')) { tab.url = url; if (hist && S().keepHistory && !isAnon(tab) && /^https?:/i.test(url)) hist.addPage({ url, title: wc.getTitle() }); pushState(); } });
   /* full screen requested by a page (video player button) */
-  wc.on('enter-html-full-screen', () => { if (tab.id !== activeId || !win) return; htmlFs = true; winWasFs = win.isFullScreen(); if (!winWasFs) win.setFullScreen(true); layout(); pushState(); });
-  wc.on('leave-html-full-screen', () => { if (!win) return; htmlFs = false; if (!winWasFs) win.setFullScreen(false); layout(); pushState(); });
+  wc.on('enter-html-full-screen', () => { if (tab.id !== activeId || !win) return; htmlFs = true; winWasFs = win.isFullScreen(); fsSwitch(); if (!winWasFs) win.setFullScreen(true); layout(); pushState(); });
+  wc.on('leave-html-full-screen', () => { if (!win) return; htmlFs = false; fsSwitch(); if (!winWasFs) fsLeave(); layout(); pushState(); });
   wc.on('page-favicon-updated', (e, favs) => { const f = (favs || []).find(x => /^https?:|^data:image\/(png|jpeg|gif|x-icon)/i.test(x)); if (f && /^https?:/i.test(tab.url || '')) cacheIcon(tab, f); });
   wc.on('dom-ready', () => hideAds(tab));
   comfortMedia(tab); wc.on('dom-ready', () => { tab.comfortKey = null; applyComfort(tab); });   // a new document: put the eye-comfort wash on it
@@ -1708,7 +1708,7 @@ function wireTab(tab) {
   wc.on('before-input-event', (e, input) => {
     if (input.key === 'Shift') tab.shiftDown = input.type === 'keyDown';
     if (input.type === 'keyDown') tab.lastInput = Date.now();
-    if (insp.on && input.type === 'keyDown' && input.key === 'Enter') inspectAction(tab, null); if (input.type === 'keyDown' && input.key === 'Escape' && win && win.isFullScreen() && !htmlFs) win.setFullScreen(false); });
+    if (insp.on && input.type === 'keyDown' && input.key === 'Enter') inspectAction(tab, null); if (input.type === 'keyDown' && input.key === 'Escape' && win && win.isFullScreen() && !htmlFs) fsLeave(); });
   wc.on('did-fail-load', (e, code, desc, url, isMain) => {
     if (!isMain || code === -3) return;
     if (tab.linkStop) { const u = tab.linkStop; tab.linkStop = ''; tab.special = 'warn'; tab.url = u; tab.topHost = ''; wc.loadURL(warnPage(u, linkBlockReasons(tab, u) || ['Silos checked this link again and judged it dangerous.'])); pushState(); return; }
@@ -2620,7 +2620,15 @@ function closeTab(id) {
   if (activeId === id) activate(order[idx + 1] || order[idx - 1]); else pushState();
 }
 let htmlFs = false, winWasFs = false;
-function toggleFullscreen() { if (win && !htmlFs) win.setFullScreen(!win.isFullScreen()); }
+/* Leaving full screen resizes the window first and reports "not full screen" after that. Without the pause the page would be laid out twice, which freezes a playing video for longer. */
+let fsHold = false;
+function fsLeave() { fsHold = true; try { win.setFullScreen(false); } finally { fsHold = false; } layout(); }
+/* A page leaving full screen: Windows shrinks the window before Electron says the page left. Wait for that message; if it never comes, lay out anyway. */
+let fsTimer = null;
+const layoutSoon = () => { clearTimeout(fsTimer); fsTimer = setTimeout(layout, 150); };
+const fsEnding = () => { if (!htmlFs || process.platform !== 'win32') return false; const b = require('electron').screen.getDisplayMatching(win.getBounds()).bounds, [w, h] = win.getContentSize(); return w < b.width - 2 || h < b.height - 2; };
+const fsSwitch = () => { perfS.fsAt = Date.now(); perfS.adv = 0; };   // every browser drops some frames during the switch: not counted as a playback problem
+function toggleFullscreen() { if (!win || htmlFs) return; fsSwitch(); if (win.isFullScreen()) fsLeave(); else win.setFullScreen(true); }
 /* Full screen: only the current tab shows (no top bar). A small x in the top-right corner, visible on hover, leaves full screen. */
 let fsxView = null, fsxWatch = null, fsxAt = '';
 const fsxPeek = () => { if (fsxView && !fsxView.webContents.isDestroyed()) fsxView.webContents.executeJavaScript('window.peek && window.peek()').catch(() => {}); };
@@ -2652,10 +2660,10 @@ ipcMain.on('fsx:exit', e => {
 function exitFullScreen() {
   if (!win) return;
   if (htmlFs) { const t = tabs.get(activeId); if (t && !t.wc.isDestroyed()) t.wc.executeJavaScript('document.exitFullscreen && document.exitFullscreen()').catch(() => {}); }
-  else win.setFullScreen(false);
+  else fsLeave();
 }
 function layout() {
-  if (!win) return; const [w, h] = win.getContentSize(); const pw = panelOpen ? PANEL_W : 0;
+  if (!win || fsHold) return; const [w, h] = win.getContentSize(); const pw = panelOpen ? PANEL_W : 0;
   const full = htmlFs || win.isFullScreen(); fsxSet(full, w);
   tabs.forEach(t => t.view.setBounds(full && t.id === activeId ? { x: 0, y: 0, width: w, height: h } : { x: EDGE(), y: UI_TOP, width: Math.max(100, w - pw - 2 * EDGE()), height: Math.max(100, h - UI_TOP - EDGE()) }));
 }
@@ -3313,7 +3321,7 @@ handle('chrome:colors', (bg, fg) => {
   const ok = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
   if (process.platform === 'win32' && win && ok(bg) && ok(fg)) { try { win.setTitleBarOverlay({ color: bg, symbolColor: fg, height: 28 }); } catch (e) { /* ignore */ } }
 });
-handle('panel', open => { panelOpen = !!open; layout(); pushState(); });
+handle('panel', open => { if (panelOpen !== !!open) fsSwitch(); panelOpen = !!open; layout(); pushState(); });
 handle('bookmark:toggle', () => { const t = act(); if (!t || !t.url) return; const i = store.data.bookmarks.findIndex(b => b.url === t.url); if (i >= 0) store.data.bookmarks.splice(i, 1); else store.data.bookmarks.push({ title: (t.title || t.url).slice(0, 80), url: t.url, added: bmStamp() }); store.save(); pushState(); });
 /* Bookmarks export / import: a standard bookmarks HTML file (opens in Chrome, Edge, Firefox) or this browser's own JSON. Only http(s) addresses are kept. */
 const escHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -4239,8 +4247,8 @@ function createWindow() {
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('context-menu', async (e, params) => { let inAddress = false; if (params.isEditable) { try { inAddress = await win.webContents.executeJavaScript('!!document.activeElement && document.activeElement.id === "addr"'); } catch (x) { /* plain menu */ } } const tpl = toolbarMenuTemplate(params, inAddress); if (tpl.length) Menu.buildFromTemplate(tpl).popup({ window: win }); });
-  win.on('resize', layout);
-  win.on('enter-full-screen', () => { layout(); pushState(); }); win.on('leave-full-screen', () => { layout(); pushState(); });
+  win.on('resize', () => { if (fsEnding()) layoutSoon(); else layout(); });
+  win.on('enter-full-screen', () => { layout(); pushState(); }); win.on('leave-full-screen', () => { if (htmlFs) layoutSoon(); else layout(); pushState(); });
   win.on('closed', () => { win = null; });
   win.webContents.once('did-finish-load', () => { createTab(WINDOW_URL ? { url: WINDOW_URL, container: 'iso' } : OPEN_URL ? { url: OPEN_URL } : {}); });
   if (WINDOW_MODE) { win.setTitle(APP_NAME + ' \u2013 separate window'); win.on('page-title-updated', ev => ev.preventDefault()); }
