@@ -680,7 +680,8 @@ async function startRecording(audioOnly) {
   let id;
   try { const r0 = await window.silo.invoke('rec:begin', S.activeId, !!audioOnly, audioOnly ? S.settings.recSoundFormat : S.settings.recVideoFormat); if (r0 && r0.cancelled) return; id = r0.id; } catch (err) { toast(String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '')); return; }
   let stream;
-  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { max: 30 } }, audio: true }); } catch (err) { call('rec:end', id, false); toast('Could not capture this tab (' + (err && err.name || 'error') + ').'); return; }
+  /* the sound as it is, in stereo: the engine's default filters are made for voice calls and spoil music */
+  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { max: 30 } }, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 } }); } catch (err) { call('rec:end', id, false); toast('Could not capture this tab (' + (err && err.name || 'error') + ').'); return; }
   const out = audioOnly ? new MediaStream(stream.getAudioTracks()) : stream;
   if (audioOnly) stream.getVideoTracks().forEach(tr => tr.stop());
   if (!out.getAudioTracks().length && audioOnly) { stream.getTracks().forEach(tr => tr.stop()); call('rec:end', id, false); toast('This tab is not playing any sound.'); return; }

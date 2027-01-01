@@ -943,3 +943,10 @@ test('false alarms: search engines, articles, shops and sign-in buttons are left
   assert.equal(look('duckduckgo.com', 'https://evil.top/', 'www.paypal.com'), 'danger');
   assert.equal(look('blog.example', 'https://evil.top/', '', { hidden: true, cover: true }), 'suspicious');
 });
+test('recordings keep stereo sound: the voice-call filters stay off', () => {
+  for (const f of ['ui.js', 'recorder.js']) {
+    const calls = require('fs').readFileSync(require('path').join(__dirname, '..', 'ui', f), 'utf8').match(/getDisplayMedia\(.*/g);
+    assert.equal(calls.length, 1);
+    for (const w of ['echoCancellation: false', 'noiseSuppression: false', 'autoGainControl: false', 'channelCount: 2']) assert.ok(calls[0].includes(w), f + ' ' + w);
+  }
+});

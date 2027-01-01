@@ -7,7 +7,8 @@ const api = window.recApi;
 const finish = (ok, msg) => { if (ended) return; ended = true; clearInterval(timer); if (stream) stream.getTracks().forEach(t => t.stop()); api.end(cfgId, ok, msg); };
 api.onGo(async cfg => {
   cfgId = cfg.id;
-  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { max: 30 } }, audio: true }); }
+  /* the sound as it is, in stereo: the engine's default filters are made for voice calls and spoil music */
+  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { max: 30 } }, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 } }); }
   catch (e) { finish(false, 'Could not capture (' + (e && e.name || 'error') + ').'); return; }
   try {
     let out = stream;
