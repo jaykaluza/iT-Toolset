@@ -65,6 +65,7 @@ function buildYtDlpArgs(pageUrl, opts) {
   if (opts.userAgent) args.push('--user-agent', String(opts.userAgent));
   if (opts.spoofIp) args.push('--add-header', 'X-Forwarded-For:' + opts.spoofIp, '--add-header', 'X-Real-IP:' + opts.spoofIp);
   args.push('--retries', '10', '--fragment-retries', '10', '--socket-timeout', '30');
+  if (opts.noTraces) args.push('--no-cache-dir');   // nothing about the site stays in the tool's own cache
   args.push('--', u);
   return args;
 }

@@ -888,3 +888,16 @@ test('sign-ins: protection advice fits the type, the issuer and the state', () =
   a = A({ type: 'access', issuer: 'example.com', host: 'app.example.com', names: [], container: 'iso', theft: { level: 'easy' } }); assert.equal(a.page, null); assert.ok(has(a.protect, /Close the tab/) && has(a.protect, /Scripts on app/) && has(a.stolen, /stops working by itself/)); assert.equal(a.admin.length, 0);
   a = A({ ended: 'expired' }); assert.equal(a.protect.length, 1); assert.equal(a.stolen.length, 0); assert.ok(has(A({ sure: false, issuer: 'x.example', host: 'x.example' }).protect, /First find out/));
 });
+
+test('anonymous tabs: what may be saved, which cookies pass, and what is left out of the log', () => {
+  const A = require('../src/anon'), M = require('../src/media');
+  for (const n of ['a.exe', 'a.EXE. ', 'a.msi', 'x.zip', 'x.tar.gz', 'x.iso', 'x.docm', 'x.py', 'x.url', 'x.crx', 'movie.mp4.lnk', 'x.msixbundle']) assert.ok(A.refused(n), n);
+  for (const n of ['a.mp4', 'a.webm', 'a.mp3', 'a.pdf', 'a.docx', 'a.jpg', 'a.txt', 'a']) assert.ok(!A.refused(n), n);
+  assert.ok(A.looksProgram(Buffer.from('MZ\0\0')) && A.looksProgram(Buffer.from([0x7f, 0x45, 0x4c, 0x46])) && A.looksProgram(Buffer.from([0xcf, 0xfa, 0xed, 0xfe]))); assert.ok(!A.looksProgram(Buffer.from('%PDF')) && !A.looksProgram(Buffer.from('M')));
+  const ok = new Set(['example.com']), c = (s, r, h, t) => A.cookieDecision(s, r, h, t);
+  assert.equal(c(new Set(), {}, 'www.example.com', 'example.com'), 'block'); assert.equal(c(ok, {}, 'www.example.com', 'example.com'), 'allow'); assert.equal(c(ok, {}, 'ads.example.net', 'example.com'), 'block');
+  assert.equal(c(ok, {}, 'example.com', 'other.org'), 'block'); assert.equal(c(ok, { 'example.com': 'block' }, 'example.com', 'example.com'), 'block'); assert.equal(c(new Set(), { 'example.com': 'allow' }, 'example.com', 'example.com'), 'block');
+  assert.equal(A.hide('Warned https://www.Example.com/secret', new Set(['example.com', 'www.example.com'])), 'Warned https://anonymous-tab/secret'); assert.equal(A.hide('a+b', new Set(['x.y(z'])), 'a+b');
+  assert.ok(A.mentions({ url: 'https://EXAMPLE.com/a', b: Buffer.from('x') }, ['example.com'])); assert.ok(!A.mentions({ url: 'https://other.org' }, ['example.com']));
+  assert.ok(M.buildYtDlpArgs('https://example.com/v', { outDir: 'x', noTraces: true }).includes('--no-cache-dir')); assert.ok(!M.buildYtDlpArgs('https://example.com/v', { outDir: 'x' }).includes('--no-cache-dir'));
+});

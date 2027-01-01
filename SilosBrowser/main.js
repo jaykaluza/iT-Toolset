@@ -77,6 +77,10 @@ function listSaved(file) {
   try { const n = fs.statSync(file).size; downloads.unshift({ id: ++dlSeq, name: path.basename(file), kind: 'file', state: 'completed', received: n, total: n, path: file, error: '' }); pushState(); toUi('dl-done'); } catch (e) { /* ignore */ }
 }
 
+const anon = require('./src/anon'), ANON = anon.ANON;
+const anonSes = new Map();     // session -> its Anonymous tab
+const sealed = c => c === 'iso' || c === ANON;   // containers that live in one tab only and keep nothing
+const isAnon = t => !!t && t.container === ANON;
 const COLORS = ['#7a8699', '#2f6fed', '#1f9d6b', '#c2410c', '#9333ea', '#be185d', '#0e7490', '#a16207'];
 const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
 const S = () => store.data.settings;
@@ -88,14 +92,14 @@ const dataPage = (title, body, imgs, nonce) => 'data:text/html;charset=utf-8,' +
 const originOf = u => { try { return new URL(u).origin; } catch (e) { return ''; } };
 const iconBusy = new Set();
 async function cacheIcon(tab, favUrl) {
-  const o = originOf(tab.url); if (!o || iconBusy.has(o)) return; const icons = store.data.icons = store.data.icons || {}; if (icons[o]) return; iconBusy.add(o);
+  const o = originOf(tab.url); if (!o || isAnon(tab) || iconBusy.has(o)) return; const icons = store.data.icons = store.data.icons || {}; if (icons[o]) return; iconBusy.add(o);
   try {
     let buf; if (/^data:/i.test(favUrl)) { const i = favUrl.indexOf(','); buf = /;base64/i.test(favUrl.slice(0, i)) ? Buffer.from(favUrl.slice(i + 1), 'base64') : Buffer.from(decodeURIComponent(favUrl.slice(i + 1))); }
     else { const r = await tab.ses.fetch(favUrl, { credentials: 'omit', signal: AbortSignal.timeout(6000) }); if (!r.ok) return; buf = Buffer.from(await r.arrayBuffer()); }
     if (!buf.length || buf.length > 300000) return; let img = nativeImage.createFromBuffer(buf); if (img.isEmpty()) return;
     const s = img.getSize(); img = img.resize({ width: 64, height: Math.max(1, Math.round(64 * s.height / s.width)), quality: 'good' });
     icons[o] = 'data:image/png;base64,' + img.toPNG().toString('base64'); const keys = Object.keys(icons); if (keys.length > 300) delete icons[keys[0]]; store.save();
-    for (const x of tabs.values()) if (x.special === 'newtab') x.wc.loadURL(newTabPage());
+    for (const x of tabs.values()) if (x.special === 'newtab') x.wc.loadURL(startPage(x));
   } catch (e) { /* no icon, letter tile is used */ } finally { iconBusy.delete(o); }
 }
 /* Tiles without a cached icon: ask the site itself (its own page and /favicon.ico, no cookies, https only, no icon service in between), once per site per run. */
@@ -124,7 +128,7 @@ async function fillMissingIcons(origins) {
     };
     for (let i = 0; i < todo.length; i += 4) await Promise.all(todo.slice(i, i + 4).map(one));
     const keys = Object.keys(icons); while (keys.length > 300) delete icons[keys.shift()];
-    if (got) { store.save(); for (const x of tabs.values()) if (x.special === 'newtab' && !x.wc.isDestroyed()) x.wc.loadURL(newTabPage()); }
+    if (got) { store.save(); for (const x of tabs.values()) if (x.special === 'newtab' && !x.wc.isDestroyed()) x.wc.loadURL(startPage(x)); }
   } catch (e) { /* offline or proxy trouble: letter tiles stay */ } finally { iconFillBusy = false; }
 }
 function speedDialTiles() {
@@ -158,19 +162,26 @@ function newTabPage() {
   const script = '<script nonce="' + nonce + '">(function(){var q=document.getElementById("flt"),g=document.getElementById("grid"),mb=document.getElementById("mb"),nm=document.getElementById("nomatch"),ts=[].slice.call(document.querySelectorAll(".tile"));function fit(){if(!g)return;var f=g.classList.contains("filtering");var o=!f&&g.scrollHeight>g.clientHeight+4;var m=document.getElementById("more");mb.className="mb"+((o||(m&&m.checked))&&!f?" on":" off");}if(q)q.addEventListener("input",function(){var s=q.value.trim().toLowerCase(),c=0;ts.forEach(function(t){var ok=!s||t.getAttribute("data-k").indexOf(s)>-1;t.style.display=ok?"":"none";if(ok)c++;});g.classList.toggle("filtering",!!s);nm.hidden=!(s&&!c);fit();});window.addEventListener("resize",fit);fit();setTimeout(fit,600);})();(function(){var g=document.getElementById("grid"),drag=null,d=document.getElementById("dlg"),an=document.getElementById("an"),au=document.getElementById("au"),ae=document.getElementById("ae");function pins(){return [].slice.call(g.querySelectorAll(".tile[data-p]"));}g.addEventListener("dragstart",function(e){var t=e.target.closest&&e.target.closest(".tile[data-p]");if(!t||g.classList.contains("filtering")){e.preventDefault();return;}drag=t;t.classList.add("dragging");e.dataTransfer.effectAllowed="move";try{e.dataTransfer.setData("text/plain","");}catch(x){}});g.addEventListener("dragover",function(e){if(!drag)return;e.preventDefault();var t=e.target.closest&&e.target.closest(".tile[data-p]");if(!t||t===drag)return;var r=t.getBoundingClientRect();if(e.clientX-r.left>r.width/2)t.parentNode.insertBefore(drag,t.nextSibling);else t.parentNode.insertBefore(drag,t);});g.addEventListener("drop",function(e){e.preventDefault();});g.addEventListener("dragend",function(){if(!drag)return;drag.classList.remove("dragging");drag=null;var ps=pins(),o=ps.map(function(t){return t.getAttribute("data-p");});var same=o.every(function(v,i){return v===String(i);});ps.forEach(function(t,i){t.setAttribute("data-p",String(i));});if(!same)location.href="silo-action:reorder?o="+o.join(",");});function open(){ae.textContent="";an.value="";au.value="";d.hidden=false;au.focus();}function close(){d.hidden=true;}var at=document.getElementById("addtile");if(at)at.addEventListener("click",function(e){e.preventDefault();open();});document.getElementById("ac").addEventListener("click",close);d.addEventListener("mousedown",function(e){if(e.target===d)close();});window.addEventListener("keydown",function(e){if(e.key==="Escape")close();});document.getElementById("af").addEventListener("submit",function(e){e.preventDefault();var u=au.value.trim();if(!u){ae.textContent="Type the web address.";return;}if(!/^[a-z][a-z0-9+.-]*:\\/\\//i.test(u))u="https://"+u;try{var p=new URL(u);if(p.protocol!=="https:"&&p.protocol!=="http:")throw 0;if(!p.hostname||p.hostname.indexOf(".")<0&&p.hostname!=="localhost")throw 0;}catch(x){ae.textContent="That does not look like a web address.";return;}location.href="silo-action:addpin?u="+encodeURIComponent(u)+"&t="+encodeURIComponent(an.value.trim());});})();</script>';
   return dataPage('New tab', css + search + more + empty + '<div class="hint">' + APP_NAME + ': every tab is its own sealed silo.</div>' + dlg + script, true, nonce);
 }
+const startPage = tab => (isAnon(tab) ? anonPage() : newTabPage());
+function anonPage() {
+  const li = a => '<ul>' + a.map(x => '<li>' + x + '</li>').join('') + '</ul>';
+  return dataPage('Anonymous tab', '<style>.c{font-size:14px;line-height:1.4;max-width:640px;padding:18px 26px}.c p{margin:8px 0}.c ul{margin:4px 0;padding-left:22px}</style><h1>Anonymous tab</h1><p>Type an address above. When you close this tab or the window, everything it holds is erased.</p><p><b>What Silos does here</b></p>' + li(['Nothing goes into history, the daily privacy report or saved tab groups, and the activity log leaves out the site.', 'Each Anonymous tab is sealed off from every other tab, from your other programs and files, and from your own network.', 'Sites get the same made-up answers about this computer: processor, memory, screen size, time zone and language. 3D graphics, camera, microphone, clipboard and devices are switched off.', 'Cookies are refused. If a site needs them, right-click the page and choose <b>Allow cookies for this site</b>. They go when the tab closes.', 'Programs, scripts, archives and background helpers of sites are refused. Videos, pictures and documents can be saved.', 'Known trackers are always blocked.']) +
+    '<p><b>What it cannot hide</b></p>' + li(['Sites still see your IP address, and your network or internet provider can see which sites you open. Use the VPN or proxy setting for that.', 'A site can still see that you use Chromium on Windows, your window size and display scale, and may use small differences like these to recognise you.', 'Files you save and bookmarks you add stay. So does what you type into a site.']));
+}
 function warnPage(url, reasons) {
   return dataPage('Check this link', '<h1>This address looks risky</h1><p><code>' + esc(url) + '</code></p><ul>' + reasons.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul><p>Opening it in this tab is still isolated from your other tabs, but you may be asked to sign in or download something.</p><a class="b p" href="silo-action:back">Go back</a><a class="b d" href="silo-action:proceed?u=' + encodeURIComponent(url) + '">Continue anyway</a>');
 }
-function errorPage(url, code, desc, https) {
+function errorPage(url, code, desc, https, needCookies, note) {
   const cert = code <= -200 && code >= -220;
   const title = cert ? 'The connection is not private' : code === -20 ? 'Blocked' : code === -130 || code === -111 ? 'Proxy problem' : code === -105 ? 'Address not found' : 'This page could not be loaded';
-  const why = cert ? 'The site’s security certificate could not be verified, so this tab refuses to talk to it. Someone may be intercepting the connection. There is no button to bypass this.'
+  const why = note ? note : cert ? 'The site’s security certificate could not be verified, so this tab refuses to talk to it. Someone may be intercepting the connection. There is no button to bypass this.'
     : code === -20 ? 'You or a built-in rule blocked this address (blocked sites, trackers or the cookie policy).'
     : code === -130 || code === -111 ? 'Your VPN/proxy is switched on but not reachable. With the kill switch on, the browser will not fall back to your normal connection.'
     : code === -105 ? 'The name could not be resolved. Check the spelling.'
     : 'Error ' + code + ': ' + desc;
   let extra = '';
   if (https && !cert) extra = '<a class="b d" href="silo-action:allowhttp?u=' + encodeURIComponent(https) + '">Open the unencrypted http version</a>';
+  if (needCookies) extra += '<a class="b" href="silo-action:cookies?u=' + encodeURIComponent(url) + '">Allow cookies for this site and try again</a><p>This site keeps sending the page in circles, which usually means that it needs cookies. They are erased when this tab closes.</p>';
   return dataPage(title, '<h1>' + esc(title) + '</h1><p><code>' + esc(url) + '</code></p><p>' + esc(why) + '</p><a class="b p" href="silo-action:retry?u=' + encodeURIComponent(url) + '">Try again</a>' + extra);
 }
 
@@ -428,7 +439,7 @@ async function scanLinks(tab) {
     const v = linkVerdictFor(l.href, String(l.text || ''), pageHost, !!l.hidden);
     links.set(l.href, { href: l.href, text: String(l.text || '').slice(0, 120), hidden: !!l.hidden, level: v.level, reasons: v.reasons });
     const off = (policy.registrable(v.host) || v.host) !== pageReg;
-    if (off && S().linkResolve !== false && (!policy.isPrivateHost(v.host) || (TEST && process.env.SILO_ALLOW_LOCAL_FOLLOW)) && (hidesTarget(l.href) || v.level !== 'ok') && !mail && !linkscan.looksOneTime(l.href)) todo.push(l.href);
+    if (off && !isAnon(tab) && S().linkResolve !== false && (!policy.isPrivateHost(v.host) || (TEST && process.env.SILO_ALLOW_LOCAL_FOLLOW)) && (hidesTarget(l.href) || v.level !== 'ok') && !mail && !linkscan.looksOneTime(l.href)) todo.push(l.href);
   }
   tab.links = links; tab.linkScanning = true;
   const apply = () => {
@@ -504,7 +515,8 @@ function clickRecheck(tab, url) {
 const pwNew = tab => { const url = tab.url || '', key = pwsites.keyOf(url); return S().pwNewSite !== false && !!key && !policy.isPrivateHost(policy.hostOf(url)) && tab.pwNewOk !== key && !pwsites.known(S(), url); };
 async function askNewSite(tab, url, host) {
   const detail = [policy.sharedHost(host) ? 'Anyone can publish a page on ' + host + ', so this is not the page of the company that runs it.' : 'The site belongs to: ' + (policy.registrable(host) || host), 'Full address: ' + url.slice(0, 200), 'This is the first time you are using a password here in Silos. Check the spelling. If you came from an email or a message, or expected a site you already use, leave and type its address yourself.'].join('\n\n');
-  const r = await dialog.showMessageBox(win, { type: 'question', buttons: ['Leave this page', 'Yes, remember this site', 'Just this once'], defaultId: 0, cancelId: 0, noLink: true, title: 'First password on this site', message: 'Is ' + host + ' where you meant to sign in?', detail });
+  const r = await dialog.showMessageBox(win, { type: 'question', buttons: isAnon(tab) ? ['Leave this page', 'Yes, just this once'] : ['Leave this page', 'Yes, remember this site', 'Just this once'], defaultId: 0, cancelId: 0, noLink: true, title: 'First password on this site', message: 'Is ' + host + ' where you meant to sign in?', detail });
+  if (isAnon(tab) && r.response === 1) r.response = 2;   // an Anonymous tab remembers nothing
   if (r.response === 1 || r.response === 2) { tab.pwNewOk = pwsites.keyOf(url); if (r.response === 1 && pwsites.remember(S(), url) && store.save) store.save(); return true; }
   if (!tab.wc.isDestroyed()) { tab.special = 'warn'; tab.wc.loadURL(warnPage(url, ['You chose not to use your password here. Silos stopped the page from sending anything after that.'])); }
   return false;
@@ -530,7 +542,7 @@ function passwordGate(tab) {
   g.then(ok => { const clear = () => { if (tab.pwGate === g) tab.pwGate = null; }; if (ok) clear(); else setTimeout(clear, 1500); });   // after "leave", late requests of the old page are still refused
   return g;
 }
-ipcMain.on('pw:focus', e => { const tab = byWc.get(e.sender.id); if (!tab || tab.wc !== e.sender || Date.now() - (tab.pwSeen || 0) < 1000) return; tab.pwSeen = Date.now(); checkTab(tab, true); });
+ipcMain.on('pw:focus', e => { const tab = byWc.get(e.sender.id); if (!tab || tab.wc !== e.sender || Date.now() - (tab.pwSeen || 0) < 1000) return; tab.pwSeen = Date.now(); checkTab(tab, true); const reg = policy.registrable(tab.topHost); if (isAnon(tab) && reg && !tab.cookieOk.has(reg) && tab.cookieHint !== reg) { tab.cookieHint = reg; toUi('toast', 'Signing in usually needs cookies, which are off in an Anonymous tab. If it fails, right-click the page and choose "Allow cookies for this site".'); } });
 ipcMain.on('pw:typing', e => { const tab = byWc.get(e.sender.id); if (tab && tab.wc === e.sender) passwordGate(tab); });
 /* ---- Live connections and the site test ----
    liveLog sees every request of every tab as it starts (webRequest, which a page cannot avoid or fake). A page's background worker has no tab id, so its requests are matched to a tab by session. */
@@ -627,7 +639,7 @@ async function liveGet() {
   for (const e of T.list) { let h = by.get(e.host); if (!h) by.set(e.host, h = { host: e.host, name: ctx.name(e.host), own: ctx.reg(e.host) === ctx.reg(ctx.pageHost), tracker: ctx.tracker(e.host), listed: ctx.listed('https://' + e.host + '/'), n: 0, open: 0, blocked: 0, up: 0, ip: '', last: 0, d: [], plain: false, rule: ruleHostOf(e.host) }); h.n++; h.d.push(e); if (e.state === 'open') h.open++; if (e.state === 'blocked') h.blocked++; h.up += e.up + e.bytesOut; if (e.ip) h.ip = e.ip; h.last = Math.max(h.last, e.t); if (/^(http|ws)$/.test(e.scheme) && !ctx.local(e.host)) h.plain = true; }
   return { page: true, ask: !!probeAsk && probeAsk === t.url, host: ctx.pageHost, verdict: all.verdict, findings: all.findings, doing: j.doing, cpu: ctx.cpu, open: T.list.filter(e => e.state === 'open').sort((a, b) => a.t - b.t).slice(-40).map(liveRow), hosts: [...by.values()].sort((a, b) => b.open - a.open || b.last - a.last).slice(0, 60).map(h => Object.assign(h, { d: h.d.slice(-30).reverse().map(liveDetail), ago: Math.round((Date.now() - h.last) / 1000), last: 0 })), hidden: (t.off || []).slice(0, 20).map(i => ({ kind: i.kind, how: offscreen.HOW[i.how] || '', src: policy.hostOf(i.src || ''), what: i.what || '' })), test: probeView() };
 }
-setInterval(() => { for (const t of tabs.values()) if (t.liveAsk && Date.now() - t.liveAsk > 8000) { t.liveAsk = 0; if (!t.wc.isDestroyed() && t.wc.debugger.isAttached()) { t.wc.debugger.sendCommand('Network.disable').catch(() => {}); t.wc.debugger.sendCommand('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }).catch(() => {}); } t.autoAtt = false; t.inits = []; if (t.pageWorkers) t.pageWorkers.clear(); } }, 4000);
+setInterval(() => { for (const t of tabs.values()) if (t.liveAsk && Date.now() - t.liveAsk > 8000) { t.liveAsk = 0; if (!t.wc.isDestroyed() && t.wc.debugger.isAttached()) { t.wc.debugger.sendCommand('Network.disable').catch(() => {}); if (!isAnon(t)) t.wc.debugger.sendCommand('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }).catch(() => {}); } t.autoAtt = isAnon(t); t.inits = []; if (t.pageWorkers) t.pageWorkers.clear(); } }, 4000);
 
 /* ---- Site test: opens the address in a hidden page of its own (new, empty, signed out), types made-up details without pressing any button, and records what the page does. ---- */
 let probeRun = null, probeAsk = ''; const rand = n => require('crypto').randomBytes(n).toString('hex');
@@ -665,7 +677,7 @@ async function probeSite(url, from) {
     configure(ses); const rnd = rand(5);
     w = new BrowserWindow({ show: false, width: 1280, height: 800, skipTaskbar: true, webPreferences: { partition: part, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false, backgroundThrottling: false, disableDialogs: true, spellcheck: false } });
     const wc = w.webContents;
-    p = { probe: true, id: 'probe' + run.t0, wc, ses, container: 'iso', url, topHost: policy.hostOf(url), title: 'Site test', traffic: null, media: new Map(), blocked: { requests: 0, cookies: 0 }, denied: new Set(), httpOk: new Set(from && from.httpOk), allowRisk: new Set(), proxied: !!(from && from.proxied), special: '', lastInput: 0, seen: {}, tried: [], leaks: [], perKey: new Map(), typing: '', typed: false, mail: 'test' + rnd + '@example.com', pass: 'Qz' + rnd + 'x7' };
+    p = { probe: true, id: 'probe' + run.t0, wc, ses, container: 'iso', url, topHost: policy.hostOf(url), title: 'Site test', anonFrom: isAnon(from) ? from.id : 0, traffic: null, media: new Map(), blocked: { requests: 0, cookies: 0 }, denied: new Set(), httpOk: new Set(from && from.httpOk), allowRisk: new Set(), proxied: !!(from && from.proxied), special: '', lastInput: 0, seen: {}, tried: [], leaks: [], perKey: new Map(), typing: '', typed: false, mail: 'test' + rnd + '@example.com', pass: 'Qz' + rnd + 'x7' };
     p.wcId = wc.id; byWc.set(wc.id, p); probes.set(ses, p); await applyProxyTo(ses, p); wc.setAudioMuted(true); wc.setWebRTCIPHandlingPolicy(proxyRule() ? 'disable_non_proxied_udp' : 'default_public_interface_only');
     const tried = (kind, text) => { if (p.tried.length < 20 && !p.tried.some(x => x.kind === kind && x.text === text)) p.tried.push({ kind, text }); }; p.note = tried;
     ses.setPermissionRequestHandler((x, perm, cb) => { tried('perm', perm); cb(false); }); ses.setPermissionCheckHandler(() => false);
@@ -893,7 +905,7 @@ async function saveImageAs(tab, url) {
     for (const [n, e] of [['JPEG', 'jpg'], ['PNG', 'png'], ['WebP', 'webp'], ['GIF', 'gif']]) if (e !== orig) filters.push({ name: n + (e === 'gif' ? ' (256 colours, still picture)' : ''), extensions: [e] });
     filters.push({ name: 'All files', extensions: ['*'] });
     let dir = store.data.lastImageDir; try { if (!fs.statSync(dir).isDirectory()) dir = ''; } catch (e) { dir = ''; }   // start where the last picture was saved, if that folder is still there
-    const r = await dialog.showSaveDialog(win, { title: 'Save image as', defaultPath: path.join(dir || app.getPath('downloads'), base + '.' + orig), filters });
+    const r = await dialog.showSaveDialog(win, { title: 'Save image as', properties: isAnon(tab) ? ['dontAddToRecent'] : [], defaultPath: path.join(dir || app.getPath('downloads'), base + '.' + orig), filters });
     if (r.canceled || !r.filePath) return;
     let ext = path.extname(r.filePath).slice(1).toLowerCase(); if (ext === 'jpeg') ext = 'jpg';
     const data = ['jpg', 'png', 'webp', 'gif'].includes(ext) && ext !== orig ? await convertImage(buf, ext) : buf;
@@ -929,14 +941,19 @@ function hideAds(tab) {
 const vault = new circles.Vault(); const tokens = []; const secrets = new Map(); const guardLog = []; const m365log = []; let guardSeen = 0, tokSeq = 0, logSeq = 0;
 const M365C = 'Microsoft 365', GOOGLEC = 'Google';
 const labelOf = name => { const c = store.data.containers.find(x => x.name === name); return circles.labelOf(c && c.label); };
-const cookieModeFor = tab => (tab && tab.container !== 'iso' && labelOf(tab.container) === 'restricted' && S().cookieMode === 'all') ? 'third-party' : S().cookieMode;
+/* allow or block a cookie of `host` while `top` is open in this tab */
+function cookieVerdict(tab, host, top) {
+  if (!isAnon(tab)) return policy.cookieDecision(cookieModeFor(tab), store.data.siteRules, host, top);
+  return anon.cookieDecision(tab.cookieOk, store.data.siteRules, host, top);
+}
+const cookieModeFor = tab => (tab && !sealed(tab.container) && labelOf(tab.container) === 'restricted' && S().cookieMode === 'all') ? 'third-party' : S().cookieMode;
 function noteGuard(tab, kind, detail, extra) {
   const now = Date.now(); if (guardLog.some(g => g.tabId === tab.id && g.kind === kind && g.detail === String(detail || '').slice(0, 160) && now - g.t < 5000)) return null;
   const e = Object.assign({ id: ++logSeq, t: now, tabId: tab.id, host: tab.topHost || policy.hostOf(tab.url) || '', container: tab.container, kind, detail: String(detail || '').slice(0, 160), text: circles.GUARD_TEXT[kind] || kind }, extra || {});
   if (CROSS_TAB.has(kind)) {   // what the Containers & guard panel shows for it
     const blockedKind = kind === 'popup' || kind === 'popup-restricted';
     e.status = blockedKind ? 'blocked' : kind === 'popup-trusted' ? 'trusted' : 'contained'; e.risk = circles.CROSS_RISK[kind] || '';
-    e.tabTitle = (tab.title && tab.title !== 'New tab' ? tab.title : e.host) || 'A tab'; e.containerName = tab.container === 'iso' ? 'Isolated' : tab.container;
+    e.tabTitle = (tab.title && tab.title !== 'New tab' ? tab.title : e.host) || 'A tab'; e.containerName = containerInfo(tab.container).label;
     e.target = extra && extra.url ? policy.hostOf(extra.url) : '';
     e.what = kind === 'popup-trusted' ? 'open ' + (e.target || 'a new tab') + ' in a new tab, without a click' : blockedKind ? (e.target && e.target !== e.host ? 'open ' + e.target + ' in a new tab' : 'open a new tab') + ', without a click' : 'reach other tabs of ' + (e.host || 'its site') + ' in this container';
   }
@@ -1024,6 +1041,7 @@ function askOutside(tab, req, wc) {
   const reg = u => policy.registrable(policy.hostOf(u)), start = [tab.startUrl, page, req.origin].find(u => u && /^https?:/i.test(u) && !m365.isMicrosoftHost(policy.hostOf(u)) && reg(u) === reg(page || req.origin || u)) || req.origin;
   const bad = [page, req.origin].filter(Boolean).map(assessUrlFull).find(a => a.verdict === 'danger' && !a.trusted) || (tab.threat && tab.threat.verdict === 'danger' && !tab.threat.trusted ? tab.threat : null);
   if (bad) { noteM365(tab, 'app-refused', 'high', 'STOPPED: ' + name + ' looks dangerous and asked for a Microsoft sign-in. Nothing was sent.', { app: req.app }, true); return Promise.resolve(false); }
+  if (isAnon(tab)) { tab.ssoHere = true; return Promise.resolve(true); }   // there is no session here to hand out
   const detail = ['Add it only if this is an app you meant to open, such as one your company uses.', req.origin ? 'The sign-in goes back to: ' + req.origin : 'Where the sign-in goes: ' + (req.where || 'not stated'), req.scopes.length ? 'It asks for: ' + req.scopes.join(', ') : '', 'Add to Microsoft 365: the app restarts in your Microsoft 365 silo and can use your single sign-on, now and next time.\nSign in here instead: this tab stays apart from your session, and you type your password.'].filter(Boolean).join('\n\n');
   const p = dialog.showMessageBox(win, { type: 'question', buttons: ['Cancel', 'Add to Microsoft 365', 'Sign in here instead'], defaultId: 0, cancelId: 0, noLink: true, title: 'Single sign-on', message: 'Use your Microsoft 365 single sign-on for ' + name + '?', detail }).then(r => {
     if (r.response === 2) { approve(req.key, req.origin); tab.ssoHere = true; return true; }
@@ -1088,6 +1106,7 @@ function m365Nav(tab, url) {
 function m365Protect(tab, url, e) {
   /* Microsoft 365 and Google sign-ins are moved, before the sign-in starts, into a container of their own ("Microsoft 365", "Google"). */
   /* An app's own sign-in request is not moved here (the app would lose its place): the question is asked when it is sent. Apps you added open in the silo from the start. */
+  if (isAnon(tab)) return false;   // never handed over to a container that keeps your session
   if (tab.ssoHere && m365.isEntryUrl(url)) return false;
   if (S().protectM365 !== false && m365.appRequest(url)) return false;
   const ms = m365.isEntryUrl(url) || ssoHost(url), goog = !ms && providers.isGoogleEntryUrl(url);
@@ -1149,7 +1168,8 @@ function recordTraffic(d, extra) {
   let u; try { u = new URL(d.url); } catch (e) { return; }
   const top = d.resourceType === 'mainFrame' ? u.hostname : topHostOf(d.webContentsId, d);
   const ev = Object.assign({ host: u.hostname, thirdParty: policy.registrable(u.hostname) !== policy.registrable(top), tracker: policy.hostMatches(u.hostname, policy.TRACKERS), local: policy.isPrivateHost(u.hostname), type: d.resourceType, insecure: u.protocol === 'http:' && !policy.isPrivateHost(u.hostname) }, extra);
-  tab.traffic.record(ev); if (hist && S().keepHistory) hist.record(ev);
+  if (isAnon(tab)) tab.anonHosts.add(u.hostname.toLowerCase());
+  tab.traffic.record(ev); if (hist && S().keepHistory && !isAnon(tab)) hist.record(ev);
 }
 
 /* A host name that looks public can still point at your own machine or network (DNS rebinding, or an attacker's name that resolves to 127.0.0.1).
@@ -1275,16 +1295,52 @@ function widevineInfo() {
   try { const st = require('electron').components.status(); const c = Object.values(st).find(x => /widevine/i.test(x.title || '')); return c ? { status: c.status, version: c.version || '' } : { status: 'not installed yet', version: '' }; } catch (e) { return { status: 'unavailable', version: '' }; }
 }
 
-function configure(ses) {
+/* ---- Anonymous tabs: built as if the page had already been taken over (src/anon.js) ---- */
+const anonLocalOk = h => TEST && !!process.env.SILO_ANON_LOCAL && new RegExp(process.env.SILO_ANON_LOCAL).test(h);   // tests only
+const anonNear = h => anon.isNear(h) && !anonLocalOk(h);
+function anonStopped(t, host) {
+  if (!t) return; t.blocked.requests++; if (t.nearTold) return; t.nearTold = true;
+  toUi('toast', 'Stopped this Anonymous tab from reaching ' + host + ', which is on this computer or your own network.');
+}
+/* Lock the page before the first web address opens. If any part of this fails, the tab opens nothing. */
+function armAnon(tab) {
+  const wc = tab.wc, d = wc.debugger, ua = anon.userAgent(tab.ses.getUserAgent());
+  const lock = async (sid, type) => {
+    const send = (m, a) => d.sendCommand(m, a || {}, sid || undefined);
+    await send('Emulation.setUserAgentOverride', ua); await send('Emulation.setHardwareConcurrencyOverride', { hardwareConcurrency: anon.LOOK.cores });
+    if (type === 'page' || type === 'iframe') {
+      await send('Emulation.setTimezoneOverride', { timezoneId: anon.LOOK.zone }).catch(e => { if (!/already/i.test(e.message)) throw e; });   // set for the whole process by another frame
+      await send('Page.enable'); await send('Page.addScriptToEvaluateOnNewDocument', { source: anon.LOCK });
+      await send('Page.setInterceptFileChooserDialog', { enabled: true, cancel: true });
+    } else { const r = await send('Runtime.evaluate', { expression: anon.LOCK }); if (r.exceptionDetails) throw new Error('not locked'); }
+    await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });   // frames and background scripts wait until they are locked too
+  };
+  return (async () => {
+    await Promise.race([wc.loadURL('about:blank').catch(() => {}), new Promise(r => setTimeout(r, 3000))]);
+    if (!d.isAttached()) d.attach('1.3');
+    wireSockets(tab); tab.autoAtt = true;
+    d.on('message', (e, m, p) => {
+      if (m === 'Page.fileChooserOpened') return toUi('toast', 'An Anonymous tab cannot read files from this computer. Open the page in another tab to send a file.');
+      if (m !== 'Target.attachedToTarget') return;
+      lock(p.sessionId, p.targetInfo.type).then(() => d.sendCommand('Runtime.runIfWaitingForDebugger', {}, p.sessionId)).catch(() => {});   // not locked: it is never started
+    });
+    d.on('detach', () => { tab.armed = false; if (!wc.isDestroyed() && tabs.has(tab.id)) { wc.stop(); setImmediate(() => { if (!wc.isDestroyed() && tabs.has(tab.id)) { tab.arming = null; openUrl(tab, 'silo://newtab'); } }); } });
+    await lock('', 'page'); tab.armed = true;
+    wc.once('did-finish-load', () => { try { wc.navigationHistory.clear(); } catch (e) { /* nothing to clear */ } });
+  })();
+}
+
+function configure(ses, locked) {
+  if (locked) ses.setUserAgent(anon.userAgent(cleanUA(ses.getUserAgent())).userAgent, anon.LOOK.lang);
   /* A PDF you chose with "Open PDF file" is served to its own tab under a one-time address; no web page can ask for it (silo-pdf is not a web scheme) and nothing else on disk is reachable. */
-  try { ses.protocol.handle('silo-pdf', req => { if (/^https?:/i.test(req.referrer || '')) return new Response('Not found', { status: 404 });   /* a web page may not embed a local PDF, even if it somehow learned the address */
+  if (!locked) try { ses.protocol.handle('silo-pdf', req => { if (/^https?:/i.test(req.referrer || '')) return new Response('Not found', { status: 404 });   /* a web page may not embed a local PDF, even if it somehow learned the address */
     const tok = (new URL(req.url).pathname.split('/')[1] || ''); const f = pdfDocs.get(tok); if (!f) return new Response('Not found', { status: 404 }); try { return new Response(fs.readFileSync(f), { headers: { 'content-type': 'application/pdf', 'content-disposition': 'inline' } }); } catch (e) { return new Response('Could not read the file', { status: 500 }); } }); } catch (e) { /* already handled */ }
   try { ses.protocol.handle('silo-empty', req => { const ext = (new URL(req.url).pathname.split('.').pop()) || 'txt'; const e = EMPTY[ext] || EMPTY.txt; return new Response(e[1], { headers: { 'content-type': e[0], 'access-control-allow-origin': '*' } }); }); } catch (e) { /* already set */ }
   const key = ses.storagePath || ses; if (configured.has(key)) return; configured.add(key);
   ses.setCertificateVerifyProc((req, cb) => { try { recordCert(req); } catch (e) { /* never block on bookkeeping */ } cb(-3); });
   cleanUserAgent(ses);
-  ses.setPermissionRequestHandler((wc, perm, cb) => { const t = byWc.get(wc.id); if (DRM && DRM_PERMS.has(perm) && t && drmAllowedFor(t.topHost)) return cb(true); if (t) t.denied.add(perm); cb(perm === 'fullscreen' || perm === 'clipboard-sanitized-write'); });
-  ses.setPermissionCheckHandler((wc, perm) => { if (DRM && DRM_PERMS.has(perm)) { const t = wc && byWc.get(wc.id); return !!(t && drmAllowedFor(t.topHost)); } return perm === 'fullscreen' || perm === 'clipboard-sanitized-write'; });
+  ses.setPermissionRequestHandler((wc, perm, cb) => { const t = byWc.get(wc.id); if (DRM && DRM_PERMS.has(perm) && t && !isAnon(t) && drmAllowedFor(t.topHost)) return cb(true); if (t) t.denied.add(perm); cb(perm === 'fullscreen' || (!locked && perm === 'clipboard-sanitized-write')); });
+  ses.setPermissionCheckHandler((wc, perm) => { if (DRM && DRM_PERMS.has(perm)) { const t = wc && byWc.get(wc.id); return !!(t && !isAnon(t) && drmAllowedFor(t.topHost)); } return perm === 'fullscreen' || (!locked && perm === 'clipboard-sanitized-write'); });
   if (ses.setDevicePermissionHandler) ses.setDevicePermissionHandler(() => false);
   ses.setSpellCheckerEnabled && ses.setSpellCheckerEnabled(true);
 
@@ -1296,6 +1352,7 @@ function configure(ses) {
     if (d.uploadData && d.uploadData.length) { pendingUpload.set(d.id, report.uploadSize(d.uploadData)); if (insp.on) { const bufs = d.uploadData.filter(p => p && p.bytes).map(p => p.bytes); const size = report.uploadSize(d.uploadData) || bufs.reduce((s, b) => s + b.length, 0) || 1; pendingBody.set(d.id, { size, buf: bufs.length ? Buffer.concat(bufs).subarray(0, 65536) : null }); } }
     const decide = held => {
     if (u.protocol === 'file:') return cb({ cancel: true });
+    if (locked && (!/^(https?|wss?|data|blob|silo-empty|chrome-extension|devtools):$/.test(u.protocol) || (/^(https?|wss?):$/.test(u.protocol) && anonNear(u.hostname)))) { anonStopped(anonSes.get(ses), u.hostname); return cb({ cancel: true }); }
     if (!/^(https?|wss?):$/.test(u.protocol)) return cb({});
     if (tab && (secrets.size || (tab.threat && tab.threat.verdict === 'danger')) && m365Request(d, tab, bodyTextOf(d))) return void Promise.resolve(d.why).then(() => cb({ cancel: true }));   // the page stays as it is until it has been read
     /* a password is being typed on a page that is still being checked, or a risky page is sending one: hold everything until that is settled */
@@ -1307,7 +1364,7 @@ function configure(ses) {
     if (!d.appAsked && S().protectM365 !== false && (d.resourceType === 'mainFrame' || d.resourceType === 'subFrame') && m365.isAuthHost(u.hostname)) {
       const t = own || ownerTab(d, ses), req = t && !t.probe ? m365.appRequest(d.url, bodyTextOf(d)) : null;
       if (req && t.container !== M365C && !t.ssoHere && d.resourceType === 'mainFrame') { t.lastAuth = { req, t: Date.now(), from: '', code: Promise.resolve([]) }; cb = cb0; askOutside(t, req).then(ok => { if (!ok) return cb0({ cancel: true }); d.appAsked = true; decide(held); }); return; }
-      if (req && t.container !== 'iso') {
+      if (req && !sealed(t.container)) {
         const from = t.wc.getURL(); t.lastAuth = { req, t: Date.now(), from: /^https?:/i.test(from) && !m365.isMicrosoftHost(policy.hostOf(from)) ? from : '', code: pageCode(t.wc, [req.origin && policy.hostOf(req.origin), 'login.microsoftonline'], d.resourceType === 'mainFrame') };
         if (!m365Apps.has(req.key)) { cb = cb0; t.lastAuth.code.then(() => askApp(t, req)).then(ok => { if (!ok) return cb0({ cancel: true }); d.appAsked = true; decide(held); }); return; }
       }
@@ -1316,6 +1373,9 @@ function configure(ses) {
     const topOf = tab ? topHostOf(d.webContentsId, d) : own ? own.topHost : '';
     if (own && d.resourceType !== 'mainFrame' && policy.isPrivateHost(u.hostname) && topOf && !policy.isPrivateHost(topOf)) { own.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'internet pages may not reach your own network'); return cb({ cancel: true }); }
     const proceed = () => {
+    if (locked && !d.nearOk && !anonLocalOk(u.hostname) && !proxiedFor(anonSes.get(ses)) && !require('net').isIP(u.hostname.replace(/^\[|\]$/g, ''))) {   // a public name can still point at your own network
+      resolvesToPrivate(ses, u.hostname).then(priv => { if (priv) { anonStopped(anonSes.get(ses), u.hostname); return cb({ cancel: true }); } d.nearOk = true; proceed(); }); return;
+    }
     if (!d.netOk) {
       const block = () => { if (own) own.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'the server is on a list of criminal networks'); if (!netTold.has(u.hostname)) { netTold.add(u.hostname); note('Blocked a connection', u.hostname, 'server is in a network run by criminals'); toUi('toast', 'Blocked ' + u.hostname + ': its server is in a network Spamhaus lists as run by criminals.'); } cb({ cancel: true }); };
       const bad = badNetwork(ses, u.hostname, proxiedFor(own));
@@ -1330,7 +1390,7 @@ function configure(ses) {
     if (hr === 'block') { if (tab) tab.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'host you blocked'); return cb({ cancel: true }); }
     if (hr === 'redirect') { if (tab) tab.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, 'host you redirected to an empty reply'); const nu = NEUTRAL[d.resourceType]; return nu ? cb({ redirectURL: nu }) : cb({ cancel: true }); }
     const blockedByUser = policy.hostMatches(u.hostname, store.data.blockedSites);
-    const tracker = S().blockTrackers && d.resourceType !== 'mainFrame' && policy.hostMatches(u.hostname, policy.TRACKERS);
+    const tracker = (S().blockTrackers || anonSes.has(ses)) && d.resourceType !== 'mainFrame' && policy.hostMatches(u.hostname, policy.TRACKERS);
     if (blockedByUser || tracker) { if (tab) tab.blocked.requests++; recordTraffic(d, { blocked: true }); inspectBlocked(d, blockedByUser ? 'site you blocked' : 'known tracker'); return cb({ cancel: true }); }
     cb({});
     };
@@ -1350,9 +1410,10 @@ function configure(ses) {
   ses.webRequest.onBeforeSendHeaders((d, cb0) => {
     const cb = perfWrap('snd', cb0);
     const h = Object.assign({}, d.requestHeaders); const tab = byWc.get(d.webContentsId);
+    if (anonSes.has(ses) && Object.keys(h).some(k => k.toLowerCase() === 'service-worker')) { const t = anonSes.get(ses); t.blocked.requests++; if (!t.swTold) { t.swTold = true; toUi('toast', 'Stopped ' + policy.hostOf(d.url) + ' from installing a background helper in this Anonymous tab.'); } return cb({ cancel: true }); }
     const top = d.resourceType === 'mainFrame' ? policy.hostOf(d.url) : topHostOf(d.webContentsId, d);
-    const decision = policy.cookieDecision(cookieModeFor(tab), store.data.siteRules, policy.hostOf(d.url), top);
-    if (decision === 'block' && d.resourceType !== 'mainFrame') { for (const k of Object.keys(h)) if (k.toLowerCase() === 'cookie') { delete h[k]; if (tab) tab.blocked.cookies++; } }
+    const decision = cookieVerdict(tab || anonSes.get(ses), policy.hostOf(d.url), top);
+    if (decision === 'block' && (d.resourceType !== 'mainFrame' || anonSes.has(ses))) { for (const k of Object.keys(h)) if (k.toLowerCase() === 'cookie') { delete h[k]; if (tab) tab.blocked.cookies++; } }
     for (const k of Object.keys(h)) if (k.toLowerCase() === 'referer') { const r = policy.trimReferrer(h[k], d.url); if (r === undefined) delete h[k]; else h[k] = r; }
     h['Sec-GPC'] = '1'; h['DNT'] = '1'; if (d.resourceType === 'mainFrame') learnNavHeaders(h);
     const hk = Object.keys(h).map(k => k.toLowerCase());
@@ -1360,14 +1421,15 @@ function configure(ses) {
     if (m365Headers(d, tab, h)) return cb({ cancel: true });
     cb({ requestHeaders: h });
   });
-  ses.webRequest.onResponseStarted(d => { const t = ownerTab(d, ses); if (t) liveLog.answer(t.id, d.id, d.ip, d.statusCode); });
+  ses.webRequest.onResponseStarted(d => { if (locked && d.ip && anon.isNear(d.ip) && !anonLocalOk(policy.hostOf(d.url)) && !proxiedFor(anonSes.get(ses))) { const a = anonSes.get(ses); anonStopped(a, policy.hostOf(d.url)); if (a && !a.wc.isDestroyed()) openUrl(a, 'silo://newtab'); }
+    const t = ownerTab(d, ses); if (t) liveLog.answer(t.id, d.id, d.ip, d.statusCode); });
   ses.webRequest.onErrorOccurred(d => liveEnd(d, ses, false));
   ses.webRequest.onCompleted(d => { liveEnd(d, ses, true); if (insp.on && d.ip) insp.setIp(d.id, d.ip); });
   ses.webRequest.onHeadersReceived((d, cb0) => {
     const cb = perfWrap('hdr', cb0);
     const tab = byWc.get(d.webContentsId); let hdr = d.responseHeaders || {}; m365Cookies(d, tab);
     const top = d.resourceType === 'mainFrame' ? policy.hostOf(d.url) : topHostOf(d.webContentsId, d);
-    const decision = policy.cookieDecision(cookieModeFor(tab), store.data.siteRules, policy.hostOf(d.url), top);
+    const decision = cookieVerdict(tab || anonSes.get(ses), policy.hostOf(d.url), top);
     if (decision === 'block') {
       const out = {}; for (const k of Object.keys(hdr)) { if (k.toLowerCase() === 'set-cookie') { if (tab) tab.blocked.cookies += hdr[k].length; } else out[k] = hdr[k]; } hdr = out;
     }
@@ -1383,7 +1445,8 @@ function configure(ses) {
     if (removed) return;
     const host = String(cookie.domain || '').replace(/^\./, '');
     const tops = [...tabs.values()].filter(t => t.ses === ses).map(t => t.topHost).filter(Boolean);
-    const decisions = tops.length ? [...tabs.values()].filter(t => t.ses === ses && t.topHost).map(t => policy.cookieDecision(cookieModeFor(t), store.data.siteRules, host, t.topHost)) : ['allow'];
+    const at = anonSes.get(ses);   // while a page is still opening, the tab has no site yet: an allowed site's own cookie is judged by its own name
+    const decisions = at ? [cookieVerdict(at, host, host)] : tops.length ? [...tabs.values()].filter(t => t.ses === ses && t.topHost).map(t => cookieVerdict(t, host, t.topHost)) : ['allow'];
     if (decisions.every(x => x === 'block')) {
       const url = (cookie.secure ? 'https://' : 'http://') + host + (cookie.path || '/');
       ses.cookies.remove(url, cookie.name).catch(() => {});
@@ -1402,7 +1465,7 @@ function applyProxyTo(ses, tab) {
   const cfg = on ? { mode: 'fixed_servers', proxyRules: rule, proxyBypassRules: '<local>' } : { mode: 'direct' };
   return ses.setProxy(cfg).catch(() => {});
 }
-function applyProxyAll() { configuredSessions().forEach(s => applyProxyTo(s)); tabs.forEach(t => t.wc.setWebRTCIPHandlingPolicy(proxyRule() ? 'disable_non_proxied_udp' : 'default_public_interface_only')); }
+function applyProxyAll() { configuredSessions().forEach(s => applyProxyTo(s)); tabs.forEach(t => t.wc.setWebRTCIPHandlingPolicy(proxyRule() || isAnon(t) ? 'disable_non_proxied_udp' : 'default_public_interface_only')); }
 function configuredSessions() { return [...new Set([...tabs.values()].map(t => t.ses))]; }
 /* Is traffic for this tab (or, with no tab, for the browser itself) meant to go through the VPN/proxy? */
 const proxiedFor = tab => !!(proxyRule() && (S().proxy.scope === 'all' || (tab && tab.proxied)));
@@ -1471,7 +1534,7 @@ app.on('login', (e, wc, req, auth, cb) => {
 });
 
 /* ---------- tabs ---------- */
-function containerInfo(name) { if (name === 'iso') return { label: 'Isolated', color: COLORS[0] }; const c = store.data.containers.find(x => x.name === name); return { label: name, color: c ? c.color : COLORS[1] }; }
+function containerInfo(name) { if (name === 'iso') return { label: 'Isolated', color: COLORS[0] }; if (name === ANON) return { label: anon.NAME, color: anon.COLOR }; const c = store.data.containers.find(x => x.name === name); return { label: name, color: c ? c.color : COLORS[1] }; }
 
 /* does the page show a menu of its own after a right-click (Outlook does)? Watch for a new floating box, then look for a menu element. */
 const quick = (p, ms) => Promise.race([Promise.resolve(p), new Promise(r => setTimeout(() => r(undefined), ms || 400))]);   // a check that must never hang the menu (a PDF viewer page may not answer)
@@ -1519,17 +1582,18 @@ function showFallbackMenu(tab) {
 }
 function createTab(opts) {
   opts = opts || {};
-  const id = ++seq; const container = opts.container && (opts.container === 'iso' || store.data.containers.some(c => c.name === opts.container)) ? opts.container : 'iso';
-  const cobj = container === 'iso' ? null : store.data.containers.find(c => c.name === container);
-  const part = container === 'iso' ? 'silo-iso-' + id + '-' + Date.now() : 'persist:silo-c-' + slug(cobj && cobj.pslug || container);   // pslug keeps a renamed container's saved sign-ins
-  const ses = session.fromPartition(part); configure(ses);
-  const view = new WebContentsView({ webPreferences: { partition: part, sandbox: true, preload: path.join(__dirname, 'guard-preload.js'), contextIsolation: true, nodeIntegration: false, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false, safeDialogs: true, spellcheck: true, devTools: true } });
+  const id = ++seq; const container = opts.container && (sealed(opts.container) || store.data.containers.some(c => c.name === opts.container)) ? opts.container : 'iso';
+  const cobj = sealed(container) ? null : store.data.containers.find(c => c.name === container);
+  const part = container === ANON ? 'silo-anon-' + id + '-' + require('crypto').randomBytes(8).toString('hex') : container === 'iso' ? 'silo-iso-' + id + '-' + Date.now() : 'persist:silo-c-' + slug(cobj && cobj.pslug || container);   // pslug keeps a renamed container's saved sign-ins
+  const ses = session.fromPartition(part); configure(ses, container === ANON);
+  const view = new WebContentsView({ webPreferences: { partition: part, sandbox: true, preload: path.join(__dirname, 'guard-preload.js'), contextIsolation: true, nodeIntegration: false, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false, safeDialogs: true, spellcheck: container !== ANON, devTools: true, ...(container === ANON ? { webgl: false, disableBlinkFeatures: anon.ENGINE_OFF, disableDialogs: true } : {}) } });
   const wc = view.webContents;
   try { view.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#14181f' : '#ffffff'); } catch (e) { /* ignore */ }
   const tab = { lastInput: 0, id, view, wc, ses, container, part, url: '', topHost: '', title: 'New tab', loading: false, traffic: new report.Traffic(), media: new Map(), blocked: { requests: 0, cookies: 0 }, denied: new Set(), httpOk: new Set(), allowRisk: new Set(), proxied: !!opts.proxied, upgradedFrom: '', special: '' };
+  if (container === ANON) { Object.assign(tab, { cookieOk: new Set(), anonHosts: new Set(), lastReal: 0 }); anonSes.set(ses, tab); }
   tabs.set(id, tab); byWc.set(wc.id, tab);
   if (tab.proxied) applyProxyTo(ses, tab);
-  wc.setWebRTCIPHandlingPolicy(proxyRule() ? 'disable_non_proxied_udp' : 'default_public_interface_only');
+  wc.setWebRTCIPHandlingPolicy(proxyRule() || isAnon(tab) ? 'disable_non_proxied_udp' : 'default_public_interface_only');
   wireTab(tab);
   wc.on('audio-state-changed', () => pushState());
   win.contentView.addChildView(view);
@@ -1554,13 +1618,13 @@ function titleGuard(wc) {
 }
 function wireTab(tab) {
   const wc = tab.wc, flooding = titleGuard(wc);
-  const upd = () => { tab.title = /^https?:/i.test(tab.url || '') ? cleanTitle(wc.getTitle(), tab.url) : (wc.getTitle() || tab.title); if (hist && S().keepHistory && /^https?:/i.test(tab.url)) hist.setTitle(tab.url, tab.title); pushState(); };
+  const upd = () => { tab.title = /^https?:/i.test(tab.url || '') ? cleanTitle(wc.getTitle(), tab.url) : (wc.getTitle() || tab.title); if (hist && S().keepHistory && !isAnon(tab) && /^https?:/i.test(tab.url)) hist.setTitle(tab.url, tab.title); pushState(); };
   wc.on('page-title-updated', () => { if (!flooding()) upd(); });
   wc.on('did-start-loading', () => { tab.loading = true; pushState(); });
   wc.on('did-stop-loading', () => { tab.loading = false; pushState(); });
   wc.on('did-start-navigation', (e, url, isInPlace, isMain) => { if (isMain && !isInPlace && !String(url).startsWith('data:')) { tab.traffic = new report.Traffic(); tab.blocked = { requests: 0, cookies: 0 }; tab.linkStop = ''; if (/^https?:/i.test(url)) arrivalStart(tab, url); } });
-  wc.on('did-navigate', (e, url) => { if (!url.startsWith('data:')) { tab.special = ''; tab.url = url; if (/^https?:/i.test(url)) tab.title = cleanTitle(wc.getTitle(), url); tab.topHost = policy.hostOf(url); tab.media.clear(); tab.blocked = { requests: 0, cookies: 0 }; if (hist && S().keepHistory && /^https?:/i.test(url)) hist.addPage({ url, title: wc.getTitle() }); } pushState(); });
-  wc.on('did-navigate-in-page', (e, url, isMain) => { if (isMain && !url.startsWith('data:')) { tab.url = url; if (hist && S().keepHistory && /^https?:/i.test(url)) hist.addPage({ url, title: wc.getTitle() }); pushState(); } });
+  wc.on('did-navigate', (e, url) => { if (!url.startsWith('data:')) { tab.special = ''; tab.url = url; if (/^https?:/i.test(url)) tab.title = cleanTitle(wc.getTitle(), url); tab.topHost = policy.hostOf(url); tab.media.clear(); tab.blocked = { requests: 0, cookies: 0 }; if (hist && S().keepHistory && !isAnon(tab) && /^https?:/i.test(url)) hist.addPage({ url, title: wc.getTitle() }); } pushState(); });
+  wc.on('did-navigate-in-page', (e, url, isMain) => { if (isMain && !url.startsWith('data:')) { tab.url = url; if (hist && S().keepHistory && !isAnon(tab) && /^https?:/i.test(url)) hist.addPage({ url, title: wc.getTitle() }); pushState(); } });
   /* full screen requested by a page (video player button) */
   wc.on('enter-html-full-screen', () => { if (tab.id !== activeId || !win) return; htmlFs = true; winWasFs = win.isFullScreen(); if (!winWasFs) win.setFullScreen(true); layout(); pushState(); });
   wc.on('leave-html-full-screen', () => { if (!win) return; htmlFs = false; if (!winWasFs) win.setFullScreen(false); layout(); pushState(); });
@@ -1595,24 +1659,26 @@ function wireTab(tab) {
     if (tab.linkStop) { const u = tab.linkStop; tab.linkStop = ''; tab.special = 'warn'; tab.url = u; tab.topHost = ''; wc.loadURL(warnPage(u, linkBlockReasons(tab, u) || ['Silos checked this link again and judged it dangerous.'])); pushState(); return; }
     const https = tab.upgradedFrom && policy.hostOf(tab.upgradedFrom) === policy.hostOf(url) ? tab.upgradedFrom : '';
     tab.certErr = code <= -200 && code >= -299 ? String(desc || '').replace(/^ERR_/, '').replace(/_/g, ' ').toLowerCase() : '';   // -2xx are certificate problems
-    tab.special = 'error'; tab.url = url; tab.topHost = ''; wc.loadURL(errorPage(url, code, desc, https)); pushState();
+    tab.special = 'error'; tab.url = url; tab.topHost = ''; wc.loadURL(errorPage(url, code, desc, https, isAnon(tab) && code === -310 && /^https?:/i.test(url), isAnon(tab) && code === -20 ? 'An Anonymous tab only opens public websites. Addresses on this computer or on your own network, such as a router, are refused, and so are sites you blocked.' : '')); pushState();
   });
   wc.on('render-process-gone', (e, d) => { tab.special = 'error'; wc.loadURL(errorPage(tab.url || 'this page', -2, wc.siloFlooded ? 'Silos stopped this page: it was flooding the browser with title changes, which freezes it. Close this tab.' : 'The page crashed (' + d.reason + ')', '')); wc.siloFlooded = false; });
   wc.on('will-navigate', (e, url) => handleNav(tab, e, url));
   wc.on('will-redirect', (e, url, inPlace, isMain) => { if (/^silo-action:/i.test(url)) { e.preventDefault(); return; } if (isMain && redirectGuard(tab, url, e)) return; if (m365Protect(tab, url, e)) return; m365Nav(tab, url); });
   wc.on('did-navigate', (e, url) => m365Nav(tab, url));
   wc.setWindowOpenHandler(({ url }) => {
-    const strict = tab.container !== 'iso' && labelOf(tab.container) === 'restricted';
+    const strict = !sealed(tab.container) && labelOf(tab.container) === 'restricted';
     /* a click just happened and the page opens a blank window, then points it somewhere (Outlook does this to open a message): let it, in a small window that shares this tab's silo */
+    /* an Anonymous tab never gets a second window of its own: a link you click opens in a new, separate Anonymous tab */
+    if (isAnon(tab) && (!url || url === 'about:blank')) return { action: 'deny' };
     if ((!url || url === 'about:blank') && Date.now() - tab.lastInput < 2500 && !strict) return { action: 'allow', overrideBrowserWindowOptions: { width: 1100, height: 800, autoHideMenuBar: true, title: 'Silos Browser' } };
     if (!/^https?:/i.test(url)) return { action: 'deny' };
     /* a sign-in pop-up you clicked for must stay linked to the app that opened it, or the app never hears the answer */
-    if (Date.now() - tab.lastInput < 5000 && !strict && (m365.appRequest(url) || m365.isAuthHost(policy.hostOf(url)))) return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 700, autoHideMenuBar: true, title: 'Sign in - Silos Browser' } };
+    if (!isAnon(tab) && Date.now() - tab.lastInput < 5000 && !strict && (m365.appRequest(url) || m365.isAuthHost(policy.hostOf(url)))) return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 700, autoHideMenuBar: true, title: 'Sign in - Silos Browser' } };
     /* the same site opening one of its own pages shortly after a click (it may fetch something first, so allow longer than for other sites) */
     const sameSite = (() => { try { const a = policy.hostOf(url), b = tab.topHost || policy.hostOf(tab.url); return !!a && !!b && (policy.registrable(a) === policy.registrable(b) || (m365.isM365Host(a) && m365.isM365Host(b))); } catch (e) { return false; } })();
     const byUser = Date.now() - tab.lastInput < (sameSite ? 15000 : 2500);
     /* a well-known sign-in provider opening its own page (single sign-on hand-offs lose the click): let it through, in the same container, and only list it. A Restricted container never does this. */
-    const provider = !byUser && !strict ? providers.legitHandoff(tab.topHost || policy.hostOf(tab.url), url) : '';
+    const provider = !byUser && !strict && !isAnon(tab) ? providers.legitHandoff(tab.topHost || policy.hostOf(tab.url), url) : '';
     if (provider) { noteGuard(tab, 'popup-trusted', url, { url, provider }); createTab({ url, container: tab.container, proxied: tab.proxied }); return { action: 'deny' }; }
     if (!byUser || strict) { noteGuard(tab, strict ? 'popup-restricted' : 'popup', url, { url, canOpen: true }); toUi('toast', 'A page tried to open a new tab by itself. Blocked. See Containers & guard.'); return { action: 'deny' }; }
     createTab({ url, container: tab.container, proxied: tab.proxied }); return { action: 'deny' };
@@ -1636,7 +1702,7 @@ function wireTab(tab) {
       if (policy.registrable(policy.hostOf(url)) !== policy.registrable(policy.hostOf(cw.getURL())) && !(m365.isM365Host(policy.hostOf(url)) && m365.isM365Host(policy.hostOf(cw.getURL())))) { e.preventDefault(); if (/^https?:/i.test(url) && Date.now() - childInput < 2500) createTab({ url, container: tab.container, proxied: tab.proxied }); } } catch (er) { e.preventDefault(); } });
     const showPopupMenu = p => {
       const items = [];
-      if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Open link in a new tab', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied }) }, { label: 'Open link in a new silo tab', click: () => createTab({ url: p.linkURL, container: 'iso', proxied: tab.proxied }) }, { label: 'Copy link address', click: () => clipboard.writeText(p.linkURL) }, { label: 'Check this link\u2019s safety', click: () => { const lr = analyzeText(p.linkURL, 'link you right-clicked'); showPopupReport(cw, 'Link check', [resultItem(lr)]); } }, { type: 'separator' });
+      if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Open link in a new tab', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied }) }, ...(isAnon(tab) ? [] : [{ label: 'Open link in a new silo tab', click: () => createTab({ url: p.linkURL, container: 'iso', proxied: tab.proxied }) }, { label: 'Open link in a new Anonymous tab', click: () => createTab({ url: p.linkURL, container: ANON, proxied: tab.proxied }) }]), { label: 'Copy link address', click: () => clipboard.writeText(p.linkURL) }, { label: 'Check this link\u2019s safety', click: () => { const lr = analyzeText(p.linkURL, 'link you right-clicked'); showPopupReport(cw, 'Link check', [resultItem(lr)]); } }, { type: 'separator' });
       if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push(...trustItems(p.linkURL));
       if (p.mediaType === 'image' && p.srcURL) items.push({ label: 'Analyze image / read QR code', click: async () => { try { const ir = imageReport(await fetchImageBuf(tab, p.srcURL), 'image in the message window'); showPopupReport(cw, 'Picture check', [resultItem(ir)].concat((ir.qr || []).map(id => scanResults.find(x => x.id === id)).filter(Boolean).map(resultItem))); } catch (er) { showPopupReport(cw, 'Picture check', [{ v: 'suspicious', title: 'Could not read that image: ' + er.message }]); } } }, { type: 'separator' });
       if (p.isEditable) items.push({ role: 'cut' }, { role: 'copy' }, { role: 'paste' }); else if (p.selectionText !== undefined ? p.selectionText : true) items.push({ role: 'copy' });
@@ -1646,18 +1712,20 @@ function wireTab(tab) {
     cw.on('context-menu', (e, p) => { childCtx = Date.now(); showPopupMenu(p); });
   });
   wc.on('context-menu', (e, p) => {
-    tab.ctxSeen = Date.now(); if ((global.__ctxLog = (global.__ctxLog || 0) + 1) <= 12) startupLog('context-menu event: ' + (p.mediaType || 'none') + (p.frameURL ? ' frame ' + String(p.frameURL).slice(0, 80) : '') + (tab.isPdf ? ' [pdf tab]' : ''));
+    tab.ctxSeen = Date.now(); if ((global.__ctxLog = (global.__ctxLog || 0) + 1) <= 12) startupLog('context-menu event: ' + (p.mediaType || 'none') + (p.frameURL && !isAnon(tab) ? ' frame ' + String(p.frameURL).slice(0, 80) : '') + (tab.isPdf ? ' [pdf tab]' : ''));
     const items = [];
     if (p.linkURL) {
       items.push({ label: 'Open link in new tab', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied, background: true }) },
         { label: 'Open link in new tab and switch to it', click: () => createTab({ url: p.linkURL, container: tab.container, proxied: tab.proxied }) });
-      if (/^https?:/i.test(p.linkURL)) items.push({ label: 'Open link in new window (separate, nothing shared)', click: () => openNewWindow(p.linkURL) });
-      if (tab.container !== 'iso') items.push({ label: 'Open link in a new isolated silo tab', click: () => createTab({ url: p.linkURL, container: 'iso', proxied: tab.proxied }) });
+      if (/^https?:/i.test(p.linkURL) && !isAnon(tab)) items.push({ label: 'Open link in new window (separate, nothing shared)', click: () => openNewWindow(p.linkURL) });
+      if (!sealed(tab.container)) items.push({ label: 'Open link in a new isolated silo tab', click: () => createTab({ url: p.linkURL, container: 'iso', proxied: tab.proxied }) });
+      if (/^https?:/i.test(p.linkURL) && !isAnon(tab)) items.push({ label: 'Open link in a new Anonymous tab', click: () => createTab({ url: p.linkURL, container: ANON, proxied: tab.proxied }) });
       items.push({ label: 'Copy link address', click: () => require('electron').clipboard.writeText(p.linkURL) });
     }
     if (p.mediaType === 'image' && p.srcURL) items.push({ label: 'Save image as\u2026', click: () => saveImageAs(tab, p.srcURL) });   // first section, with the link's own items
     if (p.linkURL || (p.mediaType === 'image' && p.srcURL)) items.push({ type: 'separator' });
-    if (tab.container !== 'iso') { const lab = labelOf(tab.container);
+    if (isAnon(tab) && !tab.special && /^https?:/i.test(tab.url || '')) items.push({ label: 'Allow cookies for this site (until this tab closes)', type: 'checkbox', checked: tab.cookieOk.has(policy.registrable(tab.topHost)), click: () => anonCookies(tab, !tab.cookieOk.has(policy.registrable(tab.topHost))) }, { type: 'separator' });
+    if (!sealed(tab.container)) { const lab = labelOf(tab.container);
       if (p.selectionText) items.push({ label: 'Send selection to ' + tab.container + ' vault', click: () => { vault.put(tab.container, lab, p.selectionText, { from: tab.topHost }); toUi('toast', 'Stored encrypted in the ' + tab.container + ' vault. Only tabs in this container can paste it.'); } });
       const its = vault.list(tab.container); if (p.isEditable && its.length) items.push({ label: 'Paste from ' + tab.container + ' vault', submenu: its.slice(0, 8).map(i => ({ label: i.preview.slice(0, 40) || '(empty)', click: () => { const v = vault.get(tab.container, i.id); if (v != null) { tab.wc.send('typed:allow', v); tab.wc.insertText(v); } } })) }); }
     if (p.linkURL && /^https?:/i.test(p.linkURL)) items.push({ label: 'Where does this link go?\u2026', click: () => openLinkPopup(tab, { mode: 'link', url: p.linkURL }) });
@@ -1704,11 +1772,12 @@ function runAction(tab, raw) {
   if (u.pathname === 'back' || raw === 'silo-action:back') { if (tab.wc.navigationHistory.canGoBack()) tab.wc.navigationHistory.goBack(); else openUrl(tab, 'silo://newtab'); }
   else if (/^proceed/.test(u.pathname) && /^https?:/i.test(target)) { tab.allowRisk.add(policy.hostOf(target)); tab.wc.loadURL(target); }
   else if (/^allowhttp/.test(u.pathname) && /^https:/i.test(target)) { const h = policy.hostOf(target); tab.httpOk.add(h); tab.wc.loadURL(target.replace(/^https:/i, 'http:')); }
+  else if (/^cookies/.test(u.pathname) && isAnon(tab) && /^https?:/i.test(target)) { tab.cookieOk.add(policy.registrable(policy.hostOf(target))); tab.wc.loadURL(target); }
   else if (/^retry/.test(u.pathname) && /^https?:/i.test(target)) { tab.wc.loadURL(target); }
-  else if (/^hide/.test(u.pathname)) { const o = originOf(target); if (o) { const hs = store.data.hiddenTiles = store.data.hiddenTiles || []; if (!hs.includes(o)) hs.push(o); store.save(); if (tab.special === 'newtab') tab.wc.loadURL(newTabPage()); } }
+  else if (/^hide/.test(u.pathname)) { const o = originOf(target); if (o) { const hs = store.data.hiddenTiles = store.data.hiddenTiles || []; if (!hs.includes(o)) hs.push(o); store.save(); if (tab.special === 'newtab') tab.wc.loadURL(startPage(tab)); } }
   else if (/^reorder/.test(u.pathname) && tab.special === 'newtab') {
     const pins = store.data.pins || []; const o = String(u.searchParams.get('o') || '').split(',').map(Number);
-    if (o.length === pins.length && o.every(Number.isInteger) && new Set(o).size === o.length && o.every(i => i >= 0 && i < pins.length)) { store.data.pins = o.map(i => pins[i]); store.save(); for (const x of tabs.values()) if (x !== tab && x.special === 'newtab' && !x.wc.isDestroyed()) x.wc.loadURL(newTabPage()); pushState(); }   // this page already shows the new order
+    if (o.length === pins.length && o.every(Number.isInteger) && new Set(o).size === o.length && o.every(i => i >= 0 && i < pins.length)) { store.data.pins = o.map(i => pins[i]); store.save(); for (const x of tabs.values()) if (x !== tab && x.special === 'newtab' && !x.wc.isDestroyed()) x.wc.loadURL(startPage(x)); pushState(); }   // this page already shows the new order
   }
   else if (/^addpin/.test(u.pathname) && tab.special === 'newtab') {
     let nu; try { nu = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(target) ? target : 'https://' + target); } catch (e) { return; }
@@ -1716,14 +1785,19 @@ function runAction(tab, raw) {
     const pins = store.data.pins = store.data.pins || []; const name = String(u.searchParams.get('t') || '').trim().slice(0, 40) || nu.hostname.replace(/^www\./, '');
     const ex = pins.find(p => p.url === nu.href);
     if (ex) ex.title = name; else if (pins.length >= 100) { toUi('toast', 'Speed dial is full (100 sites). Remove one first.'); return; } else pins.push({ url: nu.href, title: name });
-    store.save(); for (const x of tabs.values()) if (x.special === 'newtab' && !x.wc.isDestroyed()) x.wc.loadURL(newTabPage()); pushState();   // the site's own icon is fetched while the page builds, and the page refreshes when it arrives
+    store.save(); for (const x of tabs.values()) if (x.special === 'newtab' && !x.wc.isDestroyed()) x.wc.loadURL(startPage(x)); pushState();   // the site's own icon is fetched while the page builds, and the page refreshes when it arrives
   }
-  else if (/^unpin/.test(u.pathname)) { store.data.pins = (store.data.pins || []).filter(p => p.url !== target); store.save(); if (tab.special === 'newtab') tab.wc.loadURL(newTabPage()); pushState(); }
+  else if (/^unpin/.test(u.pathname)) { store.data.pins = (store.data.pins || []).filter(p => p.url !== target); store.save(); if (tab.special === 'newtab') tab.wc.loadURL(startPage(tab)); pushState(); }
 }
 
 function openUrl(tab, input) {
   const wc = tab.wc; tab.pending = '';
-  if (input === 'silo://newtab') { tab.special = 'newtab'; tab.url = ''; tab.topHost = ''; tab.title = 'New tab'; wc.loadURL(newTabPage()); pushState(); return; }
+  if (isAnon(tab) && !tab.armed) {
+    tab.next = input; if (tab.arming) return; if (input !== 'silo://newtab') { tab.url = String(input); pushState(); }
+    tab.arming = armAnon(tab).then(() => { if (!wc.isDestroyed()) openUrl(tab, tab.next); }, () => { tab.special = 'error'; tab.url = ''; if (!wc.isDestroyed()) wc.loadURL(dataPage('Not opened', '<h1>This Anonymous tab could not be locked</h1><p>Silos could not switch on all of its protection, so nothing was opened. Close this tab and open a new one.</p>')); pushState(); });
+    return;
+  }
+  if (input === 'silo://newtab') { tab.special = 'newtab'; tab.url = ''; tab.topHost = ''; tab.title = isAnon(tab) ? 'Anonymous tab' : 'New tab'; wc.loadURL(startPage(tab)); pushState(); return; }
   if (/^silo-pdf:\/\/doc\/[0-9a-f]{24}\//.test(String(input)) && pdfDocs.has(String(input).split('/')[3])) { tab.special = ''; tab.upgradedFrom = ''; tab.url = String(input); wc.loadURL(String(input)).catch(() => {}); pushState(); return; }   // a PDF chosen with Open PDF file
   const url = policy.normalizeInput(input, S().searchEngine);
   if (!url) { toUi('toast', 'That kind of address cannot be opened from the address bar.'); return; }
@@ -1922,7 +1996,7 @@ async function savePagePdf(t, pathOverride) {
   try {
     const site = siteName(t.url), ttl = String(t.title || '').trim(), base = media.safeName(ttl && ttl.toLowerCase().includes(site.split('.')[0].toLowerCase()) ? ttl : (ttl ? site + ' - ' + ttl : site)).slice(0, 100) || 'page';
     let file = pathOverride;
-    if (!file) { const r = await dialog.showSaveDialog(win, { title: 'Save page as PDF', defaultPath: path.join(app.getPath('downloads'), base + '.pdf'), filters: [{ name: 'PDF', extensions: ['pdf'] }] }); if (r.canceled || !r.filePath) return { ok: false, cancelled: true }; file = /\.pdf$/i.test(r.filePath) ? r.filePath : r.filePath + '.pdf'; }
+    if (!file) { const r = await dialog.showSaveDialog(win, { title: 'Save page as PDF', properties: isAnon(act()) ? ['dontAddToRecent'] : [], defaultPath: path.join(app.getPath('downloads'), base + '.pdf'), filters: [{ name: 'PDF', extensions: ['pdf'] }] }); if (r.canceled || !r.filePath) return { ok: false, cancelled: true }; file = /\.pdf$/i.test(r.filePath) ? r.filePath : r.filePath + '.pdf'; }
     const data = await t.wc.printToPDF({ printBackground: true, preferCSSPageSize: true });
     fs.writeFileSync(file, data); const n = data.length;
     downloads.unshift({ id: ++dlSeq, name: path.basename(file), kind: 'file', state: 'completed', received: n, total: n, path: file, error: '' }); pushState(); toUi('dl-done');
@@ -2446,14 +2520,37 @@ function afterLoad(t, ms, fn) {
   let done = false; const wc = t.wc, go = () => { if (done) return; done = true; clearTimeout(timer); if (!wc.isDestroyed()) wc.removeListener('did-stop-loading', go); fn(); };
   const timer = setTimeout(go, ms); wc.once('did-stop-loading', go); wc.once('destroyed', go);
 }
+/* Cookies for the site open in an Anonymous tab: on until the tab closes, or off and erased at once. */
+function anonCookies(tab, on) {
+  const reg = policy.registrable(tab.topHost); if (!isAnon(tab) || !reg) return false;
+  if (on) tab.cookieOk.add(reg); else tab.cookieOk.delete(reg);
+  Promise.resolve(on ? null : tab.ses.clearStorageData({ storages: ['cookies'] })).catch(() => {}).then(() => { if (!tab.wc.isDestroyed()) tab.wc.reload(); });
+  pushState(); return true;
+}
+/* An Anonymous tab was closed: its data goes, and so does every note about it that the panels keep in memory. Files you saved stay where you put them. */
+function forgetAnon(t) {
+  const hosts = new Set([...t.anonHosts, policy.hostOf(t.url || ''), t.topHost].filter(Boolean)), drop = (list, f) => { for (let i = list.length - 1; i >= 0; i--) if (f(list[i])) list.splice(i, 1); };
+  const ids = new Set(tokens.filter(x => x.tabId === t.id).map(x => x.id)); for (const [k, id] of [...secrets]) if (ids.has(id)) secrets.delete(k);
+  for (const l of [tokens, guardLog, m365log, insp.events, insp.clicks, insp.alerts]) drop(l, x => x.tabId === t.id);
+  insp.last.delete(t.id); insp.scanned.delete(t.id);
+  drop(typedLog, x => hosts.has(x.host)); drop(scanResults, x => anon.mentions(x, hosts));
+  for (const h of hosts) { typedSaid.delete(h); netTold.delete(h); anonOwners.delete(policy.registrable(h)); if (![...tabs.values()].some(x => x.topHost === h)) certs.delete(h); }
+  for (const u of [...linkChains.keys()]) if (hosts.has(policy.hostOf(u)) || (t.links && t.links.has(u))) linkChains.delete(u);
+  drop(downloads, d => d.anonTab === t.id && !['progressing', 'paused'].includes(d.state));
+  if (probeRun && !probeRun.busy && hosts.has(policy.hostOf(probeRun.url))) probeRun = null;
+  if (lnkState && lnkState.tab === t && lnkWin && !lnkWin.isDestroyed()) lnkWin.close();
+  signCache = null;
+  Promise.allSettled(['clearStorageData', 'clearCache', 'clearAuthCache', 'clearHostResolverCache'].map(async m => t.ses[m]())).then(() => { if (!downloads.some(d => d.anonTab === t.id && d.state === 'progressing')) anonSes.delete(t.ses); });
+}
 function closeTab(id) {
   const t = tabs.get(id); if (!t) return;
   const order = [...tabs.keys()]; const idx = order.indexOf(id);
   tabs.delete(id); byWc.delete(t.wc.id); thaw(t); for (const e of liveLog.of(id).list) liveCode.delete(e.seq); liveLog.drop(id);
   try { win.contentView.removeChildView(t.view); } catch (e) { /* gone */ }
-  if (t.container !== 'iso' && circles.LABELS[labelOf(t.container)].wipeOnClose && ![...tabs.values()].some(x => x.container === t.container)) vault.wipe(t.container);
+  if (!sealed(t.container) && circles.LABELS[labelOf(t.container)].wipeOnClose && ![...tabs.values()].some(x => x.container === t.container)) vault.wipe(t.container);
   if (t.container === 'iso') { t.ses.clearStorageData().catch(() => {}); t.ses.clearCache().catch(() => {}); }
-  try { t.wc.close(); } catch (e) { /* ok */ }
+  if (isAnon(t)) { try { t.wc.close(); } catch (e) { /* ok */ } forgetAnon(t); }
+  else try { t.wc.close(); } catch (e) { /* ok */ }
   if (!tabs.size) { createTab({}); return; }
   if (activeId === id) activate(order[idx + 1] || order[idx - 1]); else pushState();
 }
@@ -2503,19 +2600,20 @@ function layout() {
    to the chosen place only when it is finished, so nothing half written lands there and no tidy-up can remove the finished file. */
 const MEDIA_EXT = /\.(mp4|m4v|mov|mkv|webm|avi|ts|ogv|mp3|m4a|aac|ogg|opus|wav|flac)$/i;
 const wantSave = new Map();   // address -> where the next plain download of it goes
-async function askMediaPath(base, ext, audio) {
+async function askMediaPath(base, ext, audio, tab) {
   let dir = store.data.lastMediaDir; try { if (!fs.statSync(dir).isDirectory()) dir = ''; } catch (e) { dir = ''; }
   let file = media.uniquePath(dir || app.getPath('downloads'), base, ext, fs.existsSync);
   if (!TEST || process.env.SILO_MEDIA_ASK) {
-    const r = await dialog.showSaveDialog(win, { title: audio ? 'Save sound as' : 'Save video as', defaultPath: file, filters: [{ name: ext.slice(1).toUpperCase(), extensions: [ext.slice(1)] }, { name: 'All files', extensions: ['*'] }] });
+    const r = await dialog.showSaveDialog(win, { title: audio ? 'Save sound as' : 'Save video as', properties: isAnon(tab) ? ['dontAddToRecent'] : [], defaultPath: file, filters: [{ name: ext.slice(1).toUpperCase(), extensions: [ext.slice(1)] }, { name: 'All files', extensions: ['*'] }] });
     if (r.canceled || !r.filePath) return null;
     file = r.filePath;
   }
   store.data.lastMediaDir = path.dirname(file); store.save();
-  return { file, dir: path.dirname(file), base: path.basename(file).replace(MEDIA_EXT, ''), stage: fs.mkdtempSync(path.join(app.getPath('temp'), 'silo-dl-')) };
+  return { anon: isAnon(tab), file, dir: path.dirname(file), base: path.basename(file).replace(MEDIA_EXT, ''), stage: fs.mkdtempSync(path.join(app.getPath('temp'), 'silo-dl-')) };
 }
 /* Moves a finished file from the temporary folder to the chosen place. A file type that differs from the chosen one keeps its own ending, and never overwrites anything. */
 async function placeMedia(rec) {
+  if ((rec.anonTab || (rec.where && rec.where.anon)) && rec.path && anon.fileIsProgram(rec.path)) { removeAll(rec.path); throw new Error('This file is a program, and an Anonymous tab refuses programs. It was deleted.'); }
   const w = rec.where; if (!w || !rec.path || path.resolve(path.dirname(rec.path)).toLowerCase() !== path.resolve(w.stage).toLowerCase() || !fs.existsSync(rec.path)) return;
   const ext = path.extname(rec.path); let to = path.join(w.dir, w.base + ext);
   if (to.toLowerCase() !== w.file.toLowerCase() && fs.existsSync(to)) to = media.uniquePath(w.dir, w.base, ext, fs.existsSync);
@@ -2534,6 +2632,8 @@ function onDownload(ses, e, item, wc) {
   if (probes.has(ses)) { e.preventDefault(); const p = probes.get(ses); if (p.note) p.note('download', name); return; }   // the site test never saves anything
   /* also covers "Download" in a video player's own menu and "Save link as" on a video or sound file */
   if (DRM && (/^(video|audio)\//i.test(item.getMimeType()) || MEDIA_EXT.test(name))) { e.preventDefault(); toUi('toast', NO_SAVE); return; }
+  const at = anonSes.get(ses); if (at && anon.refused(name)) { e.preventDefault(); toUi('toast', 'Refused ' + name.slice(0, 80) + '. An Anonymous tab does not save programs, scripts or archives. If you trust this file, open the page in another tab.'); return; }
+  if (at && !wantSave.has((item.getURLChain && item.getURLChain()[0]) || item.getURL()) && Date.now() - (at.lastReal || 0) > 10000) { e.preventDefault(); toUi('toast', 'Refused a file this Anonymous tab tried to save by itself: ' + name.slice(0, 80)); return; }
   const danger = policy.dangerousFile(name);
   if (danger && (dangerAsk || Date.now() - dangerLast < 3000 || !win || win.isDestroyed())) { e.preventDefault(); return; }
   if (danger) { dangerAsk = true; dangerLast = Date.now(); }
@@ -2541,7 +2641,7 @@ function onDownload(ses, e, item, wc) {
   const dir = where ? where.stage : app.getPath('downloads');
   const ext = path.extname(name); const out = media.uniquePath(dir, where ? where.base : path.basename(name, ext), where && !ext ? path.extname(where.file) : ext, fs.existsSync);
   item.setSavePath(out);
-  const rec = { id: ++dlSeq, name: path.basename(where ? where.file : out), kind: 'file', state: 'progressing', received: 0, total: item.getTotalBytes(), path: out, error: '', where };
+  const rec = { id: ++dlSeq, name: path.basename(where ? where.file : out), kind: 'file', state: 'progressing', received: 0, total: item.getTotalBytes(), path: out, error: '', where, anonTab: at ? at.id : 0 };
   downloads.unshift(rec);
   item.on('updated', (ev, st) => { rec.received = item.getReceivedBytes(); rec.total = item.getTotalBytes(); if (st === 'interrupted' && !rec.cancelled && !rec.retried && /^https?:/i.test(item.getURL())) { rec.retried = true; rec.swap = true; rec.name = path.basename(out) + ' · trying again'; pushState(); try { item.cancel(); } catch (e) { /* done fires either way */ } return; }
     rec.state = st === 'interrupted' ? 'interrupted' : item.isPaused() ? 'paused' : 'progressing'; pushState(); });
@@ -2566,8 +2666,8 @@ function onDownload(ses, e, item, wc) {
     rec.received = item.getReceivedBytes();
     if (rec.swap && !rec.cancelled) { rec.swap = false; removeAll(out); again(); return; }
     if (st === 'interrupted' && !rec.cancelled && !rec.retried && /^https?:/i.test(srcUrl)) { rec.retried = true; removeAll(out); again(); return; }
-    if (st === 'completed' && !rec.cancelled && rec.where) { try { await placeMedia(rec); rec.name = path.basename(rec.path); } catch (e) { rec.state = 'failed'; rec.error = e.message; rec.kill = null; note('Download', rec.name, 'failed'); pushState(); return; } }
-    if (!rec.cancelled) rec.state = st; note('Download', rec.name, rec.cancelled ? 'cancelled' : st); if (st !== 'completed') removeAll(out); rec.kill = null; pushState(); if (st === 'completed' && !rec.cancelled) toUi('dl-done');
+    if (st === 'completed' && !rec.cancelled && (rec.where || rec.anonTab)) { try { await placeMedia(rec); rec.name = path.basename(rec.path); } catch (e) { rec.state = 'failed'; rec.error = e.message; rec.kill = null; if (!rec.anonTab) note('Download', rec.name, 'failed'); pushState(); return; } }
+    if (!rec.cancelled) rec.state = st; if (!rec.anonTab) note('Download', rec.name, rec.cancelled ? 'cancelled' : st); if (st !== 'completed') removeAll(out); rec.kill = null; pushState(); if (st === 'completed' && !rec.cancelled) toUi('dl-done');
   });
   pushState();
 }
@@ -2758,7 +2858,7 @@ async function startMedia(tabId, req) {
   if (req.mode === 'direct') {
     const u = media.safeHttpUrl(req.url), e = urlExt(u).toLowerCase();
     let base = ''; try { base = decodeURIComponent(path.basename(new URL(u).pathname, urlExt(u))); } catch (x) { /* use the title */ }
-    const where = await askMediaPath(title || base, MEDIA_EXT.test(e) ? e : (audioOnly ? '.m4a' : '.mp4'), audioOnly || /\.(mp3|m4a|aac|ogg|opus|wav|flac)$/i.test(e)); if (!where) return null;
+    const where = await askMediaPath(title || base, MEDIA_EXT.test(e) ? e : (audioOnly ? '.m4a' : '.mp4'), audioOnly || /\.(mp3|m4a|aac|ogg|opus|wav|flac)$/i.test(e), tab); if (!where) return null;
     wantSave.set(u, where); tab.ses.downloadURL(u); return true;
   }
   /* Hide the real address on downloads: route yt-dlp through the VPN/proxy so the site sees
@@ -2777,18 +2877,18 @@ async function startMedia(tabId, req) {
   if (need) { toUi('toast', need + ' is not installed yet. Press “Install video tools” in this panel.'); toUi('open-panel', 'media'); return false; }
   const format = S().dlVideoFormat;
   const ext = req.mode === 'together' ? media.mixExt(urlExt(req.videoUrl)) : audioOnly ? (req.mode === 'page' ? '.mp3' : '.m4a') : req.mode === 'page' && format && format !== 'auto' ? '.' + format : '.mp4';
-  const where = await askMediaPath(title, ext, audioOnly); if (!where) return null;
+  const where = await askMediaPath(title, ext, audioOnly, tab); if (!where) return null;
   if (!tabs.has(tabId)) { removeAll(where.stage); return false; }
   const dir = where.stage;
   if (req.mode === 'hlsq') {   // one quality of a stream, saved by the built-in downloader (no other program needed; goes through the tab's own connection)
-    const rec = { id: ++dlSeq, name: 'Preparing…', kind: 'media', state: 'progressing', received: 0, total: 100, path: '', error: '', where }; downloads.unshift(rec); pushState();
+    const rec = { id: ++dlSeq, name: 'Preparing…', kind: 'media', state: 'progressing', received: 0, total: 100, path: '', error: '', where, anonTab: isAnon(tab) ? tab.id : 0 }; downloads.unshift(rec); pushState();
     const ac = new AbortController(); rec.kill = () => { ac.abort(); if (rec.ffchild) killTree(rec.ffchild); };
     builtinStream(rec, tab, media.safeHttpUrl(req.url), { audioOnly, ffOk: ff.ok, ffPath: ff.path, spoofIp, maxHeight: req.maxHeight }, ac, tab.url)
       .then(async o => { if (rec.cancelled) { removeAll(o.path); return; } rec.path = o.path; await placeMedia(rec); rec.name = path.basename(rec.path) + (o.note || ''); rec.state = 'completed'; rec.received = rec.total = 100; rec.kill = null; pushState(); })
       .catch(err => { if (rec.cancelled) return; rec.state = 'failed'; rec.error = err && err.code === 'drm' ? 'This video is protected by DRM, which Silos does not get around.' : String((err && err.message) || err).slice(0, 200); rec.kill = null; pushState(); });
     return true;
   }
-  const rec = { id: ++dlSeq, name: 'Preparing…', kind: 'media', state: 'progressing', received: 0, total: 100, path: '', error: '', where }; downloads.unshift(rec);
+  const rec = { id: ++dlSeq, name: 'Preparing…', kind: 'media', state: 'progressing', received: 0, total: 100, path: '', error: '', where, anonTab: isAnon(tab) ? tab.id : 0 }; downloads.unshift(rec);
   if (req.mode === 'together') { rec.name = 'Preparing…'; pushState(); runTogether(rec, tab, req, ff.path, spoofIp); return true; }
   try {
     if (req.mode === 'stream') {
@@ -2808,7 +2908,7 @@ async function startMedia(tabId, req) {
         }
         fs.rmSync(pathFile, { force: true });
       };
-      const ytArgs = media.buildYtDlpArgs(req.url, { outDir: dir, audioOnly, maxHeight: req.maxHeight, videoFormat: S().dlVideoFormat, ffmpegDir: ffDir, pathFile, tempDir, proxy: onProxy ? rule : '', userAgent: dlUa, spoofIp });
+      const ytArgs = media.buildYtDlpArgs(req.url, { outDir: dir, audioOnly, maxHeight: req.maxHeight, videoFormat: S().dlVideoFormat, ffmpegDir: ffDir, pathFile, tempDir, proxy: onProxy ? rule : '', userAgent: dlUa, spoofIp, noTraces: isAnon(tab) });
       const onYtLine = l => { const p = media.parseProgress(l); if (p !== null) { rec.received = p; pushState(); } const m = l.match(/(?:Merging formats into|\[ExtractAudio\] Destination:|\[download\] Destination:)\s*"?(.+?)"?$/); if (m) { rec.path = m[1]; rec.name = path.basename(m[1]); } };
       const onYt = l => { const er = l.match(/^ERROR:\s*(?:\[[^\]]+\]\s*)?(.*)$/); if (er) rec.lastErr = er[1].slice(0, 160); onYtLine(l); };
       rec.ytRun = () => runWait(yt.path, ytArgs, onYt, rec, 'yt-dlp').then(() => { if (rec.finish) rec.finish(0); if (!rec.path || !fs.existsSync(rec.path)) throw new Error('no file was written'); });
@@ -2827,8 +2927,8 @@ function stateForUi() {
   return {
     activeId, panelOpen, test: TEST, groups: (store.data.tabGroups || []).map(g => ({ id: g.id, name: g.name, t: g.t, count: g.tabs.length, tabs: g.tabs.slice(0, 8).map(x => ({ title: x.title, url: x.url })) })), pins: store.data.pins || [], pinned: !!(active && (store.data.pins || []).some(p => p.url === active.url)), guardNew: Math.max(0, guardLog.filter(g => g.id > guardSeen).length), m365Alerts: m365log.filter(x => x.level !== 'info').length, m365Tabs: [...tabs.values()].filter(t => t.m365).length, threat: active && active.threat ? { verdict: active.threat.verdict, score: active.threat.score, trusted: !!active.threat.trusted } : null, inspecting: insp.on, inspectCount: insp.events.length, inspectWarn: insp.on ? insp.view({ onlyClicks: false }).warnings : 0, fullscreen: !!(win && !win.isDestroyed() && win.isFullScreen()),
     tabs: [...tabs.values()].map(t => {
-      const ci = containerInfo(t.container); const sens = t.container === 'iso' ? '' : labelOf(t.container); const proto = t.url.split(':')[0];
-      return { id: t.id, title: t.special === 'newtab' ? 'New tab' : (t.title || t.url || 'New tab'), url: t.special === 'newtab' ? '' : t.url, tls: tabTls(t), loading: t.loading, audible: !t.wc.isDestroyed() && t.wc.isCurrentlyAudible(), muted: !t.wc.isDestroyed() && t.wc.audioMuted, canBack: t.wc.navigationHistory.canGoBack(), canForward: t.wc.navigationHistory.canGoForward(), isPdf: !!t.isPdf, container: t.container, containerLabel: ci.label, color: ci.color, secure: t.special ? 'internal' : proto === 'https' ? 'secure' : proto === 'http' ? 'insecure' : 'internal', blocked: t.blocked, mediaCount: t.media.size, proxied: !!(proxyRule() && (S().proxy.scope === 'all' || t.proxied)), denied: [...t.denied], host: t.topHost, siteRule: store.data.siteRules[policy.registrable(t.topHost)] || 'default', sens, m365: !!t.m365 || t.container === M365C, tokenCount: tokens.filter(x => x.tabId === t.id).length };
+      const ci = containerInfo(t.container); const sens = sealed(t.container) ? '' : labelOf(t.container); const proto = t.url.split(':')[0];
+      return { id: t.id, anon: isAnon(t), cookiesOk: isAnon(t) && t.cookieOk.has(policy.registrable(t.topHost)), title: t.special === 'newtab' ? (isAnon(t) ? 'Anonymous tab' : 'New tab') : (t.title || t.url || 'New tab'), url: t.special === 'newtab' ? '' : t.url, tls: tabTls(t), loading: t.loading, audible: !t.wc.isDestroyed() && t.wc.isCurrentlyAudible(), muted: !t.wc.isDestroyed() && t.wc.audioMuted, canBack: t.wc.navigationHistory.canGoBack(), canForward: t.wc.navigationHistory.canGoForward(), isPdf: !!t.isPdf, container: t.container, containerLabel: ci.label, color: ci.color, secure: t.special ? 'internal' : proto === 'https' ? 'secure' : proto === 'http' ? 'insecure' : 'internal', blocked: t.blocked, mediaCount: t.media.size, proxied: !!(proxyRule() && (S().proxy.scope === 'all' || t.proxied)), denied: [...t.denied], host: t.topHost, siteRule: store.data.siteRules[policy.registrable(t.topHost)] || 'default', sens, m365: !!t.m365 || t.container === M365C, tokenCount: tokens.filter(x => x.tabId === t.id).length };
     }),
     version: app.getVersion(), update: updNotice, parts, edition: DRM ? 'drm' : 'standard', drm: DRM ? widevineInfo() : null, drmSites: store.data.drmSites || [], drmAllowed: !!(active && drmAllowedFor(active.topHost)),
     media: active ? [...active.media.values()] : [],
@@ -2879,7 +2979,9 @@ ipcMain.handle('askwin:answer', (e, text, quiet) => {
 
 /* ---------- activity log: actions you take, questions you answer, and what Silos stopped ---------- */
 let audit = null;
-const note = (action, target, result, always) => { if (audit && (always || S().auditLog !== false)) audit.add(action, target, result); };
+const note = (action, target, result, always) => { if (audit && (always || S().auditLog !== false)) audit.add(anonHide(action), anonHide(target), anonHide(result)); };
+/* the log says what happened in an Anonymous tab, never on which site */
+const anonHide = v => { const hosts = new Set(); for (const t of tabs.values()) if (isAnon(t)) { for (const h of t.anonHosts) hosts.add(h); for (const h of [policy.hostOf(t.url || ''), t.topHost]) if (h) { hosts.add(h); hosts.add(policy.registrable(h)); } } return hosts.size ? anon.hide(v, hosts) : v; };
 const AUDITED = { 'pc:trust': 'PC check: marked as known', 'settings:set': 'Changed settings', 'feeds:key': 'abuse.ch key', 'drm:site': 'Protected video setting', 'site:rule': 'Site rule', 'host:rule': 'Host rule', 'site:block': 'Blocked a site', 'site:unblock': 'Unblocked a site', 'site:clear': 'Cleared a site\'s data', 'frames:blockAll': 'Blocked hidden hosts', 'threat:trust': 'Marked a site as trusted', 'threat:clear': 'Cleared safety results', 'sso:forget': 'Forgot added sign-in apps', 'pw:forget': 'Forgot password sites', 'history:remove': 'Removed a history entry', 'history:clearDay': 'Cleared a day of history', 'history:clearAll': 'Cleared all history', 'history:clearSince': 'Cleared recent history', 'report:clear': 'Cleared reports', 'report:export': 'Exported a report', 'm365:clear': 'Cleared the Microsoft 365 log', 'guard:set': 'Guard setting', 'guard:clear': 'Cleared guard records', 'inspect:clear': 'Cleared inspector records', 'container:add': 'Added a silo', 'container:rename': 'Renamed a silo', 'container:delete': 'Deleted a silo', 'bm:export': 'Exported bookmarks', 'bm:import': 'Imported bookmarks', 'update:download': 'Downloaded a Silos update', 'update:run': 'Started the update installer', 'update:ytdlp': 'Updated yt-dlp', 'tools:install': 'Installed video tools', 'media:download': 'Asked to save media', 'rec:begin': 'Started recording', 'page:screenshot': 'Took a screenshot', 'vault:get': 'Opened the vault', 'vault:putSelection': 'Added to the vault', 'vault:putText': 'Added to the vault', 'vault:paste': 'Pasted from the vault', 'vault:remove': 'Removed from the vault', 'app:restart': 'Restarted Silos' };
 /* what the action was about: never passwords, keys or vault contents */
 function auditTarget(ch, a) {
@@ -2923,7 +3025,7 @@ handle('audit:export', async () => {
 });
 const act = () => tabs.get(activeId);
 handle('state', () => stateForUi());
-handle('tab:new', o => { createTab({ container: o && o.container, proxied: o && o.proxied, url: o && o.url }); });
+handle('tab:new', o => { const here = tabs.get(activeId); createTab({ container: (o && o.container) || (o && o.url && isAnon(here) ? ANON : undefined), proxied: o && o.proxied, url: o && o.url }); });
 handle('tab:close', id => closeTab(id));
 handle('tab:activate', id => activate(id));
 /* Drag a tab to a new place in the row: the tab map is rebuilt in the new order (the toolbar draws the tabs in map order). */
@@ -3180,11 +3282,11 @@ handle('bm:import', bmImport);
 /* The Bookmarks: menu and the » menu are native menus, so they always open above the page. */
 handle('bm:menu', (mode, cut, x, y) => {
   if (!win) return; const all = store.data.bookmarks || [];
-  const list = mode === 'more' ? all.slice(Math.max(0, Math.floor(+cut) || 0)) : all;
+  const list = mode === 'more' ? all.slice(Math.max(0, Math.floor(+cut) || 0)) : all.filter(b => b.pinned).sort((a, b) => b.added - a.added);
   const say = r => { if (r && r.msg) toUi('toast', r.msg); };
   const tpl = mode === 'more' ? [] : [{ label: 'Export bookmarks…', click: () => bmExport().then(say) }, { label: 'Import bookmarks…', click: () => bmImport().then(say) }, { type: 'separator' }];
-  if (!list.length) tpl.push({ label: 'No bookmarks yet (press the star in the toolbar)', enabled: false });
-  for (const b of list) tpl.push({ label: String(b.title || b.url).slice(0, 60).replace(/&/g, '&&'), toolTip: b.url, click: () => { const t = tabs.get(activeId); if (t) openUrl(t, b.url); } });
+  if (!list.length) tpl.push({ label: 'No pinned bookmarks. Right-click one in a list and choose Pin to top.', enabled: false });
+  for (const b of list) tpl.push({ label: (b.pinned ? '\u{1F4CC} ' : '') + String(b.title || b.url).slice(0, 60).replace(/&/g, '&&'), toolTip: b.url, click: () => { const t = tabs.get(activeId); if (t) openUrl(t, b.url); } });
   Menu.buildFromTemplate(tpl).popup({ window: win, x: Math.round(+x) || 0, y: Math.round(+y) || 0 });
 });
 /* Bookmarks sit in two columns by age: the newest 100 in column 1, all the older ones in column 2 (no limit). Adding a 101st moves the oldest of column 1 over.
@@ -3279,7 +3381,7 @@ function makeShortcut(t) {
   return shell.writeShortcutLink(file, 'create', { target: exe, args, icon: exe, iconIndex: 0, description: url.slice(0, 250) }) ? file : '';
 }
 handle('tab:dragout', async tabId => {
-  if (!win) return false; const t = (Number.isInteger(tabId) && tabId > 0 && tabs.get(tabId)) || act(); let file = '';
+  if (!win) return false; const t = (Number.isInteger(tabId) && tabId > 0 && tabs.get(tabId)) || act(); if (isAnon(t)) return false; let file = '';
   try { file = makeShortcut(t); } catch (e) { startupLog('shortcut: ' + e.message); }
   if (!file) return false;
   let icon; try { icon = await app.getFileIcon(process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, { size: 'normal' }); } catch (e) { /* use plain icon */ }
@@ -3334,7 +3436,8 @@ handle('host:rule', (host, rule) => { host = String(host || '').toLowerCase(); i
 handle('site:block', host => { const h = policy.registrable(host); if (h && !store.data.blockedSites.includes(h)) { store.data.blockedSites.push(h); store.save(); pushState(); } });
 handle('site:unblock', host => { store.data.blockedSites = store.data.blockedSites.filter(x => x !== host); store.save(); pushState(); });
 handle('site:clear', () => { const t = act(); if (t) { t.ses.clearStorageData().catch(() => {}); t.wc.reload(); } });
-handle('container:add', (name, color) => { name = String(name || '').trim().slice(0, 24); if (!name || ['isolated', 'iso'].includes(name.toLowerCase()) || store.data.containers.some(c => c.name.toLowerCase() === name.toLowerCase())) throw new Error('Pick a different name'); store.data.containers.push({ name, color: COLORS.includes(color) ? color : COLORS[2] }); store.save(); pushState(); });
+handle('anon:cookies', on => { const t = tabs.get(activeId); return isAnon(t) ? anonCookies(t, on === true) : false; });
+handle('container:add', (name, color) => { name = String(name || '').trim().slice(0, 24); if (!name || ['isolated', 'iso', 'anonymous', ANON].includes(name.toLowerCase()) || store.data.containers.some(c => c.name.toLowerCase() === name.toLowerCase())) throw new Error('Pick a different name'); store.data.containers.push({ name, color: COLORS.includes(color) ? color : COLORS[2] }); store.save(); pushState(); });
 handle('media:download', async req => { const t = act(); if (!t) return { ok: false }; const ok = await startMedia(t.id, { maxHeight: +req.maxHeight || 0, mode: ['direct', 'stream', 'page', 'together', 'hlsq'].includes(req.mode) ? req.mode : 'page', url: String(req.url || ''), videoUrl: String(req.videoUrl || ''), audioUrl: String(req.audioUrl || ''), audioOnly: !!req.audioOnly }); return ok ? { ok: true } : { ok: false, msg: ok === null ? 'cancelled' : '' }; });
 /* Video Helper: everything the page offers, with the qualities of each stream */
 async function helperScan(tab) {
@@ -3448,7 +3551,7 @@ handle('inspect:set', on => { insp.setOn(!!on); pushState(); if (insp.on) for (c
 handle('inspect:get', o => insp.view({ reveal: !!(o && o.reveal), onlyClicks: !(o && o.onlyClicks === false) }));
 /* Press-and-hold on a link or image (see guard-preload.js): run the same safety check as the right-click menu and open the explanation. */
 ipcMain.on('hold:check', async (e, a) => {
-  const tab = byWc.get(e.sender.id); if (!tab || !a || typeof a !== 'object') return;
+  const tab = byWc.get(e.sender.id); if (!tab || !a || typeof a !== 'object') return; if (isAnon(tab) && Date.now() - (tab.lastReal || 0) > 3000) return;
   tab.guardHoldAt = Date.now();
   const email = typeof a.email === 'string' && /^[^\s@]{1,64}@[^\s@]{3,253}$/.test(a.email) ? a.email : '', shown = typeof a.shown === 'string' ? a.shown.slice(0, 200) : '';
   const link = typeof a.link === 'string' && /^https?:/i.test(a.link) ? a.link.slice(0, 2000) : '', img = typeof a.img === 'string' && (/^https?:/i.test(a.img) || /^data:image\//i.test(a.img)) ? a.img : '';
@@ -3456,7 +3559,7 @@ ipcMain.on('hold:check', async (e, a) => {
   if (email && !link && !img) { const er = emailCheck(email, shown, 'email address you pressed and held'); toUi('hold-result', { ids: [er.id], text: email }); return; }
   /* Same as copying it, pasting it into "Check a link or QR text" and pressing Check: the address goes into the box and is checked. An image is also opened up and analyzed. */
   const ids = [], text = link || (/^https?:/i.test(img) ? img.slice(0, 2000) : '');
-  if (text) { const lr = analyzeText(text, link ? 'link you pressed and held' : 'address of the picture you pressed and held'); ids.push(lr.id); autoFollow(lr); }
+  if (text) { const lr = analyzeText(text, link ? 'link you pressed and held' : 'address of the picture you pressed and held'); ids.push(lr.id); if (!isAnon(tab)) autoFollow(lr); }
   if (img) { try { ids.push(imageReport(await fetchImageBuf(tab, img), 'image on ' + (tab.topHost || 'page') + ' (pressed and held)').id); } catch (er) { toUi('toast', 'Could not read that image: ' + er.message); } }
   if (ids.length) toUi('hold-result', { ids, text });
 });
@@ -3469,13 +3572,13 @@ ipcMain.on('typed:report', (e, a) => {
 });
 function tellTyped(tab, host, r) {
   typedLog.unshift({ t: Date.now(), host, excerpt: r.excerpt, findings: r.findings, serious: r.serious }); if (typedLog.length > 20) typedLog.pop(); toUi('typed-new');
-  if ((store.data.typedQuiet || []).includes(host)) return;   // still listed in the panel
+  const quietOk = !isAnon(tab); if ((store.data.typedQuiet || []).includes(host)) return;   // still listed in the panel
   if (!r.serious && Date.now() - (typedSaid.get(host) || 0) < 60000) return; typedSaid.set(host, Date.now());
   note('Text you did not type', host, r.serious ? 'looks risky' : 'for your information', false);
   const message = r.runs.length ? 'What you just sent on ' + host + ' held text you did not type or paste.' : 'What you just sent on ' + host + ' held invisible characters.';
   const detail = (r.excerpt ? r.excerpt + '\n\n' : '') + (r.findings.length ? r.findings.map(f => '\u2022 ' + f).join('\n') : 'Nothing in it looks harmful. A site\u2019s own suggestion, draft or auto-complete does this too.') + '\n\nIt has already been sent. Silos sees what is in the text box, not what a site adds behind it.';
   if (TEST) { (global.__typed = global.__typed || []).push({ host, message, detail, serious: r.serious }); return; }
-  dialog.showMessageBox(win, { type: r.serious ? 'warning' : 'info', title: 'Text you did not type', message, detail, buttons: ['OK', 'Stop telling me for this site'], defaultId: 0, cancelId: 0, noLink: true })
+  dialog.showMessageBox(win, { type: r.serious ? 'warning' : 'info', title: 'Text you did not type', message, detail, buttons: quietOk ? ['OK', 'Stop telling me for this site'] : ['OK'], defaultId: 0, cancelId: 0, noLink: true })
     .then(x => { if (x.response === 1) { store.data.typedQuiet = [...(store.data.typedQuiet || []), host].slice(-200); store.save(); } }).catch(() => {});
 }
 /* The page guard asks before a message is sent, before a sign-in on a site you chose, and when a button is pressed with no mouse, touch or key press. false = hold it: the code window opens, and after the right code the user presses the button again. */
@@ -3490,7 +3593,7 @@ function askGate(e, a) {
     if (S().askMe === false || (store.data.typedQuiet || []).includes(host) || (a.how === 'submit' && !r.serious)) { tellTyped(tab, host, r); return; }
     typedLog.unshift({ t: now, host, excerpt: r.excerpt, findings: r.findings, serious: r.serious }); if (typedLog.length > 20) typedLog.pop(); toUi('typed-new'); note('Text you did not type', host, 'held until confirmed');
     return hold({ key, what: 'A message to ' + host + (r.runs.length ? ' holds text you did not type or paste.' : ' holds invisible characters.') + ' It has not been sent yet.', log: 'message to ' + host, more: (r.findings.length ? r.findings.map(f => '\u2022 ' + f).join('\n') + '\n\n' : '') + (r.excerpt || ''),
-      quiet: 'Do not ask about text on ' + host + ' again', onQuiet: () => { store.data.typedQuiet = [...(store.data.typedQuiet || []), host].slice(-200); store.save(); } });
+      quiet: isAnon(tab) ? '' : 'Do not ask about text on ' + host + ' again', onQuiet: () => { store.data.typedQuiet = [...(store.data.typedQuiet || []), host].slice(-200); store.save(); } });
   }
   if (S().askMe === false) return;
   if (a.kind === 'noinput') { if (now - Math.max(tab.lastReal || 0, tab.lastInput || 0) < 1500) return; const key = 'n:' + tab.id + ':' + host; return asker.has(key, now) || hold({ key, what: 'A button was pressed on ' + host + ' without your mouse or keyboard' + (a.label ? ': \u201c' + String(a.label).replace(/\s+/g, ' ').slice(0, 40) + '\u201d' : '') + '. Voice control and accessibility tools do this too.', log: 'button pressed without mouse or keyboard on ' + host }); }
@@ -3502,7 +3605,7 @@ handle('guard:get', () => { guardSeen = guardLog.length ? guardLog[0].id : guard
 handle('guard:set', (id, status) => {
   const g = guardLog.find(x => x.id === id);
   if (!g || status !== 'allowed' || g.status !== 'blocked' || !g.canOpen || !/^https?:/i.test(g.url || '')) return { ok: false };
-  createTab({ url: g.url, container: 'iso' }); g.status = 'allowed'; g.decidedAt = Date.now(); pushState();
+  createTab({ url: g.url, container: g.container === ANON ? ANON : 'iso' }); g.status = 'allowed'; g.decidedAt = Date.now(); pushState();
   return { ok: true };
 });
 handle('guard:clear', () => { guardLog.length = 0; pushState(); });
@@ -3512,7 +3615,7 @@ handle('container:rename', (from, to) => {
   if (!c || from === M365C || from === GOOGLEC) return { ok: false, msg: from === M365C || from === GOOGLEC ? 'The ' + from + ' container keeps its name (Silos finds it by name).' : 'That container no longer exists.' };
   if (!to) return { ok: false, msg: 'Give the container a name.' };
   if (to === from) return { ok: true };
-  if (['isolated', 'iso'].includes(to.toLowerCase()) || to.toLowerCase() === M365C.toLowerCase() || to.toLowerCase() === GOOGLEC.toLowerCase() || store.data.containers.some(x => x !== c && x.name.toLowerCase() === to.toLowerCase())) return { ok: false, msg: 'Pick a different name.' };
+  if (['isolated', 'iso', 'anonymous', ANON].includes(to.toLowerCase()) || to.toLowerCase() === M365C.toLowerCase() || to.toLowerCase() === GOOGLEC.toLowerCase() || store.data.containers.some(x => x !== c && x.name.toLowerCase() === to.toLowerCase())) return { ok: false, msg: 'Pick a different name.' };
   c.pslug = c.pslug || slug(from); c.name = to;
   for (const t of tabs.values()) if (t.container === from) t.container = to;
   vault.rename(from, to); store.save(); pushState(); return { ok: true };
@@ -3533,7 +3636,7 @@ handle('container:delete', async name => {
 });
 handle('container:label', (name, label) => { const c = store.data.containers.find(x => x.name === name); if (!c || !circles.LABELS[label]) return false; c.label = label; store.save(); pushState(); return true; });
 function moveTabTo(id, container) {
-  const t = tabs.get(id); if (!t || t.container === container) return;
+  const t = tabs.get(id); if (!t || t.container === container || isAnon(t)) return;   // nothing leaves an Anonymous tab
   const url = t.special ? '' : t.url; createTab({ url: url || undefined, container, force: true, proxied: t.proxied }); closeTab(id);
 }
 /* What the address-bar icon says about the connection: level none (built-in page), ok, verified (the certificate names the company), warn, bad. */
@@ -3555,7 +3658,7 @@ function tabTls(t) {
 }
 /* Saved tab groups: the web address, title and container of every open web tab, kept so the whole set can be reopened later. */
 const GROUP_MAX_TABS = 80, GROUP_MAX = 60;
-function openWebTabs() { return [...tabs.values()].filter(t => /^https?:/i.test(t.url || '') && !t.special).slice(0, GROUP_MAX_TABS).map(t => ({ url: t.url.slice(0, 2000), title: String(t.title || '').slice(0, 200), container: t.container })); }
+function openWebTabs() { return [...tabs.values()].filter(t => /^https?:/i.test(t.url || '') && !t.special && !isAnon(t)).slice(0, GROUP_MAX_TABS).map(t => ({ url: t.url.slice(0, 2000), title: String(t.title || '').slice(0, 200), container: t.container })); }
 function groupName(n) { n = String(n || '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 60); return n || ('Tabs of ' + new Date().toLocaleString()); }
 const groupList = () => store.data.tabGroups = store.data.tabGroups || [];
 handle('groups:save', name => { const ts = openWebTabs(); if (!ts.length) { toUi('toast', 'There are no web tabs open to save.'); return { ok: false }; } const l = groupList(); if (l.length >= GROUP_MAX) { toUi('toast', 'You have ' + GROUP_MAX + ' saved groups. Delete one first.'); return { ok: false }; } l.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: groupName(name), t: Date.now(), tabs: ts }); store.save(); pushState(); toUi('toast', 'Saved ' + ts.length + ' tab' + (ts.length === 1 ? '' : 's') + ' as "' + l[0].name + '".'); return { ok: true }; });
@@ -3576,11 +3679,22 @@ function cloneTab(id) {
   const t = tabs.get(id); if (!t || t.special || !/^https?:/i.test(t.url || '')) return null;
   return createTab({ url: t.url, container: t.container, proxied: t.proxied, force: true });
 }
+/* the containers a tab can be moved to: in the right-click menu of a tab and in the menu of the container label in the address bar */
+function containerChoices(t) {
+  const mk = (label, c) => ({ label, type: 'radio', checked: t.container === c, click: () => moveTabTo(t.id, c) });
+  return [mk('Isolated (own sealed silo)', 'iso'), mk('Anonymous (keeps nothing)', ANON), { type: 'separator' }, ...store.data.containers.map(c => mk(c.name.replace(/&/g, '&&'), c.name))];
+}
+function containerMenuTemplate(id) {
+  const t = tabs.get(id); if (!t) return [];
+  return [
+    ...(isAnon(t) ? [{ label: 'Anonymous: cannot be moved to a container', enabled: false }] : [{ label: 'Move this tab to:', enabled: false }, ...containerChoices(t)]),
+    { type: 'separator' }, { label: 'Open a new tab in', submenu: newTabMenuTemplate().slice(2, -2) }, { label: 'Add container\u2026', click: () => toUi('add-container') }
+  ];
+}
 function tabMenuTemplate(id) {
   const t = tabs.get(id); if (!t) return [];
-  const mk = (label, c) => ({ label, type: 'radio', checked: t.container === c, click: () => moveTabTo(id, c) });
   return [
-    { label: 'Move to container', submenu: [mk('Isolated (own sealed silo)', 'iso'), { type: 'separator' }, ...store.data.containers.map(c => mk(c.name, c.name))] },
+    isAnon(t) ? { label: 'Anonymous: cannot be moved to a container', enabled: false } : { label: 'Move to container', submenu: containerChoices(t) },
     { type: 'separator' },
     { label: 'Go to current tab', click: () => toUi('reveal-tab') },
     { label: 'Reload', click: () => t.wc.reload() },
@@ -3600,15 +3714,17 @@ function newTabMenuTemplate() {
   return [
     { label: 'Open a new tab in:', enabled: false }, { type: 'separator' },
     { label: 'Isolated: sealed, forgets everything when closed', click: () => open('iso') },
+    { label: 'Anonymous: no history, no cookies, no installs', click: () => open(ANON) },
     ...store.data.containers.map(c => ({ label: c.name + ': keeps its sign-ins', click: () => open(c.name) })),
     { type: 'separator' }, { label: 'Add container\u2026', click: () => toUi('add-container') }
   ];
 }
 handle('tab:newmenu', () => { Menu.buildFromTemplate(newTabMenuTemplate()).popup({ window: win }); });
 handle('tab:mute', id => { const t = tabs.get(id); return t ? setMuted(id, !t.wc.audioMuted) : false; });
+handle('tab:containers', (id, x, y) => { const tpl = containerMenuTemplate(id); if (tpl.length) Menu.buildFromTemplate(tpl).popup({ window: win, x: Math.round(+x) || 0, y: Math.round(+y) || 0 }); });
 handle('tab:menu', id => { const tpl = tabMenuTemplate(id); if (tpl.length) Menu.buildFromTemplate(tpl).popup({ window: win }); });
-handle('tab:join', (id, container) => { const t = tabs.get(id); if (!t) return false; if (container !== 'iso' && !store.data.containers.some(c => c.name === container)) return false; if (t.container === container) return true; const url = t.special ? '' : t.url; createTab({ url: url || undefined, container, force: true, proxied: t.proxied }); closeTab(id); return true; });
-const vaultCtx = () => { const t = tabs.get(activeId); if (!t || t.container === 'iso') return null; return { t, c: t.container, label: labelOf(t.container) }; };
+handle('tab:join', (id, container) => { const t = tabs.get(id); if (!t) return false; if (!sealed(container) && !store.data.containers.some(c => c.name === container)) return false; if (t.container === container) return true; if (isAnon(t)) return false; const url = t.special ? '' : t.url; createTab({ url: url || undefined, container, force: true, proxied: t.proxied }); closeTab(id); return true; });
+const vaultCtx = () => { const t = tabs.get(activeId); if (!t || sealed(t.container)) return null; return { t, c: t.container, label: labelOf(t.container) }; };
 handle('vault:get', () => { const x = vaultCtx(); if (!x) return { container: null }; return { container: x.c, label: x.label, rule: circles.LABELS[x.label].rule, items: vault.list(x.c) }; });
 handle('vault:putSelection', async () => { const x = vaultCtx(); if (!x) return { error: 'This tab is not in a container.' }; const sel = String(await x.t.wc.executeJavaScriptInIsolatedWorld(1004, [{ code: 'String(getSelection()).slice(0,20000)' }]).catch(() => '') || ''); if (!sel.trim()) return { error: 'Select some text on the page first.' }; vault.put(x.c, x.label, sel, { from: x.t.topHost }); return { ok: true }; });
 handle('vault:putText', text => { const x = vaultCtx(); if (!x || !String(text || '').trim()) return { error: 'Nothing to store.' }; vault.put(x.c, x.label, String(text), { from: 'typed here' }); return { ok: true }; });
@@ -3618,10 +3734,10 @@ handle('vault:remove', id => { const x = vaultCtx(); if (x) vault.remove(x.c, id
 const signins = require('./src/signins'); let signCache = null;
 async function signinList() {
   if (signCache && Date.now() - signCache.t < 3000) return signCache.v;
-  const now = Date.now(), live = [...tabs.values()].filter(t => t.wc && !t.wc.isDestroyed() && !t.special), out = [], cName = c => c === 'iso' ? 'Isolated' : c;
+  const now = Date.now(), live = [...tabs.values()].filter(t => t.wc && !t.wc.isDestroyed() && !t.special), out = [], cName = c => containerInfo(c).label;
   const tabInfo = t => ({ id: t.id, title: String(t.title || t.url || 'Tab').slice(0, 80), host: policy.hostOf(t.url || '') });
   const jars = store.data.containers.map(c => ({ container: c.name, disk: true, ses: session.fromPartition('persist:silo-c-' + slug(c.pslug || c.name)), tabs: live.filter(t => t.container === c.name) }));
-  for (const t of live) if (t.container === 'iso') jars.push({ container: 'iso', disk: false, ses: t.wc.session, tabs: [t] });
+  for (const t of live) if (sealed(t.container)) jars.push({ container: t.container, disk: false, ses: t.wc.session, tabs: [t] });
   const seenAmr = new Map();   // container -> how the newest Microsoft token says you signed in
   await Promise.all(jars.map(async (jar, n) => {
     const list = await jar.ses.cookies.get({}).catch(() => []), groups = new Map();
@@ -3636,12 +3752,12 @@ async function signinList() {
   const keys = new Map(), addJwt = (t, host, j, extra) => {
     const s = j ? m365.summarizeJwt(j, now) : null, type = extra.type === 'refreshtoken' ? 'refresh' : extra.type === 'accesstoken' ? 'access' : extra.type === 'idtoken' ? 'id' : extra.type === 'jwt' ? (s && (s.scopes.length || s.roles.length) ? 'access' : 'jwt') : extra.type;
     const exp = (s && s.expires) || extra.expires || 0, ms = m365.isMicrosoftHost(host) || (s && /(windows\.net|microsoftonline\.com|microsoft\.com)/i.test((() => { try { return new URL(s.issuer).hostname; } catch (e) { return ''; } })()));
-    const key = t.container + (t.container === 'iso' ? t.id : '') + '|' + host + '|' + type + '|' + (s ? s.key : extra.target + '|' + extra.clientId + '|' + exp + (extra.enc ? '|' + extra.n : '')), had = keys.get(key);
+    const key = t.container + (sealed(t.container) ? t.id : '') + '|' + host + '|' + type + '|' + (s ? s.key : extra.target + '|' + extra.clientId + '|' + exp + (extra.enc ? '|' + extra.n : '')), had = keys.get(key);
     if (had) { if (!had.tabs.some(x => x.id === t.id)) had.tabs.push(tabInfo(t)); return; }
     const app = m365.knownApp(extra.clientId || (s && s.app)) || (s && s.app) || extra.clientId || '', svc = s ? s.audienceName || (type === 'id' ? '' : s.audience) : (() => { const m = /https:\/\/([^/\s]+)/.exec(extra.target || ''); return m ? m[1] : ''; })();
-    const r = { id: 'j' + key, type, issuer: ms ? 'Microsoft' : policy.registrable(host) || host, title: signins.TYPE[type] + (svc ? ' for ' + svc : type === 'id' && app ? ' for ' + app : '') + (extra.enc ? ' (stored scrambled)' : ''), what: signins.KIND[type], power: type === 'id' ? 'low' : type === 'jwt' ? 'medium' : type === 'refresh' ? 'critical' : 'high', sure: type !== 'jwt', host, issuedBy: s ? s.issuer.slice(0, 200) : '', names: [], store: extra.where, enc: !!extra.enc, bound: !!(extra.bound || (s && s.bound)), expires: exp, disk: extra.where === 'local' && t.container !== 'iso', container: t.container, tabs: [tabInfo(t)], others: 0, app: String(app).slice(0, 120), user: s ? String(s.user).slice(0, 200) : '', tenant: s ? String(s.tenant).slice(0, 80) : '', ip: s ? String(s.ipaddr).slice(0, 60) : '', amr: s ? s.amr.slice(0, 10).map(String) : [], issuedAt: s ? s.issuedAt : 0, scopes: s ? s.scopes.slice(0, 30) : [] };
+    const r = { id: 'j' + key, type, issuer: ms ? 'Microsoft' : policy.registrable(host) || host, title: signins.TYPE[type] + (svc ? ' for ' + svc : type === 'id' && app ? ' for ' + app : '') + (extra.enc ? ' (stored scrambled)' : ''), what: signins.KIND[type], power: type === 'id' ? 'low' : type === 'jwt' ? 'medium' : type === 'refresh' ? 'critical' : 'high', sure: type !== 'jwt', host, issuedBy: s ? s.issuer.slice(0, 200) : '', names: [], store: extra.where, enc: !!extra.enc, bound: !!(extra.bound || (s && s.bound)), expires: exp, disk: extra.where === 'local' && !sealed(t.container), container: t.container, tabs: [tabInfo(t)], others: 0, app: String(app).slice(0, 120), user: s ? String(s.user).slice(0, 200) : '', tenant: s ? String(s.tenant).slice(0, 80) : '', ip: s ? String(s.ipaddr).slice(0, 60) : '', amr: s ? s.amr.slice(0, 10).map(String) : [], issuedAt: s ? s.issuedAt : 0, scopes: s ? s.scopes.slice(0, 30) : [] };
     r.ended = exp && exp < now ? 'expired' : extra.gone ? 'gone' : ''; keys.set(key, r); out.push(r);
-    if (ms && s && s.amr.length) { const o = seenAmr.get(t.container + (t.container === 'iso' ? t.id : '')); if (!o || o.at < s.issuedAt) seenAmr.set(t.container + (t.container === 'iso' ? t.id : ''), { at: s.issuedAt, amr: r.amr }); }
+    if (ms && s && s.amr.length) { const o = seenAmr.get(t.container + (sealed(t.container) ? t.id : '')); if (!o || o.at < s.issuedAt) seenAmr.set(t.container + (sealed(t.container) ? t.id : ''), { at: s.issuedAt, amr: r.amr }); }
   };
   await Promise.all(live.filter(t => /^https?:/i.test(t.url || '')).map(async t => {
     const got = await Promise.race([t.wc.executeJavaScriptInIsolatedWorld(LINK_WORLD, [{ code: signins.COLLECT }]).catch(() => []), new Promise(r => setTimeout(() => r([]), 1500))]), host = policy.hostOf(t.url);
@@ -3654,8 +3770,8 @@ async function signinList() {
     if (!here && out.length > before) out[out.length - 1].tabs = [];
   }
   for (const r of out) {
-    if (r.container !== 'iso') r.others = live.filter(t => t.container === r.container && !r.tabs.some(x => x.id === t.id)).length;
-    const own = r.amr && r.amr.length ? r.amr : null, from = !own && r.issuer === 'Microsoft' && r.type !== 'id' ? seenAmr.get(r.container + (r.container === 'iso' && r.tabs[0] ? r.tabs[0].id : '')) : null;
+    if (!sealed(r.container)) r.others = live.filter(t => t.container === r.container && !r.tabs.some(x => x.id === t.id)).length;
+    const own = r.amr && r.amr.length ? r.amr : null, from = !own && r.issuer === 'Microsoft' && r.type !== 'id' ? seenAmr.get(r.container + (sealed(r.container) && r.tabs[0] ? r.tabs[0].id : '')) : null;
     r.method = signins.method(own || (from && from.amr)); if (from) r.method = { level: r.method.level, text: r.method.text + ' (Taken from the newest Microsoft token in this silo.)' };
     r.theft = signins.theft(r); r.containerName = cName(r.container); r.typeName = signins.TYPE[r.type]; r.advice = signins.advice(r); r.kindText = signins.KIND[r.type];
   }
@@ -3665,8 +3781,8 @@ async function signinList() {
 handle('m365:get', async () => ({ signins: await signinList(), codes: tokens.filter(t => /^url-/.test(t.kind)).slice(0, 20).map(t => ({ title: t.title, via: t.via, t: t.t, lines: t.lines })), log: m365log.slice(0, 40), protect: S().protectM365 !== false, container: M365C }));
 handle('m365:clear', () => { m365log.length = 0; for (let i = tokens.length - 1; i >= 0; i--) if ((/^url-/.test(tokens[i].kind) && Date.now() - tokens[i].t > 600000) || (tokens[i].summary && tokens[i].summary.expires < Date.now())) { const id = tokens[i].id; tokens.splice(i, 1); for (const [v, x] of secrets) if (x === id) secrets.delete(v); }   // what is still valid stays guarded
   signCache = null; pushState(); });
-handle('pin:toggle', () => { const t = tabs.get(activeId); if (!t || !/^https?:/i.test(t.url || '')) return false; const pins = store.data.pins = store.data.pins || []; const i = pins.findIndex(p => p.url === t.url); if (i >= 0) pins.splice(i, 1); else if (pins.length >= 100) { toUi('toast', 'Speed dial is full (100 pinned sites). Unpin one first.'); return false; } else pins.push({ url: t.url, title: cleanTitle(t.title, t.url) }); store.save(); for (const x of tabs.values()) if (x.special === 'newtab') x.wc.loadURL(newTabPage()); pushState(); return i < 0; });
-handle('pin:remove', url => { store.data.pins = (store.data.pins || []).filter(p => p.url !== url); store.save(); for (const x of tabs.values()) if (x.special === 'newtab') x.wc.loadURL(newTabPage()); pushState(); });
+handle('pin:toggle', () => { const t = tabs.get(activeId); if (!t || !/^https?:/i.test(t.url || '')) return false; const pins = store.data.pins = store.data.pins || []; const i = pins.findIndex(p => p.url === t.url); if (i >= 0) pins.splice(i, 1); else if (pins.length >= 100) { toUi('toast', 'Speed dial is full (100 pinned sites). Unpin one first.'); return false; } else pins.push({ url: t.url, title: cleanTitle(t.title, t.url) }); store.save(); for (const x of tabs.values()) if (x.special === 'newtab') x.wc.loadURL(startPage(x)); pushState(); return i < 0; });
+handle('pin:remove', url => { store.data.pins = (store.data.pins || []).filter(p => p.url !== url); store.save(); for (const x of tabs.values()) if (x.special === 'newtab') x.wc.loadURL(startPage(x)); pushState(); });
 const geoBusy = new Set();
 handle('inspect:geo', async ip => {
   ip = String(ip || ''); if (!/^[0-9a-fA-F:.]{3,45}$/.test(ip)) return null; if (insp.geo.has(ip)) return insp.geo.get(ip);
@@ -3697,13 +3813,14 @@ handle('report:clear', req => {
   pushState(); return true;
 });
 /* Who owns a server: first what its certificate says (it is already here, nothing is looked up), then the public registration record, only when you ask for it. */
+const anonOwners = new Map();   // looked up from an Anonymous tab: kept until it closes, never saved
 function ownerFacts(host) {
   const c = certs.get(String(host).toLowerCase()), dom = policy.registrable(host);
-  return { cert: c && c.org && c.verification === 'net::OK' ? { org: c.org.slice(0, 80), issuer: String(c.issuerOrg || c.issuerCn).slice(0, 80) } : null, reg: (store.data.siteOwners || {})[dom] || null };
+  return { cert: c && c.org && c.verification === 'net::OK' ? { org: c.org.slice(0, 80), issuer: String(c.issuerOrg || c.issuerCn).slice(0, 80) } : null, reg: (store.data.siteOwners || {})[dom] || anonOwners.get(dom) || null };
 }
 let ownerBusy = false;
 handle('owner:lookup', async hosts => {
-  if (ownerBusy || !Array.isArray(hosts)) return { done: 0, failed: 0 }; ownerBusy = true; let done = 0, failed = 0;
+  if (ownerBusy || !Array.isArray(hosts)) return { done: 0, failed: 0 }; ownerBusy = true; const anonNow = isAnon(tabs.get(activeId)); let done = 0, failed = 0;
   try {
     const doms = [...new Set(hosts.slice(0, 200).map(h => String(h).toLowerCase()).filter(h => /^(?=.{4,253}$)([a-z0-9_-]+\.)+[a-z0-9-]{2,}$/.test(h) && !policy.isPrivateHost(h) && siteinfo.describeHost({ host: h, party: 'third' }, ownerFacts(h)).canLookup).map(policy.registrable))].slice(0, 25), ses = await appSession(tabs.get(activeId));
     for (let i = 0; i < doms.length; i += 3) await Promise.all(doms.slice(i, i + 3).map(async dom => {
@@ -3711,7 +3828,8 @@ handle('owner:lookup', async hosts => {
         const res = await ses.fetch(RDAP_BASE + '/domain/' + encodeURIComponent(dom), { credentials: 'omit', headers: { accept: 'application/rdap+json, application/json' }, signal: AbortSignal.timeout(9000) });
         if (!res.ok && res.status !== 404) throw new Error('HTTP ' + res.status); const rd = res.ok ? emailc.parseRdap(await res.json()) : null;
         if (rd && rd.domain && rd.domain !== dom) throw new Error('answer for another name');
-        const o = store.data.siteOwners = store.data.siteOwners || {}; o[dom] = { owner: String((rd && rd.owner) || '').slice(0, 80), registered: String((rd && rd.registered) || '').slice(0, 40), registrar: String((rd && rd.registrar) || '').slice(0, 80), t: Date.now() };
+        const o = store.data.siteOwners = store.data.siteOwners || {}; const facts = { owner: String((rd && rd.owner) || '').slice(0, 80), registered: String((rd && rd.registered) || '').slice(0, 40), registrar: String((rd && rd.registrar) || '').slice(0, 80), t: Date.now() };
+        if (anonNow) { anonOwners.set(dom, facts); done++; return; } o[dom] = facts;
         const ks = Object.keys(o); if (ks.length > 500) for (const k of ks.sort((a, b) => o[a].t - o[b].t).slice(0, ks.length - 500)) delete o[k]; done++;
       } catch (e) { failed++; }
     }));
@@ -3959,33 +4077,42 @@ function buildMenu() {
   const go = fn => () => { const t = act(); if (t) fn(t); };
   const tpl = [
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
+    /* Kept short on purpose: a menu taller than the space below its button is pushed up by Windows and covers the menu row. */
     { label: 'Tab', submenu: [
       { label: 'New isolated tab', accelerator: ctrl + '+T', click: () => createTab({}) },
+      { label: 'New Anonymous tab (no history, no cookies)', accelerator: ctrl + '+Shift+N', click: () => createTab({ container: ANON }) },
       { label: 'New window (separate, nothing shared)', accelerator: ctrl + '+N', click: () => openNewWindow('') },
-      { label: 'Save open tabs as a group\u2026', accelerator: ctrl + '+Shift+G', click: () => toUi('open-panel', 'groups') },
-      { label: 'Saved tab groups\u2026', click: () => toUi('open-panel', 'groups') },
       { label: 'Close tab', accelerator: ctrl + '+W', click: () => closeTab(activeId) },
-      { label: 'Focus address bar', accelerator: ctrl + '+L', click: () => toUi('focus-address') },
+      { type: 'separator' },
       { label: 'Reload', accelerator: ctrl + '+R', click: go(t => t.wc.reload()) },
-      { label: 'Back', accelerator: 'Alt+Left', click: go(t => t.wc.navigationHistory.canGoBack() && t.wc.navigationHistory.goBack()) },
-      { label: 'Forward', accelerator: 'Alt+Right', click: go(t => t.wc.navigationHistory.canGoForward() && t.wc.navigationHistory.goForward()) },
-      { label: 'Next tab', accelerator: 'Ctrl+Tab', click: () => { const ids = [...tabs.keys()]; activate(ids[(ids.indexOf(activeId) + 1) % ids.length]); } },
-      { label: 'Previous tab', accelerator: 'Ctrl+Shift+Tab', click: () => { const ids = [...tabs.keys()]; activate(ids[(ids.indexOf(activeId) - 1 + ids.length) % ids.length]); } },
       { label: 'Bookmark this page', accelerator: ctrl + '+D', click: () => { ipcMain.emit('x'); const t = act(); if (t && t.url) { const i = store.data.bookmarks.findIndex(b => b.url === t.url); if (i >= 0) store.data.bookmarks.splice(i, 1); else store.data.bookmarks.push({ title: (t.title || t.url).slice(0, 80), url: t.url, added: bmStamp() }); store.save(); pushState(); } } },
-      { label: 'Open PDF file\u2026', accelerator: ctrl + '+O', click: () => openPdfFile() },
-      { label: 'PDF tools: pages, Word, OCR\u2026', click: () => openPdfTools('pages', act()) },
-      { label: 'Print\u2026', accelerator: ctrl + '+P', click: () => printPage(act()) },
-      { label: 'Save page as PDF\u2026', accelerator: ctrl + '+Shift+P', click: () => savePagePdf(act()) },
-      { label: 'Screenshot', submenu: screenshotMenuTemplate(() => act()) },
-      { label: 'Scan this page for QR codes', accelerator: ctrl + '+Shift+Q', click: () => { const t = act(); if (t) scanVisible(t); } },
-      { label: 'Check this page\u2019s safety', accelerator: ctrl + '+Shift+Y', click: () => toUi('open-panel', 'threat') },
-      { label: 'Check this PC\u2026', click: () => { toUi('pc-new', { open: true }); toUi('open-panel', 'threat'); pcCheck(false); } },
-      { label: 'Trusted sites and links\u2026', click: () => { toUi('pc-new', { trusted: true }); toUi('open-panel', 'threat'); } },
-      { label: 'Sign-ins and tokens\u2026', click: () => toUi('open-panel', 'm365') },
       { label: 'Downloads', accelerator: ctrl + '+J', click: () => toUi('open-panel', 'downloads') },
       { label: 'History', accelerator: ctrl + '+H', click: () => toUi('open-panel', 'history') },
-      { label: 'What am I sending? (inspector)', accelerator: ctrl + '+Shift+E', click: () => toUi('open-panel', 'inspect') },
-      { type: 'separator' }, { role: 'quit' }] },
+      { type: 'separator' },
+      { label: 'Go to', submenu: [
+        { label: 'Back', accelerator: 'Alt+Left', click: go(t => t.wc.navigationHistory.canGoBack() && t.wc.navigationHistory.goBack()) },
+        { label: 'Forward', accelerator: 'Alt+Right', click: go(t => t.wc.navigationHistory.canGoForward() && t.wc.navigationHistory.goForward()) },
+        { label: 'Next tab', accelerator: 'Ctrl+Tab', click: () => { const ids = [...tabs.keys()]; activate(ids[(ids.indexOf(activeId) + 1) % ids.length]); } },
+        { label: 'Previous tab', accelerator: 'Ctrl+Shift+Tab', click: () => { const ids = [...tabs.keys()]; activate(ids[(ids.indexOf(activeId) - 1 + ids.length) % ids.length]); } },
+        { label: 'Focus address bar', accelerator: ctrl + '+L', click: () => toUi('focus-address') }] },
+      { label: 'Tab groups', submenu: [
+        { label: 'Save open tabs as a group\u2026', accelerator: ctrl + '+Shift+G', click: () => toUi('open-panel', 'groups') },
+        { label: 'Saved tab groups\u2026', click: () => toUi('open-panel', 'groups') }] },
+      { label: 'Page, PDF and screenshots', submenu: [
+        { label: 'Screenshot', submenu: screenshotMenuTemplate(() => act()) },
+        { label: 'Print\u2026', accelerator: ctrl + '+P', click: () => printPage(act()) },
+        { label: 'Save page as PDF\u2026', accelerator: ctrl + '+Shift+P', click: () => savePagePdf(act()) },
+        { label: 'Scan this page for QR codes', accelerator: ctrl + '+Shift+Q', click: () => { const t = act(); if (t) scanVisible(t); } },
+        { label: 'Open PDF file\u2026', accelerator: ctrl + '+O', click: () => openPdfFile() },
+        { label: 'PDF tools: pages, Word, OCR\u2026', click: () => openPdfTools('pages', act()) }] },
+      { label: 'Safety and sign-ins', submenu: [
+        { label: 'Check this page\u2019s safety', accelerator: ctrl + '+Shift+Y', click: () => toUi('open-panel', 'threat') },
+        { label: 'Check this PC\u2026', click: () => { toUi('pc-new', { open: true }); toUi('open-panel', 'threat'); pcCheck(false); } },
+        { label: 'Trusted sites and links\u2026', click: () => { toUi('pc-new', { trusted: true }); toUi('open-panel', 'threat'); } },
+        { label: 'Sign-ins and tokens\u2026', click: () => toUi('open-panel', 'm365') },
+        { label: 'What am I sending? (inspector)', accelerator: ctrl + '+Shift+E', click: () => toUi('open-panel', 'inspect') }] },
+      { type: 'separator' },
+      { role: 'quit' }] },
     { role: 'editMenu' },
     { label: 'View', submenu: [{ label: 'Theme', submenu: [{ label: 'Theme panel\u2026', click: () => toUi('open-panel', 'theme') }, { type: 'separator' }, { label: 'Match my PC', click: () => setTheme({ mode: 'system' }) }, { label: 'Light', click: () => setTheme({ mode: 'light' }) }, { label: 'Dark', click: () => setTheme({ mode: 'dark' }) }, { type: 'separator' }, ...THEME_ACCENTS.map(([id, label]) => ({ label, click: () => setTheme({ accent: id }) }))] }, { type: 'separator' }, { label: 'Live connections\u2026', click: () => toUi('open-panel', 'live') }, { label: 'Performance monitor\u2026', click: () => toUi('open-panel', 'perf') }, { label: 'Developer tools for this tab', accelerator: 'F12', click: go(t => t.wc.toggleDevTools()) }, { label: 'Full screen', accelerator: process.platform === 'darwin' ? 'Ctrl+Cmd+F' : 'F11', click: () => toggleFullscreen() }, { label: 'Zoom in', accelerator: ctrl + '+=', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() + .5)) }, { label: 'Zoom out', accelerator: ctrl + '+-', click: go(t => t.wc.setZoomLevel(t.wc.getZoomLevel() - .5)) }, { label: 'Reset zoom', accelerator: ctrl + '+0', click: go(t => t.wc.setZoomLevel(0)) }] },
     { label: 'About', submenu: [
@@ -4062,7 +4189,7 @@ app.whenReady().then(widevineGate).then(() => {
   if (S().pcCheckStart !== false && process.platform === 'win32' && (!TEST || process.env.SILO_PC_START)) setTimeout(() => pcCheck(true), TEST ? 2000 : 20000);   // after the window and the first tabs have had their turn
   if (DRM) startupLog('widevine: ' + JSON.stringify(widevineInfo()));
   if (DRM && !TEST && !store.data.drmNoticeShown) { store.data.drmNoticeShown = true; store.save(); setTimeout(() => { if (win) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'About protected video (DRM)', detail: 'This edition can install Google\u2019s Widevine module, a closed-source component that lets sites play protected video such as Netflix. It is downloaded from Google\u2019s servers, and it gives a site a per-site device identifier.\n\nProtected video is off for every site until you allow it: open the shield button, then turn on \u201cAllow protected video\u201d for that site. The standard Silos Browser does not include this.', buttons: ['OK'] }); }, 1500); }
-  if (TEST) global.__silo = { syncMine, liveGet, liveLog, probeSite, probeView, followChain, checkTab, scanLinks, linkVerdicts, linkVerdictFor, openLinkPopup, lnkData, tabs, setAllMuted, perfBundle, perfS, cleanUA, makeShortcut, shortcutUrl, cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
+  if (TEST) global.__silo = { syncMine, liveGet, liveLog, probeSite, probeView, followChain, checkTab, scanLinks, linkVerdicts, linkVerdictFor, openLinkPopup, lnkData, tabs, setAllMuted, perfBundle, perfS, cleanUA, makeShortcut, shortcutUrl, cloneTab, bmColumns, bmPopData, bmStamp, startMedia, tabs, downloads, openNewWindow, mailReport, scanResults, openPdfTools, pdfBytesOf, fetchPdfSafe, isPdfUrl, updPdf, openPdfFile, printPage, savePagePdf, clipboard, screenshotPage, screenshotMenuTemplate, shotConvert, fsxSet, fsxBounds: () => (fsxView ? fsxView.getBounds() : null), setShotPagePx: v => { shotData = Object.assign(shotData || {}, { pagePx: v }); }, scanAsync, freezeSweep, newTabPage, armAnon, moveTabTo, containerMenuTemplate, speedDialTiles, recordCert, riskCheck, checkTab, hostRuleOf, newTabMenuTemplate, tabMenuTemplate, m365t: { m365Protect, m365Cookies, m365Headers, m365Request, tokens, secrets, m365log, guardLog, vault }, imageReport, feeds: () => feeds, phish, insp, toolbarMenuTemplate, tabs, byWc, createTab, closeTab, activate, openUrl, store, policy, stateForUi, downloads, startMedia, get win() { return win; } };
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', (e, argv) => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); const u = shortcutUrl(argv); if (u && shortcutAllowed()) createTab({ url: u }); } });

@@ -11,6 +11,15 @@ A simple desktop browser (Electron) where every tab is its own sealed silo.
 Security testing: see [PENTEST.md](PENTEST.md) for the attack tools, the procedure and the findings log.
 
 ## What it does
+- **Anonymous tabs** (Ctrl+Shift+N, Tab > New Anonymous tab, or the small arrow next to +): a container that keeps nothing. Each tab is sealed off from every other tab, and its data is erased when you close the tab or the window.
+  - **Not saved:** history, the daily privacy report, saved tab groups and site icons. The activity log leaves the site out.
+  - **Cookies are refused.** If a site needs them, right-click the page and choose **Allow cookies for this site**. Cookies of other sites on the page stay blocked.
+  - **No installs:** programs, scripts, shortcuts, archives, disk images, documents with macros and the background helpers of sites are refused. A program that pretends to be a video is deleted.
+  - **Still works:** saving videos (not in the DRM edition, which is for watching only), pictures and documents, the page-safety panel, live connections and the site test.
+  - **Locked in:** the tab is built as if the page in it had already been taken over. It cannot reach other tabs, your programs, files, clipboard, camera, microphone or devices, or anything on your computer or your own network. It cannot be moved to another container, and it cannot save a file unless you clicked.
+  - **Made-up system details:** every site gets the same answers about the processor, memory, screen size, time zone (UTC) and language (English). 3D graphics are off.
+  - **Good to know:** because of the lock, you cannot upload files, print from a page's own button, use video calls or open your router's page there. Use another tab for those.
+  - **What it cannot hide:** sites still see your IP address, your network or internet provider can see which sites you open, and sites may still recognise your computer by its settings (fingerprinting). Files you save and bookmarks you add stay. Protected (DRM) video does not play there.
 - **Isolation:** every new tab is *Isolated* unless you choose a container. Containers (Work, Personal, your own) are always available and keep sign-ins for the tabs you open in them; Microsoft 365 and Google sign-ins get their own container automatically. Details: each new tab is *Isolated* (in-memory storage, erased when the tab closes). Optional named containers (Work, Personal, your own) share sign-ins only among tabs you open in them. A hostile tab cannot read the cookies, storage or tokens of another tab, e.g. your Office 365 tab in Work.
 - **Walled off from your machine and network:** a page from the internet cannot make requests to your computer (localhost) or local network (192.168.x, 10.x, router, printers, cloud-metadata addresses). Popups open as their own new silo. Clipboard reading, USB/serial/Bluetooth and similar device access are denied.
 - **Cookies:** allow all / block third-party / block all, plus per-site Allow or Block.
@@ -23,7 +32,7 @@ Security testing: see [PENTEST.md](PENTEST.md) for the attack tools, the procedu
 - **Cancel:** stops a download at once, including everything it started, and deletes the partial files (page saves work in a private temp folder that is removed).
 - **History:** basic history (address, title, time) grouped by day, each day collapsible, with search, per-entry remove, clear a day, clear all, a Keep-history switch and a 7 day / 30 day / 90 day / 1 year retention. Stored only in a private file on this computer.
 - **Privacy report by day:** the privacy report also keeps a per-day record (host names and sizes only), collapsible by day, clearable per day or entirely.
-- **PDF tools:** Ctrl+O opens a PDF file in the built-in viewer (annotate, print, save). The PDF button (shown on PDF tabs) and the Tab menu open PDF tools: organize pages (merge several PDFs, split every N pages, delete, reorder by drag, rotate, insert blank pages, save as a new PDF), convert to Word (.docx: text, headings, bold/italic, bullets, simple tables; pictures and exact layout are not kept) or to text, with English OCR for scanned pages. Everything runs on your PC; nothing is uploaded. Annotations made in the viewer are not included in conversions.
+- **PDF tools:** Ctrl+O opens a PDF file in the built-in viewer (annotate, print, save). The PDF button (shown on PDF tabs) and Tab > Page, PDF and screenshots open PDF tools: organize pages (merge several PDFs, split every N pages, delete, reorder by drag, rotate, insert blank pages, save as a new PDF), convert to Word (.docx: text, headings, bold/italic, bullets, simple tables; pictures and exact layout are not kept) or to text, with English OCR for scanned pages. Everything runs on your PC; nothing is uploaded. Annotations made in the viewer are not included in conversions.
 - **Whole-page screenshot (camera button, Ctrl+Shift+S):** a small window explains each choice: everything on screen now, the entire page from top to bottom, the first screens of a long page, an area you draw, or the panel you clicked in. Long pages are scrolled and joined into one picture. The viewer has crop and copy, asks where to save, saves as PDF, PNG, JPG or GIF. **Print** (Ctrl+P) and **Save page as PDF** (Ctrl+Shift+P) are in the Tab menu and right-click menu.
 - **Full screen:** the ⤢ button or F11 (Esc to leave). Video players' own full-screen button also works and hides the toolbar until you leave.
 - **Bookmarks, search engine choice, downloads list.**
@@ -54,7 +63,7 @@ Heuristics, not a guarantee. The threat lists could not be downloaded in the bui
 
 ## Passwords on new sites and fake checks
 - **Email security links:** links rewritten by Sophos, Microsoft Safe Links, Proofpoint or Barracuda are judged by the real address inside them. Mimecast and some others do not always show it.
-- **Trusted sites and links** (Tab menu): right-click a flagged link and choose **Trust** to stop the warning. Remove it from the list to be warned again. Shared services such as bit.ly can only be trusted one link at a time.
+- **Trusted sites and links** (Tab > Safety and sign-ins): right-click a flagged link and choose **Trust** to stop the warning. Remove it from the list to be warned again. Shared services such as bit.ly can only be trusted one link at a time.
 - **First password on a site:** the first time you type a password on a site, Silos shows the real address before anything new is sent. Choose Leave, Yes and remember this site, or Just this once. Big well-known sign-in sites and your trusted sites are not asked about. Only a scrambled fingerprint of a remembered site is saved; Settings can forget them all or turn the question off. Password boxes inside embedded frames and small pop-up windows are not covered.
 - **Shared hosting:** pages on places where anyone can publish (Google and Amazon storage, Google Sites, github.io and similar) are not treated as that company's own.
 - **Fake human checks:** a "verify you are human" box that is a copy (for example a Cloudflare slider) is marked dangerous. A copy on its own domain that does not name Cloudflare is not recognised.
@@ -80,7 +89,7 @@ WebRTC (calls) is not listed. The lists are kept in memory only.
 ## Microsoft 365 protection (key button, appears when relevant)
 - Any Office 365 / Outlook / SharePoint / Entra sign-in is moved into a "Microsoft 365" container before you sign in. Tabs get a 365 chip.
 - Session cookies (ESTSAUTH etc.), access/ID tokens and sign-in codes are recognised, decoded (user, service, app, scopes, expiry, MFA) and explained. Token values are never stored or shown, only a fingerprint.
-- **Sign-ins and tokens** (Tab menu): one section for each active sign-in Silos can see, in every silo. It says who issued it, what type it is, which tabs can use it, whether it is saved on this computer, whether it can be stolen and whether it is phishing-resistant. Only sign-ins inside Silos are listed, and a token that a site keeps hidden in the page cannot be seen. **How to protect it** gives advice for that sign-in and the steps to take if it was stolen.
+- **Sign-ins and tokens** (Tab > Safety and sign-ins): one section for each active sign-in Silos can see, in every silo. It says who issued it, what type it is, which tabs can use it, whether it is saved on this computer, whether it can be stolen and whether it is phishing-resistant. Only sign-ins inside Silos are listed, and a token that a site keeps hidden in the page cannot be seen. **How to protect it** gives advice for that sign-in and the steps to take if it was stolen.
 - Any request carrying one of those tokens to a non-Microsoft address is cancelled and logged. A password typed into a fake Microsoft page is blocked. Consent-phishing permission requests and device-code pages are flagged.
 
 ## Apps that want your Microsoft 365 sign-in
@@ -100,10 +109,12 @@ Pin button next to the star: pinned sites appear as gently animated tiles on the
 Hover a host in the privacy report for a plain-English note on who it is and the risk. Unknown hosts are labelled as unknown rather than guessed.
 
 ## Tabs
-Right-click any tab: Move to container (Isolated or any container, current one ticked), Reload, Close, Close other tabs.
+Click the container label in the address bar (for example *Isolated*) to move the tab to another container or open a new tab in one. The **Bookmarks:** button offers export, import and your pinned bookmarks.
+
+Right-click any tab: Move to container (Isolated, Anonymous or any container, current one ticked), Reload, Close, Close other tabs.
 
 ## New tab button
-The small arrow next to + opens a menu: new tab in Isolated or in any container (right-click + does the same).
+The small arrow next to + opens a menu: new tab in Isolated, Anonymous or any container (right-click + does the same).
 
 ## Blocking and redirecting hosts, invisible frames
 Privacy report: each third-party host has Block (cancel future requests from every tab) and Redirect to empty (a harmless empty reply, so the page keeps working), with Allow again. Rules never affect pages you navigate to yourself.
@@ -131,7 +142,7 @@ The lists then download (they are large, so pages may load slowly meanwhile). Af
 
 ## Your PC, and "Is this you?"
 
-**Tab > Check this PC** (or "Your PC" in the page-safety panel) looks for drivers between your keyboard and Windows, known keylogger names, remote control programs, weak virus protection, unsigned programs, and anything unusual about Silos itself. Installed releases are also compared, file by file, with the fingerprints published on GitHub for that version. It runs 20 seconds after Silos starts (you can switch that off) and whenever you press Check now. It only reads, and the results stay on your PC. A clean result means nothing known was found: a well-hidden keylogger can escape any check like this. Windows only.
+**Tab > Safety and sign-ins > Check this PC** (or "Your PC" in the page-safety panel) looks for drivers between your keyboard and Windows, known keylogger names, remote control programs, weak virus protection, unsigned programs, and anything unusual about Silos itself. Installed releases are also compared, file by file, with the fingerprints published on GitHub for that version. It runs 20 seconds after Silos starts (you can switch that off) and whenever you press Check now. It only reads, and the results stay on your PC. A clean result means nothing known was found: a well-hidden keylogger can escape any check like this. Windows only.
 
 **Is this you?** A program or an AI assistant can click and type as if it were you. Before something risky, Silos shows a five-digit code in a window that ordinary screenshots and screen sharing do not show, so it takes a person at the screen to answer. It asks when a message holds text you did not type or paste, when a send or sign-in button is pressed without your mouse or keyboard, when a protection is turned off, when Silos data is saved to a file, and before signing in on sites you choose. It confirms that moment, not every click: simulated mouse and keyboard input otherwise looks like yours. Pop-out windows are not covered, and screen readers cannot read the code; the page-safety panel has a switch to turn it off.
 
