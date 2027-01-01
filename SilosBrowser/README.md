@@ -110,7 +110,7 @@ Pin button next to the star: pinned sites appear as gently animated tiles on the
 Hover a host in the privacy report for a plain-English note on who it is and the risk. Unknown hosts are labelled as unknown rather than guessed.
 
 ## Tabs
-Click the container label in the address bar (for example *Isolated*) to move the tab to another container or open a new tab in one. The **Bookmarks:** button offers export, import and your pinned bookmarks.
+Click the container label in the address bar (for example *Isolated*) to move the tab to another container or open a new tab in one. The **Bookmarks:** button offers export, import and your pinned bookmarks. Right-click a bookmark and choose **Open in new tab** to open it behind the page you are on (in the **Bookmarks:** menu, Ctrl-click it).
 
 Right-click any tab: Move to container (Isolated, Anonymous or any container, current one ticked), Reload, **Stop loading other tabs**, Close, Close other tabs. Stop loading other tabs helps when many tabs load at once and slow each other down; it is also in the Tab menu. A stopped tab that had not shown its page yet loads it when you click it.
 

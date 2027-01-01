@@ -1314,10 +1314,19 @@ handle('perf:report', () => { const b = perfBundle(); clipboard.writeText(perfLi
 const THEME_COMFORT = ['off', 'soft', 'night'];
 /* Eye comfort: a warm, slightly dimmer wash over every web page (a fixed layer multiplied over the page, so layout and fixed elements are untouched), and warm low-contrast colors for the browser itself. It cuts the blue light and the glare of pure white. */
 const COMFORT_CSS = { soft: 'html::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:2147483647;background:rgb(255,238,208);mix-blend-mode:multiply;opacity:.5}', night: 'html::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:2147483647;background:rgb(255,212,156);mix-blend-mode:multiply;opacity:.66}' };
-async function applyComfort(wcOwner) {
+/* Mixing the whole page again for every video frame is too much for many graphics chips (dropped frames on a 4K screen). While something plays, a light see-through tint is used instead. */
+const COMFORT_PLAY = { soft: 'html::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:2147483647;background:rgba(255,166,0,.09)}', night: 'html::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:2147483647;background:rgba(200,90,0,.16)}' };
+const applyComfort = o => (o.comfortQ = (o.comfortQ || Promise.resolve()).then(() => comfortNow(o)).catch(() => { /* not a page */ }));   // one at a time, so no tint is left behind
+async function comfortNow(wcOwner) {
   const wc = wcOwner.wc || wcOwner; if (!wc || wc.isDestroyed() || wcOwner.special) return;
-  if (wcOwner.comfortKey) { try { await wc.removeInsertedCSS(wcOwner.comfortKey); } catch (e) { /* the page changed */ } wcOwner.comfortKey = null; }
-  const css = COMFORT_CSS[(S().theme || {}).comfort]; if (css) { try { wcOwner.comfortKey = await wc.insertCSS(css); } catch (e) { /* not a page */ } }
+  const old = wcOwner.comfortKey, css = (wcOwner.playing > 0 ? COMFORT_PLAY : COMFORT_CSS)[(S().theme || {}).comfort]; wcOwner.comfortKey = null;
+  if (css) { try { wcOwner.comfortKey = await wc.insertCSS(css); } catch (e) { /* not a page */ } }
+  if (old) { try { await wc.removeInsertedCSS(old); } catch (e) { /* the page changed */ } }
+}
+function comfortMedia(o) {
+  const on = () => ['soft', 'night'].includes((S().theme || {}).comfort); o.playing = 0;
+  o.wc.on('media-started-playing', () => { if (++o.playing === 1 && on()) applyComfort(o); });
+  o.wc.on('media-paused', () => { o.playing = Math.max(0, o.playing - 1); if (!o.playing) setTimeout(() => { if (!o.playing && on()) applyComfort(o); }, 1500); });
 }
 const THEME_MODES = ['system', 'light', 'dark'], THEME_ACCENTS = [['lagoon', 'Lagoon'], ['cobalt', 'Cobalt'], ['orchid', 'Orchid'], ['clementine', 'Clementine'], ['pistachio', 'Pistachio'], ['raspberry', 'Raspberry'], ['eucalyptus', 'Eucalyptus'], ['slate', 'Slate'], ['midnight', 'Midnight'], ['garnet', 'Garnet'], ['frost', 'Frost'], ['lemon', 'Lemon'], ['brightblue', 'Bright blue'], ['vividgreen', 'Vivid green'], ['original', 'Original']];
 function applyTheme() { const th = S().theme || {}; nativeTheme.themeSource = THEME_MODES.includes(th.mode) ? th.mode : 'system'; paintPages(); }
@@ -1676,7 +1685,7 @@ function wireTab(tab) {
   wc.on('leave-html-full-screen', () => { if (!win) return; htmlFs = false; if (!winWasFs) win.setFullScreen(false); layout(); pushState(); });
   wc.on('page-favicon-updated', (e, favs) => { const f = (favs || []).find(x => /^https?:|^data:image\/(png|jpeg|gif|x-icon)/i.test(x)); if (f && /^https?:/i.test(tab.url || '')) cacheIcon(tab, f); });
   wc.on('dom-ready', () => hideAds(tab));
-  wc.on('dom-ready', () => { tab.comfortKey = null; applyComfort(tab); });   // a new document: put the eye-comfort wash on it
+  comfortMedia(tab); wc.on('dom-ready', () => { tab.comfortKey = null; applyComfort(tab); });   // a new document: put the eye-comfort wash on it
   wc.on('did-finish-load', () => { hideAds(tab); setTimeout(() => inspectScan(tab), 400); setTimeout(() => checkTab(tab, true), 500); setTimeout(() => scanLinks(tab), 900); setTimeout(() => scanLinks(tab), 5000); });   // the second pass catches links a page adds after it loads
   wc.on('did-frame-finish-load', () => updPdf(tab)); wc.on('did-navigate', () => updPdf(tab));
   wc.on('did-navigate', (e, u) => { liveLog.page(tab.id); tab.off = []; tab.offAt = 0; arrivalLanded(tab, String(u)); tab.pwCount = 0; tab.pwOk = tab.pwOk === policy.hostOf(u) ? tab.pwOk : ''; tab.threat = null; tab.threatShown = ''; setTimeout(() => checkTab(tab, false), 0); });
@@ -1732,7 +1741,7 @@ function wireTab(tab) {
   /* A window the page opened for itself after your click (Outlook's message window): same silo, a menu of its own, and links in it open as tabs of the same container. */
   wc.on('did-create-window', child => {
     const cw = child.webContents; let childInput = 0; child.setMenu(null); const cwOwner = { wc: cw, comfortKey: null };
-    cw.on('dom-ready', () => { cwOwner.comfortKey = null; applyComfort(cwOwner); });
+    comfortMedia(cwOwner); cw.on('dom-ready', () => { cwOwner.comfortKey = null; applyComfort(cwOwner); });
     let childCtx = 0;
     cw.on('before-mouse-event', (e, m) => {
       if (m.type === 'mouseDown') childInput = Date.now();
@@ -3341,6 +3350,12 @@ async function bmImport() {
   } catch (e) { return { msg: 'Could not read that file: ' + String(e.message || e).slice(0, 120) }; }
 }
 handle('bm:import', bmImport);
+/* A bookmark in a new tab, in the same container, without leaving the page you are on. */
+function openBmBehind(url) { const t = tabs.get(activeId); if (t) createTab({ url, container: t.container, proxied: t.proxied, background: true }); }
+handle('bm:ctx', (url, x, y) => {   // right-click on a bookmark in the bar
+  if (!win || !(store.data.bookmarks || []).some(b => b.url === url)) return;
+  Menu.buildFromTemplate([{ label: 'Open in new tab', click: () => openBmBehind(url) }]).popup({ window: win, x: Math.round(+x) || 0, y: Math.round(+y) || 0 });
+});
 /* The Bookmarks: menu and the » menu are native menus, so they always open above the page. */
 handle('bm:menu', (mode, cut, x, y) => {
   if (!win) return; const all = store.data.bookmarks || [];
@@ -3348,7 +3363,7 @@ handle('bm:menu', (mode, cut, x, y) => {
   const say = r => { if (r && r.msg) toUi('toast', r.msg); };
   const tpl = mode === 'more' ? [] : [{ label: 'Export bookmarks…', click: () => bmExport().then(say) }, { label: 'Import bookmarks…', click: () => bmImport().then(say) }, { type: 'separator' }];
   if (!list.length) tpl.push({ label: 'No pinned bookmarks. Right-click one in a list and choose Pin to top.', enabled: false });
-  for (const b of list) tpl.push({ label: (b.pinned ? '\u{1F4CC} ' : '') + String(b.title || b.url).slice(0, 60).replace(/&/g, '&&'), toolTip: b.url, click: () => { const t = tabs.get(activeId); if (t) openUrl(t, b.url); } });
+  for (const b of list) tpl.push({ label: (b.pinned ? '\u{1F4CC} ' : '') + String(b.title || b.url).slice(0, 60).replace(/&/g, '&&'), toolTip: b.url, click: (i, w, ev) => { if (ev && (ev.ctrlKey || ev.metaKey)) { openBmBehind(b.url); return; } const t = tabs.get(activeId); if (t) openUrl(t, b.url); } });
   Menu.buildFromTemplate(tpl).popup({ window: win, x: Math.round(+x) || 0, y: Math.round(+y) || 0 });
 });
 /* Bookmarks sit in two columns by age: the newest 100 in column 1, all the older ones in column 2 (no limit). Adding a 101st moves the oldest of column 1 over.
@@ -3380,7 +3395,7 @@ ipcMain.handle('bmpop:search', (e, q) => {   // looks in both columns and in the
   return store.data.bookmarks.filter(b => { const hay = (String(b.title || '') + ' ' + b.url).toLowerCase(); return words.every(w => hay.includes(w)); })
     .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.added - a.added).slice(0, 200).map(b => ({ title: String(b.title || b.url), url: b.url, pinned: !!b.pinned, where: fn.has(b.folder) ? 'Folder ' + fn.get(b.folder) : '' }));
 });
-ipcMain.handle('bmpop:open', (e, url, where) => { if (!bmOk(e) || typeof url !== 'string') return; const t = tabs.get(activeId); if (!t) return; if (where === 'tab') createTab({ url, container: t.container, proxied: t.proxied, background: true }); else openUrl(t, url); });
+ipcMain.handle('bmpop:open', (e, url, where) => { if (!bmOk(e) || typeof url !== 'string') return; const t = tabs.get(activeId); if (!t) return; if (where === 'tab') openBmBehind(url); else openUrl(t, url); });
 ipcMain.handle('bmpop:remove', (e, url) => { if (!bmOk(e) || typeof url !== 'string') return; store.data.bookmarks = store.data.bookmarks.filter(b => b.url !== url); bmChanged(); });
 /* Drag to reorder: the list is in date order, so a bookmark dropped before or after another one gets a date between that one and its neighbour. Dropping on a row inside a folder puts it in that folder. */
 ipcMain.handle('bmpop:reorder', (e, url, target, place) => {
@@ -3421,7 +3436,7 @@ handle('bmpop:pop', (col, r, b) => {
   if (!win) return; col = Math.round(+col); r = Number(r); b = Number(b); if (![0, 1, 2].includes(col) || !isFinite(r) || !isFinite(b)) return;
   if (bmWin && !bmWin.isDestroyed()) { const same = bmCol === col; bmWin.close(); if (same) return; }
   else if (Date.now() - bmClosedAt < 350) return;
-  const cb = win.getContentBounds(), W = 300;
+  const cb = win.getContentBounds(), W = 345;
   bmCol = col; bmWin = new BrowserWindow({ parent: win, x: Math.round(cb.x + Math.min(Math.max(0, r - W), Math.max(0, cb.width - W))), y: Math.round(cb.y + b + 2), width: W, height: 140, frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, show: false, transparent: true, backgroundColor: '#00000000',
     webPreferences: { preload: path.join(__dirname, 'ui', 'bmpop-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   const z = bmWin; z.setMenuBarVisibility(false); z.webContents.on('will-navigate', ev => ev.preventDefault()); z.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

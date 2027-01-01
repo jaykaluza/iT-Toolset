@@ -113,10 +113,11 @@ function render() {
   [1, 2].forEach(n => {   // the bar is two columns: each shows its newest bookmarks and opens its list when clicked
     const prev = (S.bmPrev || [])[n - 1] || [], cnt = (S.bmCounts || [])[n - 1] || 0;
     const url = (S.bmPrevUrl || [])[n - 1] || '';   // left half opens the bookmark, right half opens the list
-    const pop = el => { const r = el.getBoundingClientRect(); call('bmpop:pop', n, r.left + 300, r.bottom); };
+    const pop = el => { const r = el.getBoundingClientRect(); call('bmpop:pop', n, r.left + 345, r.bottom); };
     const seg = h('div', { class: 'bmseg' + (cnt ? '' : ' empty') });
     const openBtn = h('button', { type: 'button', class: 'bmopen', title: url ? prev[0] + '\n' + url + '\nClick: open here. Ctrl-click or middle-click: new tab.' : 'No bookmarks yet', 'aria-label': url ? 'Open bookmark ' + prev[0] : 'No bookmarks yet', text: cnt ? prev[0] : 'Empty',
       onclick: e => { if (!url) return pop(seg); if (e.ctrlKey || e.metaKey) call('tab:new', { url }); else call('nav:go', S.activeId, url); },
+      oncontextmenu: e => { e.preventDefault(); if (url) call('bm:ctx', url, e.clientX, e.clientY); },
       onauxclick: e => { if (e.button === 1 && url) call('tab:new', { url }); } });
     const moreBtn = h('button', { type: 'button', class: 'bmmore', title: cnt + ' bookmarks. Click to open the list.', 'aria-label': 'Bookmarks list, ' + cnt + ' bookmarks', 'aria-haspopup': 'true', onclick: () => pop(seg) });
     moreBtn.innerHTML = '<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5l3 3 3-3"/></svg>';

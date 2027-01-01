@@ -9,6 +9,7 @@ function ctxMenu(ev, b, row, nameBtn) {
   ev.preventDefault(); closeCtx();
   const m = mk('div', 'ctx'); m.setAttribute('role', 'menu');
   const it = (label, fn, cls) => { const x = mk('button', 'ci' + (cls ? ' ' + cls : ''), label); x.type = 'button'; x.setAttribute('role', 'menuitem'); x.onclick = e => { e.stopPropagation(); closeCtx(); fn(); }; m.append(x); };
+  it('Open in new tab', () => window.bmApi.open(b.url, 'tab'));
   it('Rename', () => renameRow(b, row, nameBtn));
   it(b.pinned ? 'Unpin' : 'Pin to top', async () => { await window.bmApi.pin(b.url, !b.pinned); draw(); });
   it('Delete', async () => { await window.bmApi.remove(b.url); draw(); }, 'del');
